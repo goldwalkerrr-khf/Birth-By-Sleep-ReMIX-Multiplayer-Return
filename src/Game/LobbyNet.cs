@@ -62,8 +62,21 @@ namespace MirageNet.Game
             {
                 Log.Warn("PlayerSync: weapon creator not bound (" + ex.Message + "); remote players without a weapon will not move");
             }
+            try
+            {
+                NetPlayers.Bind();
+                NetPlayers.InstallDespawnRepair();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("NetPlayers: not available (" + ex.Message + "); remote players are not removed and rejoins teleport you to the spawn point");
+            }
             Installed = true;
         }
+
+        /// <summary>Brings the lobby back online after a transporter (or anything else) took it offline.</summary>
+        private static readonly RejoinTracker Rejoin = new RejoinTracker();
+        private const short MenuStateOffset = 0x6E;
 
         private static bool _libraryStarted;
 
@@ -105,10 +118,11 @@ namespace MirageNet.Game
             _frames++;
             IntPtr lobby = CurrentLobby();
             short state = lobby == IntPtr.Zero ? (short)-1 : *(short*)(lobby + LobbyStateOffset);
+            short menu = lobby == IntPtr.Zero ? (short)-1 : *(short*)(lobby + MenuStateOffset);
             int mode = NetLib.Mode, conn = NetLib.ConnState;
             uint flags = NetLib.Flags;
 
-            string summary = string.Format("lobby={0} {1}", state, NetLib.Describe());
+            string summary = string.Format("lobby={0} menu={1} {2}", state, menu, NetLib.Describe());
             if (summary != _lastLogged)
             {
                 Log.Info("LobbyNet: " + summary + (lobby != IntPtr.Zero ? " obj=" + Native.Hex(lobby) : "") +
@@ -123,7 +137,27 @@ namespace MirageNet.Game
                 _loggedOnline = false;
                 StopLibrary("left the Mirage Arena lobby");
                 ResetRemote();
+                Rejoin.Reset();
                 return;
+            }
+
+            // 0. the game takes the lobby offline by itself when the player uses a transporter (the warp only runs
+            //    once the online state reads 0, as on PSP). Rejoin once its menu state machine is idle again.
+            switch (Rejoin.Update(_frames, state, menu, WantOnline))
+            {
+                case RejoinTracker.Action.StopLibrary:
+                    Log.Info("LobbyNet: the lobby went offline by itself (menu state " + Rejoin.LeftWithMenuState +
+                             ", e.g. a transporter); rejoining where you stand");
+                    StopLibrary("rejoin");
+                    break;
+                case RejoinTracker.Action.StartFlow:
+                    StartLibrary();
+                    if (NetLib.Mode == 0)
+                    {
+                        *(short*)(lobby + LobbyStateOffset) = 1;
+                        Log.Info("LobbyNet: rejoining the online lobby (state 0 -> 1)");
+                    }
+                    break;
             }
 
             // 1. start / stop the lobby's online flow.
@@ -131,12 +165,15 @@ namespace MirageNet.Game
             //    ("Play offline."): start it with the game's own (orphaned) start function first.
             if (WantOnline && state == 0)
             {
-                if (!_libraryStarted) StartLibrary();
-                if (NetLib.Mode == 0)
+                if (!Rejoin.Pending)
                 {
-                    LastError = "";
-                    *(short*)(lobby + LobbyStateOffset) = 1;
-                    Log.Info("LobbyNet: starting the lobby online flow (state 0 -> 1)");
+                    if (!_libraryStarted) StartLibrary();
+                    if (NetLib.Mode == 0 && *(short*)(lobby + LobbyStateOffset) == 0)
+                    {
+                        LastError = "";
+                        *(short*)(lobby + LobbyStateOffset) = 1;
+                        Log.Info("LobbyNet: starting the lobby online flow (state 0 -> 1)");
+                    }
                 }
             }
             else if (!WantOnline && state == 7)
@@ -183,6 +220,11 @@ namespace MirageNet.Game
                 {
                     NetLib.Flags = flags | 0x400;
                     Log.Info("LobbyNet: presence channel 'up' (flag 0x400)");
+                    if (Rejoin.Rejoining && state == 4 && FinishRejoin(lobby))
+                    {
+                        Rejoin.RejoinCompleted();
+                        Log.Info("LobbyNet: back online where you stand (lobby state 4 without its spawn-point teleport -> 7)");
+                    }
                 }
             }
 
@@ -218,11 +260,31 @@ namespace MirageNet.Game
                 int localState = g.HasLocalPlayer ? *(int*)((byte*)g.LocalPlayer.Address + 0x304) : -1;
                 GameState.ForEachPlayer(p =>
                 {
-                    if (p.IsRemote && p.NetId >= 1 && p.NetId < NetLib.MaxSlots && SlotInUse[p.NetId])
+                    if (p.IsRemote && !p.Dying && p.NetId >= 1 && p.NetId < NetLib.MaxSlots && SlotInUse[p.NetId])
                         PlayerSync.ReadRemote(p.Address, localState);
                 });
             }
             else SyncRemoteNicknames();
+        }
+
+        /// <summary>
+        /// Lobby state 4 (sub_14034E5E0) minus its teleport to the spawn point, for a rejoin: arena mode 6, the
+        /// manager's online flag, the local player's network setup and its handle, then the presence loop (state 7).
+        /// Returns false (and lets the game's own state 4 run, teleport included) if anything is missing.
+        /// </summary>
+        private static bool FinishRejoin(IntPtr lobby)
+        {
+            if (!NetPlayers.Available) return false;
+            IntPtr local = NetPlayers.ManagerLocalPlayer;
+            if (local == IntPtr.Zero) return false;
+            byte* lob = (byte*)lobby;
+            *(uint*)(lob + 0x58) |= 0x2000000u;
+            NetPlayers.SetMode(6);
+            NetPlayers.ManagerFlags = NetPlayers.ManagerFlags | 0x80000000u;
+            NetPlayers.SetupLocal(local);
+            *(int*)(lob + 0x98) = PlayerSync.GetHandle((byte*)local);
+            *(short*)(lob + LobbyStateOffset) = 7;
+            return true;
         }
 
         /// <summary>
@@ -252,7 +314,7 @@ namespace MirageNet.Game
         {
             GameState.ForEachPlayer(p =>
             {
-                if (!p.IsRemote || p.NetId < 1 || p.NetId >= NetLib.MaxSlots || !SlotInUse[p.NetId]) return;
+                if (!p.IsRemote || p.Dying || p.NetId < 1 || p.NetId >= NetLib.MaxSlots || !SlotInUse[p.NetId]) return;
                 byte* profile = NetLib.Profile(p.NetId);
                 byte* name = (byte*)(p.Address + 0x710);
                 bool same = true;
@@ -300,9 +362,9 @@ namespace MirageNet.Game
                 byte* transform = *(byte**)(pl + 0x80);
                 float x = 0, y = 0, z = 0;
                 if (transform != null) { x = *(float*)(transform + 0x30); y = *(float*)(transform + 0x34); z = *(float*)(transform + 0x38); }
-                sb.AppendFormat("[slot {0} {1} at ({2:0.0},{3:0.0},{4:0.0}) state={5} motion={6} block={7} name='{8}'] ", p.NetId, p.Character,
+                sb.AppendFormat("[slot {0} {1} at ({2:0.0},{3:0.0},{4:0.0}) state={5} motion={6} block={7} name='{8}'{9}] ", p.NetId, p.Character,
                     x, y, z, *(int*)(pl + 0x304), *(short*)(pl + 0x422), *(IntPtr*)(pl + PlayerSync.StateBlock) != IntPtr.Zero ? "yes" : "no",
-                    NetLib.ReadCString(pl + 0x710, NetLib.ProfileBytes));
+                    NetLib.ReadCString(pl + 0x710, NetLib.ProfileBytes), p.Dying ? " dying" : "");
             });
             string summary = sb.Length == 0 ? "no remote player objects" : sb.ToString();
             if (summary != _lastRemoteSummary)

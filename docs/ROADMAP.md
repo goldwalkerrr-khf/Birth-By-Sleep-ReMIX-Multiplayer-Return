@@ -44,12 +44,15 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * ✅ Milestone 1a — the lobby goes online on PC: `LobbyNet` starts the orphaned network library, answers the missing
   ad-hoc steps, and the lobby reaches its presence loop (state 7). The **ghost self-test spawns a remote player through
   the game's own spawn code** (first time on PC).
-* ⏳ Milestone 1b — remote players move. Found why they stood still: the PC kept the PSP's network-player controller
-  and all its per-state handlers but compiled out the two routines that fed it (the local writer `0x08989DE8` and
-  the remote reader `0x0898A580`; RE-NOTES §10). `PlayerSync` ports both back. Code complete and unit-tested;
-  **needs an in-game ghost test**, then two copies over LAN.
-* Next: ghost test → two copies seeing each other in the lobby → arena match (channel A, host block, the
-  `[0xC4]/[0xC8]` match code).
+* ✅ Milestone 1b — remote players move. The PC kept the PSP's network-player controller and all its per-state
+  handlers but compiled out the two routines that fed it (the local writer `0x08989DE8` and the remote reader
+  `0x0898A580`; RE-NOTES §10). `PlayerSync` ports both back. **Confirmed in-game (2026-12-20):** the ghost mirrors
+  running, jumping and keyblade combos.
+* ⏳ Milestone 1c — stay online through transporters. A transporter takes the lobby offline (original behaviour),
+  and the PC never removed remote players, so the ghost froze. Restored the PSP despawn and added an automatic rejoin
+  that skips the spawn-point teleport (RE-NOTES §9). Unit-tested; **needs an in-game test**.
+* Next: two copies over LAN.
+* Then: arena match (channel A, host block, the `[0xC4]/[0xC8]` match code).
 
 ## Phase 3b: co-op Arena details
 Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player

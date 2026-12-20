@@ -8,9 +8,9 @@ Only the ad-hoc transport and a few entry points were removed. MirageNet re-crea
 game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/RE-NOTES.md).
 
 > **Status: early development (v0.1.0). Multiplayer gameplay does not work yet.**
-> The online Mirage Arena lobby now starts on PC, and the game spawns remote players through its own code. The PSP's
-> per-frame player sync, which drives how they move, has been restored but not yet tested in-game. Matches, Versus
-> and the rest come after. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
+> restored per-frame player sync moves them (confirmed with the single-PC ghost test). Next is a test with two game
+> copies, then matches, Versus and the rest. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
 
@@ -33,7 +33,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Networking: reliable/unreliable UDP (LAN, direct IP), LAN discovery, Steam lobbies + relay P2P | Done, unit-tested (Steam needs a two-account test) |
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
 | Mirage Link companion window; sandboxed second game copy for testing on one PC | Done |
-| Online Mirage Arena lobby (the PSP's lobby presence mode) | Lobby goes online; remote players spawn. Movement sync restored, **needs in-game testing** |
+| Online Mirage Arena lobby (the PSP's lobby presence mode) | Lobby goes online; remote players spawn and move (ghost test). Two-copy test pending |
 | Co-op Arena, Versus, Command Board, Rumble Racing matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
@@ -81,8 +81,9 @@ scripts by default; your system setting is not changed. Nothing in the game's ow
 
 In the Mirage Arena lobby, *Online Mirage Arena lobby* starts the original game's lobby presence mode. *Ghost
 self-test* mirrors your character into a spare lobby slot, three steps to the side, which tests the game side with a
-single copy: with *PSP movement sync* on, the ghost should copy your movements. Untick the first two before starting a
-match. If something misbehaves, untick *PSP movement sync* and include the log in your report.
+single copy: with *PSP movement sync* on, the ghost copies your movements. Using a transporter takes the lobby
+offline for a moment, as in the original game; MirageNet brings it back online where you arrive. Untick the first two
+before starting a match. If something misbehaves, untick *PSP movement sync* and include the log in your report.
 
 ## Building and testing
 

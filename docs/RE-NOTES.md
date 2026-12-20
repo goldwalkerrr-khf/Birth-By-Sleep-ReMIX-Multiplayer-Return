@@ -196,6 +196,29 @@ from vfunc 1 (`0x14034DE30`). It is the PSP's (`+0x4C`, `0x08A3EFA0`) almost lin
   only that site written through directly. MirageNet now makes the stub return a private 1 MB scratch buffer, so
   those legacy draws become invisible no-ops.
 
+* **Transporters take the lobby offline (as on PSP).** The lobby's menu state machine (`+0x6E`, `sub_14034D030`;
+  PSP `+0x4A`, `0x08A3E58C`) runs the transporter. Case 7 starts it (effect `g_vs_xxx_00`). Case 8 is an optional
+  confirmation. Case 9 waits for the use animation; if the lobby is online (`+0x98 > 0`) and the player's action
+  entry (`+0x312`) is `0x14B`, it sends the online state machine to 9. The warp to spawn point 2 only runs once the
+  online state reads 0. Case 10 waits for the arrival animation, then returns to 0 (idle). State 9 despawns slots
+  1–5 and runs the local player's network cleanup (`sub_140271400`); state 10 resets the library (`sub_1401AD9D0`)
+  and sets arena mode 1. On PSP you then walked back to the lobby centre to go online; on PC that entry was cut.
+* **Remote players were never removed.** The despawn `sub_14026B220` (PSP `0x089866CC`) should kill slot i's player
+  (PSP vfunc `+0x48`, PC `+0x40`: sets bit 15 of `+0x18`, and the object list deletes it later) and clear its handle
+  in the manager table (`+0x138 + 4i`; PSP `+0xB8`). The PC version still does this for story mode, but in lobby and
+  match mode (manager `+0x154` ≥ 5) it returns at once for every slot except 0 (`0x14026B296`). Remote players
+  therefore stayed behind, frozen, after the lobby went offline. MirageNet patches that return to run the PSP
+  logic (`NetPlayers`).
+* **Rejoining without the teleport.** Lobby state 4 is: arena mode 6 (`sub_14026CB20`, which also keeps the previous
+  mode at `+0x158`), manager flags `0x150F9EE48` |= `0x80000000`, a teleport to spawn point 3/4 (the transform's
+  position and previous position, the player's warp method vfunc `+0x110` → `0x1401D1D40`, camera snap
+  `sub_14022E0D0(manager+0x120, 0)`), the local network setup `sub_140270EB0(player, 0, 1)`, then `+0x98` = handle and
+  state 7. After a transporter MirageNet waits until the menu state has been 0 for 20 frames, restarts the library,
+  runs states 1–4, and replays state 4 without the teleport, so you come back online where you stand.
+* *(runtime, 2026-12-20)* With the restored sync, the ghost self-test mirrors the player's running, jumping and
+  keyblade combos in the lobby (clip and log). Using the transporter took the lobby offline (7 → 10 → 0) and left the
+  ghost frozen; that is what the two items above fix.
+
 ## 10. Per-frame player sync and the network controller
 
 Every player object has three control modes, each with enter/update/exit methods. On PSP they sit at player `+0x1BC`

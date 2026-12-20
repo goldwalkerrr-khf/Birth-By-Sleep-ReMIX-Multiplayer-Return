@@ -21,6 +21,8 @@ namespace MirageNet.Game
         public bool InNetGame;
         /// <summary>Flag bit 30: the player belongs to another console.</summary>
         public bool IsRemote;
+        /// <summary>The object was killed (word +0x18 bit 15) and the object list will delete it.</summary>
+        public bool Dying;
         public float X, Y, Z;
         public float RotX, RotY, RotZ;
     }
@@ -93,7 +95,7 @@ namespace MirageNet.Game
                         if (TryReadPlayer(obj, out p))
                         {
                             s.PlayerObjectCount++;
-                            if (!s.HasLocalPlayer && p.NetId == 0 && !p.IsRemote)
+                            if (!s.HasLocalPlayer && p.NetId == 0 && !p.IsRemote && !p.Dying)
                             {
                                 s.HasLocalPlayer = true;
                                 s.LocalPlayer = p;
@@ -135,6 +137,8 @@ namespace MirageNet.Game
             else return false;
 
             p.Address = obj;
+            int word18;
+            if (Native.TryReadInt32(obj + 0x18, out word18)) p.Dying = (word18 & 0x8000) != 0;
             Native.TryReadByte(obj + Addresses.PlayerNetId, out p.NetId);
             Native.TryReadByte(obj + Addresses.PlayerNumber, out p.Number);
             int flags;

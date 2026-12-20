@@ -30,6 +30,10 @@ internal static class NetTests
         Run("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
         Run("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
         Run("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
+        Run("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
+        Run("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
+        Run("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);
+        Run("No rejoin after a failed first join", RejoinTests.ErrorsBeforeOnlineAreNotRejoined);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
