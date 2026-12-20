@@ -196,7 +196,57 @@ from vfunc 1 (`0x14034DE30`). It is the PSP's (`+0x4C`, `0x08A3EFA0`) almost lin
   only that site written through directly. MirageNet now makes the stub return a private 1 MB scratch buffer, so
   those legacy draws become invisible no-ops.
 
-## 10. Open questions for research mode (runtime)
+## 10. Per-frame player sync and the network controller
+
+Every player object has three control modes, each with enter/update/exit methods. On PSP they sit at player `+0x1BC`
+(32 bytes each, active one at `+0x194`, chosen by `0x08928360`); on PC at `+0x240` (0x40 bytes each, active one at
+`+0x210`, chosen by `sub_140216FC0`). The PC method tables are filled at startup into `0x150F9ECA0` (enter),
+`0x150F9ECD0` (update) and `0x150F9ED00` (exit), 16 bytes per mode. Mode 0 is local input; mode 2 is the network
+controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0x089895EC`), exit `0x14026DBF0`
+(PSP `0x08988DF8`). The network setup (`sub_140270EB0`, PSP `0x08989878`) selects mode 2 for remote players.
+
+* **The network update survived; its input did not.** `0x1402710F0` follows the PSP update almost line for line, but
+  the call to the per-frame reader (PSP `0x0898A580`) is reduced to a call of the "network game" getter
+  (`sub_14034DD50` → dword `0x150FA0548`; PSP `0x08A3DC48` → `0x08B5BE74`) whose result is unused (call site
+  `0x14027115C`). Everything after it needs player `+0x750` (PSP `+0x608`, pointer to the sender's buffer + 0x94)
+  and the weapon object `+0x378` (PSP `+0x288`). Nothing sets `+0x750`, so remote players never move.
+* **The local writer is gone too.** PSP `0x08989DE8` (called at the end of the player post-update `0x08927F60`;
+  PC `sub_140221110`) packs the local player into B[0] (lobby, kind 1) or A[0] (match, kind 3). PC `sub_140271440`
+  keeps only its non-network branch (a match player with a number below 6 copies `+0x745` to manager `+0x1C8+n`).
+* **The per-state handlers are intact:** PC `0x14026F670` / `0x14026DF60` / `0x1402702E0` / `0x14026FC40` /
+  `0x14026FF90` correspond to PSP `0x0898C090` / `0x0898C560` / `0x0898B6A4` / `0x0898AF04` / `0x0898BCE0`. The last
+  one applies the received position, previous position and rotation. While the frame budget `+0x774` is positive it
+  instead moves toward `+0x760` (position + velocity) with factor 1/budget (clamped to 1/8..1) through the transform
+  velocity, spending 1 per frame.
+* **Buffer layout** (same on both platforms; the state block the handlers read starts at +0x94): +0x08 sequence
+  (bumped every frame by the writer), +0x0C id word, +0x10 profile (0x26 bytes, nickname), +0x36 (8 bytes), +0x94
+  handle, +0x9B class code (4 Ventus, 5 Aqua, 6 Terra; the lobby compares it with the **raw** class at player
+  `+0x33C`, so codes 1–3 fail the check), +0x9C keyblade, +0xC2 state time/2, +0xC4 action state, +0xC5 sub-state,
+  +0xC8…+0xD4 flags, +0xDC/+0xDE motion request, +0xE4 motion, +0xE6 motion frame, +0xEC/+0xEE motion arguments,
+  +0xF0…+0xF4 position ×100, +0xF6/+0xF8 rotation ×10000, +0xFA scale ×100, +0xFC… previous position ×100, +0x102…
+  velocity ×100, +0x108 motion counter, +0x110 target handle, +0x130, +0x133, +0x13C, +0x13E target's player number,
+  +0x144 motion speed ×100 (0 stops the animation).
+* **Player field map (PC ← PSP)**, each confirmed from a matched pair of functions: `+0x70` ← `+0x48`; `+0x78`
+  motion player ← `+0x4C`; `+0x80` transform ← `+0x50` (position `+0x30` ← `+0x20`, previous `+0x20` ← `+0x10`,
+  velocity `+0xB0` ← `+0xA0`, flags `+0x170` ← `+0x160`); `+0x100` rotation ← `+0xA0`; `+0x190` ← `+0x130`; `+0x1A8`
+  motion speed ← `+0x148`; `+0x210` ← `+0x194`; `+0x300` ← `+0x21C`; `+0x304`…`+0x354` ← `+0x220`…`+0x270` (+0xE4);
+  `+0x360` arena manager ← `+0x27C`; `+0x378`/`+0x380` weapons ← `+0x288`/`+0x28C`; `+0x3A8`/`+0x3B8`/`+0x3C0` ←
+  `+0x2A0`/`+0x2A8`/`+0x2AC`; `+0x3E4`…`+0x3EC` ← `+0x2D4`…`+0x2DC`; `+0x422`…`+0x46C` ← `+0x30A`…`+0x354` (+0x118);
+  `+0x4E8` ← `+0x3D0`; `+0x54C` ← `+0x43C`; `+0x5B8` ← `+0x498`; `+0x5E0` ← `+0x4B4`; `+0x680` ← `+0x544`; `+0x6F4` ←
+  `+0x5B0`; `+0x710`…`+0x749` ← `+0x5C8`…`+0x601` (+0x148); `+0x750`…`+0x778` ← `+0x608`…`+0x628`. The offset is not
+  monotonic across the object (some PSP fields changed size or order), so every field needs its own confirmation.
+* **Clocks:** the PSP receive functions added the game frame delta (task 40000) to the channel clocks (A[0]+0x40,
+  B[0]+0x40) every frame. On PC the delta is float `0x14086A400` (1.0 per frame at full speed). On a packet,
+  interval[i] = clock − last[i]; the reader adds interval[i] to the budget **every** frame. The 600 timeout is in
+  these units (10 s).
+* **Weapons:** `sub_14021B570` (PSP `0x08928B10`) creates the keyblade object. It has no callers on PC (the player
+  init inlines a copy). Before creating it the PSP reader loaded the sender's keyblade into a per-player resource set,
+  which PC still stubs (`0x140279A30`).
+* MirageNet's `PlayerSync` ports the writer and reader with this map and runs them from the frame tick in lobby
+  state 7. Remote players keep the local player's keyblade for now. Fields not mapped yet are named in the code;
+  they matter for combat in matches (command id, target details, team colours, `+0xBA/+0xBC` ← PSP `+0x390/+0x392`).
+
+## 11. Open questions for research mode (runtime)
 
 1. Confirm the frame tick fires exactly once per rendered frame (log FPS during gameplay).
 2. Which `NetGame::*` vfuncs run in the HD solo arena (lobby → match → result), and what the objects contain.

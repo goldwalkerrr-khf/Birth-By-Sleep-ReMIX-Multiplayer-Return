@@ -43,6 +43,7 @@ namespace MirageNet.UI
         private readonly Label _gameStatus = new Label();
         private readonly CheckBox _lobbyOnline = new CheckBox();
         private readonly CheckBox _ghostTest = new CheckBox();
+        private readonly CheckBox _playerSync = new CheckBox();
         private readonly Label _lobbyStatus = new Label();
         private readonly System.Windows.Forms.Timer _timer = new System.Windows.Forms.Timer();
         private readonly bool _startVisible;
@@ -194,6 +195,12 @@ namespace MirageNet.UI
             _ghostTest.Margin = new Padding(8, 6, 0, 0);
             _ghostTest.CheckedChanged += (s, e) => LobbyNet.GhostTest = _ghostTest.Checked;
             sessionTop.Controls.Add(_ghostTest);
+            _playerSync.Text = "PSP movement sync";
+            _playerSync.AutoSize = true;
+            _playerSync.Checked = PlayerSync.Enabled;
+            _playerSync.Margin = new Padding(8, 6, 0, 0);
+            _playerSync.CheckedChanged += (s, e) => PlayerSync.Enabled = _playerSync.Checked;
+            sessionTop.Controls.Add(_playerSync);
             _lobbyStatus.AutoSize = true;
             _lobbyStatus.Margin = new Padding(8, 7, 0, 0);
             _lobbyStatus.ForeColor = SystemColors.GrayText;
@@ -399,6 +406,7 @@ namespace MirageNet.UI
             UpdatePlayers(v);
             _lobbyOnline.Enabled = LobbyNet.Installed;
             _ghostTest.Enabled = LobbyNet.Installed;
+            _playerSync.Enabled = LobbyNet.Installed;
             if (_lobbyOnline.Checked != LobbyNet.WantOnline) _lobbyOnline.Checked = LobbyNet.WantOnline; // unticked after an error
             string lobbyText = LobbyNet.Installed ? LobbyNet.Status : "(lobby networking unavailable on this build)";
             if (LobbyNet.LastError.Length > 0) lobbyText += "  — stopped: " + LobbyNet.LastError;

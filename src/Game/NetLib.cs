@@ -21,7 +21,10 @@ namespace MirageNet.Game
         public const long RvaSlotsB = 0x8F899F0;        // 6 x 0x404: lobby presence buffers (slot 0 = me)
         public const long RvaLastTime = 0x8F89988;      // 6 x float: network clock at last packet
         public const long RvaInterval = 0x8F899A0;      // 6 x float: interval between packets
-        public const long RvaClock = 0x8F881B0;         // float: network clock (slot A0 + 0x40)
+        public const long RvaClock = 0x8F881B0;         // float: network clock of channel A (slot A0 + 0x40)
+        public const long RvaClockB = 0x8F89A30;        // float: network clock of channel B (slot B0 + 0x40)
+        public const long RvaFrameDelta = 0x86A400;     // float: game frame delta in frames (1.0 per frame at full speed)
+        public const long RvaStatus = 0x10F9EEB0;       // save status (sub_140285550; PSP 0x09F19AE0): +0x35 keyblade id
 
         public const int SlotStride = 0x404;
         public const int SlotBytes = 0x400;
@@ -39,6 +42,31 @@ namespace MirageNet.Game
 
         public static float Clock { get { return *(float*)Native.Rva(RvaClock); } set { *(float*)Native.Rva(RvaClock) = value; } }
 
+        /// <summary>The game's frame delta, which the PSP library added to its clocks every frame (task 40000).</summary>
+        public static float FrameDelta
+        {
+            get
+            {
+                float d = *(float*)Native.Rva(RvaFrameDelta);
+                return d >= 0f && d <= 10f ? d : 1f;
+            }
+        }
+
+        /// <summary>Advances both channel clocks by one game frame, as the PSP's receive functions did.</summary>
+        public static void AdvanceClocks()
+        {
+            float d = FrameDelta;
+            *(float*)Native.Rva(RvaClock) += d;
+            *(float*)Native.Rva(RvaClockB) += d;
+        }
+
+        /// <summary>Clock time between the last two packets of player <paramref name="i"/> (PSP 0x088C5208).</summary>
+        public static float Interval(int i) { return *((float*)Native.Rva(RvaInterval) + i); }
+
+        /// <summary>Keyblade id in the local save status (status +0x35).</summary>
+        public static byte LocalKeyblade() { return *((byte*)Native.Rva(RvaStatus) + 0x35); }
+
+        /// <summary>Records a new packet for player <paramref name="i"/>: interval = now - last, last = now.</summary>
         public static void MarkReceived(int i)
         {
             float now = Clock;

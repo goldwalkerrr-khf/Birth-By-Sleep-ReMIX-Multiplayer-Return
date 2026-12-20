@@ -13,8 +13,10 @@ namespace MirageNet.Game
     /// B[1..5]. Nothing on PC starts that flow and the ad-hoc layer that used to answer it is gone. This class:
     ///   1. starts the flow (lobby +0x70 = 1) when the user asks for it,
     ///   2. answers where the ad-hoc layer used to: "group joined" (conn state 5) and "presence socket up" (flag 0x400),
-    ///   3. ships the local buffers A[0]/B[0] through the MirageNet session and writes remote ones into slots 1..5,
-    ///   4. optionally mirrors the local player into slot 5 ("ghost test") to exercise the game's side with one copy.
+    ///   3. runs the restored PSP player sync (<see cref="PlayerSync"/>): the local player packs its state into B[0]
+    ///      and every remote player is fed from its slot, so the game's own network controller moves it,
+    ///   4. ships the local buffers A[0]/B[0] through the MirageNet session and writes remote ones into slots 1..5,
+    ///   5. optionally mirrors the local player into slot 5 ("ghost test") to exercise the game's side with one copy.
     /// Everything runs on the game's frame thread and only while the user has enabled it in Mirage Link.
     /// </summary>
     public static unsafe class LobbyNet
@@ -36,7 +38,6 @@ namespace MirageNet.Game
         private static string _lastLogged = "";
         private static readonly Dictionary<int, int> NetSlotOfSession = new Dictionary<int, int>();
         private static readonly bool[] SlotInUse = new bool[NetLib.MaxSlots];
-        private static int _positionOffsetA = -1, _positionOffsetB = -1;
         private static long _frames;
 
         public static bool Installed { get; private set; }
@@ -53,6 +54,14 @@ namespace MirageNet.Game
             if (_lobbyUpdate == null) throw new InvalidOperationException("could not track the Mirage Arena lobby");
             NetLib.BindGameFunctions();
             NetLib.InstallLobbyRepairs();
+            try
+            {
+                PlayerSync.Bind();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("PlayerSync: weapon creator not bound (" + ex.Message + "); remote players without a weapon will not move");
+            }
             Installed = true;
         }
 
@@ -83,6 +92,7 @@ namespace MirageNet.Game
             _libraryStarted = false;
             for (int i = 1; i < NetLib.MaxSlots; i++) if (SlotInUse[i]) ClearSlot(i);
             NetSlotOfSession.Clear();
+            PlayerSync.ResetReports();
             Log.Info("LobbyNet: network library stopped (" + why + ") -> " + NetLib.Describe());
         }
 
@@ -109,6 +119,8 @@ namespace MirageNet.Game
 
             if (lobby == IntPtr.Zero || g.World != WorldMirageArena)
             {
+                if (_loggedOnline) ReleaseLocalBlock(g);
+                _loggedOnline = false;
                 StopLibrary("left the Mirage Arena lobby");
                 ResetRemote();
                 return;
@@ -174,27 +186,61 @@ namespace MirageNet.Game
                 }
             }
 
+            // The PSP's receive functions advanced the library clocks by the game's frame delta every frame.
+            if (_libraryStarted) NetLib.AdvanceClocks();
+
             if (state != 7)
             {
+                if (_loggedOnline) ReleaseLocalBlock(g);
                 _loggedOnline = false;
                 return;
             }
-            LogOnlineDiagnostics();
 
-            // 3. exchange buffers
-            NetLib.Clock = NetLib.Clock + 1f / 60f;
+            // 3. the local player packs its state into B[0] (restored PSP writer), then the buffers are exchanged
+            bool sync = PlayerSync.Enabled;
+            if (sync && g.HasLocalPlayer && *((byte*)g.LocalPlayer.Address + PlayerSync.Kind) == 1)
+                PlayerSync.WriteLocal(g.LocalPlayer.Address);
+            LogOnlineDiagnostics(g);
+
             byte[] localA = NetLib.Copy(NetLib.SlotA(0), NetLib.SlotBytes);
             byte[] localB = NetLib.Copy(NetLib.SlotB(0), NetLib.SlotBytes);
             NetService.PublishLocalSlots(localA, localB);
-            DiscoverPositionOffsets(g, localA, localB);
 
             ApplyRemoteSlots();
 
             // 4. ghost self-test
-            if (GhostTest) WriteGhost(localA, localB);
+            if (GhostTest) WriteGhost(g, localA, localB);
             else if (SlotInUse[GhostSlot] && !NetSlotOfSession.ContainsValue(GhostSlot)) ClearSlot(GhostSlot);
 
-            SyncRemoteNicknames();
+            // 5. every remote player takes its sender's state (restored PSP reader); without it they stand still
+            if (sync)
+            {
+                int localState = g.HasLocalPlayer ? *(int*)((byte*)g.LocalPlayer.Address + 0x304) : -1;
+                GameState.ForEachPlayer(p =>
+                {
+                    if (p.IsRemote && p.NetId >= 1 && p.NetId < NetLib.MaxSlots && SlotInUse[p.NetId])
+                        PlayerSync.ReadRemote(p.Address, localState);
+                });
+            }
+            else SyncRemoteNicknames();
+        }
+
+        /// <summary>
+        /// The restored writer points the local player's state-block field at B[0] (as the PSP did when the player has
+        /// a number); clear it when the lobby goes offline so nothing keeps reading the buffer.
+        /// </summary>
+        private static void ReleaseLocalBlock(GameSnapshot g)
+        {
+            if (!g.HasLocalPlayer) return;
+            byte** block = (byte**)((byte*)g.LocalPlayer.Address + PlayerSync.StateBlock);
+            byte* p = *block;
+            byte* a0 = NetLib.SlotA(0), b0 = NetLib.SlotB(0);
+            bool ours = (p >= a0 && p < a0 + NetLib.MaxSlots * NetLib.SlotStride) || (p >= b0 && p < b0 + NetLib.MaxSlots * NetLib.SlotStride);
+            if (ours)
+            {
+                *block = null;
+                Log.Info("LobbyNet: released the local player's state block");
+            }
         }
 
         /// <summary>
@@ -226,17 +272,23 @@ namespace MirageNet.Game
         private static long _nextDiagnosticFrame;
         private static string _lastRemoteSummary = "";
 
-        /// <summary>What the game put into my buffers, and which remote player objects exist (for the ghost test).</summary>
-        private static void LogOnlineDiagnostics()
+        /// <summary>What went into my buffers, and which remote player objects exist and where (for the ghost test).</summary>
+        private static void LogOnlineDiagnostics(GameSnapshot g)
         {
             if (!_loggedOnline)
             {
                 _loggedOnline = true;
                 byte* b0 = NetLib.SlotB(0);
-                byte* a0 = NetLib.SlotA(0);
-                Log.Info(string.Format("LobbyNet: ONLINE lobby (state 7). B0: presence={0} char={1} nick='{2}' +0x36={3}; A0 nick='{4}'; profile0='{5}'",
-                    *(int*)(b0 + 0x94), b0[0x9B], NetLib.ReadCString(b0 + 0x10, NetLib.ProfileBytes), b0[0x36],
-                    NetLib.ReadCString(a0 + 0x10, NetLib.ProfileBytes), NetLib.ReadCString(NetLib.Profile(0), NetLib.ProfileBytes)));
+                string local = "no local player";
+                if (g.HasLocalPlayer)
+                {
+                    byte* pl = (byte*)g.LocalPlayer.Address;
+                    local = string.Format("local kind={0} number={1} class={2} keyblade={3}", pl[PlayerSync.Kind], pl[PlayerSync.Number],
+                        *(ushort*)(pl + 0x33C), *(ushort*)(pl + 0x33E));
+                }
+                Log.Info(string.Format("LobbyNet: ONLINE lobby (state 7), sync {0}. {1}. B0: handle={2} class={3} keyblade={4} pos=({5},{6},{7}) nick='{8}'; frame delta={9}",
+                    PlayerSync.Enabled ? "on" : "off", local, *(int*)(b0 + 0x94), b0[0x9B], b0[0x9C], *(short*)(b0 + 0xF0),
+                    *(short*)(b0 + 0xF2), *(short*)(b0 + 0xF4), NetLib.ReadCString(b0 + 0x10, NetLib.ProfileBytes), NetLib.FrameDelta));
             }
             if (_frames < _nextDiagnosticFrame) return;
             _nextDiagnosticFrame = _frames + 120;
@@ -244,15 +296,20 @@ namespace MirageNet.Game
             GameState.ForEachPlayer(p =>
             {
                 if (!p.IsRemote) return;
-                sb.AppendFormat("[slot {0} {1} at ({2:0.0},{3:0.0},{4:0.0}) name='{5}'] ", p.NetId, p.Character, p.X, p.Y, p.Z,
-                    NetLib.ReadCString((byte*)(p.Address + 0x710), NetLib.ProfileBytes));
+                byte* pl = (byte*)p.Address;
+                byte* transform = *(byte**)(pl + 0x80);
+                float x = 0, y = 0, z = 0;
+                if (transform != null) { x = *(float*)(transform + 0x30); y = *(float*)(transform + 0x34); z = *(float*)(transform + 0x38); }
+                sb.AppendFormat("[slot {0} {1} at ({2:0.0},{3:0.0},{4:0.0}) state={5} motion={6} block={7} name='{8}'] ", p.NetId, p.Character,
+                    x, y, z, *(int*)(pl + 0x304), *(short*)(pl + 0x422), *(IntPtr*)(pl + PlayerSync.StateBlock) != IntPtr.Zero ? "yes" : "no",
+                    NetLib.ReadCString(pl + 0x710, NetLib.ProfileBytes));
             });
             string summary = sb.Length == 0 ? "no remote player objects" : sb.ToString();
             if (summary != _lastRemoteSummary)
             {
                 _lastRemoteSummary = summary;
                 byte* g5 = NetLib.SlotB(GhostSlot);
-                Log.Info(string.Format("LobbyNet: remote players: {0}| slot5 presence={1} char={2} nick='{3}'",
+                Log.Info(string.Format("LobbyNet: remote players: {0}| slot5 handle={1} class={2} nick='{3}'",
                     summary, *(int*)(g5 + 0x94), g5[0x9B], NetLib.ReadCString(NetLib.Profile(GhostSlot), NetLib.ProfileBytes)));
             }
         }
@@ -294,27 +351,40 @@ namespace MirageNet.Game
                 {
                     byte* profile = NetLib.Profile(net);
                     for (int i = 0; i < NetLib.ProfileBytes; i++) profile[i] = source[0x10 + i];
+                    // A new packet is one whose sequence (+8, bumped by the sender's writer every frame) changed;
+                    // only then does the per-player packet interval move, as on PSP.
+                    int seq = BitConverter.ToInt32(source, 0x08);
+                    if (!SlotInUse[net] || seq != LastSequence[net])
+                    {
+                        LastSequence[net] = seq;
+                        NetLib.MarkReceived(net);
+                    }
                 }
-                NetLib.MarkReceived(net);
                 SlotInUse[net] = true;
             }
         }
 
-        private static void WriteGhost(byte[] localA, byte[] localB)
+        private static readonly int[] LastSequence = new int[NetLib.MaxSlots];
+
+        /// <summary>Ghost x offset from the real player, in the buffers' fixed point (1/100 unit).</summary>
+        private const int GhostShift = 300;
+
+        private static void WriteGhost(GameSnapshot g, byte[] localA, byte[] localB)
         {
             var a = (byte[])localA.Clone();
             var b = (byte[])localB.Clone();
-            // Make the ghost a distinct "player": same character, its own nickname, step to the side.
+            // Make the ghost a distinct "player": same character, its own nickname, a step to the side.
             const string suffix = "*";
             string nick = NetLib.ReadCString(b, 0x10, NetLib.ProfileBytes);
             if (nick.Length == 0) nick = NetLib.ReadCString(NetLib.Profile(0), NetLib.ProfileBytes);
             if (nick.Length == 0) nick = "Ghost";
             WriteName(a, 0x10, nick + suffix);
             WriteName(b, 0x10, nick + suffix);
-            if (b[0x94] == 0 && b[0x95] == 0 && b[0x96] == 0 && b[0x97] == 0) b[0x94] = 1;
-            if (b[0x9B] == 0) b[0x9B] = CharacterCode(GameState.Latest.LocalPlayer.Character);
-            ShiftPosition(a, _positionOffsetA, 3f);
-            ShiftPosition(b, _positionOffsetB, 3f);
+            // Without the restored writer B[0] has no handle or class; the lobby needs both to keep the player.
+            if (BitConverter.ToInt32(b, 0x94) == 0) b[0x94] = 1;
+            if (b[0x9B] == 0) b[0x9B] = ClassCode(g);
+            ShiftFixed(a, 0xF0, GhostShift); ShiftFixed(a, 0xFC, GhostShift);
+            ShiftFixed(b, 0xF0, GhostShift); ShiftFixed(b, 0xFC, GhostShift);
             NetLib.Write(NetLib.SlotA(GhostSlot), a, NetLib.SlotBytes);
             NetLib.Write(NetLib.SlotB(GhostSlot), b, NetLib.SlotBytes);
             byte* profile = NetLib.Profile(GhostSlot);
@@ -322,36 +392,29 @@ namespace MirageNet.Game
             NetLib.MarkReceived(GhostSlot);
             SlotInUse[GhostSlot] = true;
             if (_frames % 600 == 1)
-                Log.Info(string.Format("LobbyNet ghost: nick='{0}' char={1} presence={2} posOffsetA={3} posOffsetB={4}",
-                    nick + suffix, b[0x9B], BitConverter.ToInt32(b, 0x94), _positionOffsetA, _positionOffsetB));
+                Log.Info(string.Format("LobbyNet ghost: nick='{0}' class={1} handle={2} pos=({3},{4},{5}) state={6} motion={7}",
+                    nick + suffix, b[0x9B], BitConverter.ToInt32(b, 0x94), BitConverter.ToInt16(b, 0xF0), BitConverter.ToInt16(b, 0xF2),
+                    BitConverter.ToInt16(b, 0xF4), b[0xC4], BitConverter.ToInt16(b, 0xE4)));
         }
 
-        /// <summary>Finds where the local player's position sits inside A[0]/B[0] (logged once; used to offset the ghost).</summary>
-        private static void DiscoverPositionOffsets(GameSnapshot g, byte[] a, byte[] b)
+        /// <summary>Adds to a 16-bit fixed-point field, saturating.</summary>
+        private static void ShiftFixed(byte[] buf, int offset, int delta)
         {
-            if (!g.HasLocalPlayer || (_positionOffsetA >= 0 && _positionOffsetB >= 0)) return;
-            if (Math.Abs(g.LocalPlayer.X) + Math.Abs(g.LocalPlayer.Z) < 0.5f) return;
-            if (_positionOffsetA < 0) _positionOffsetA = FindFloat3(a, g.LocalPlayer.X, g.LocalPlayer.Y, g.LocalPlayer.Z);
-            if (_positionOffsetB < 0) _positionOffsetB = FindFloat3(b, g.LocalPlayer.X, g.LocalPlayer.Y, g.LocalPlayer.Z);
-            if (_positionOffsetA >= 0 || _positionOffsetB >= 0)
-                Log.Info("LobbyNet: local position found in buffers at A+0x" + _positionOffsetA.ToString("X") + " B+0x" + _positionOffsetB.ToString("X"));
+            int v = BitConverter.ToInt16(buf, offset) + delta;
+            short s = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, v));
+            buf[offset] = (byte)s;
+            buf[offset + 1] = (byte)(s >> 8);
         }
 
-        private static int FindFloat3(byte[] buf, float x, float y, float z)
+        /// <summary>The Mirage Arena class code the lobby expects in +0x9B (4 Ventus, 5 Aqua, 6 Terra).</summary>
+        private static byte ClassCode(GameSnapshot g)
         {
-            for (int o = 0x40; o + 12 <= buf.Length; o += 4)
+            if (g.HasLocalPlayer)
             {
-                float fx = BitConverter.ToSingle(buf, o), fy = BitConverter.ToSingle(buf, o + 4), fz = BitConverter.ToSingle(buf, o + 8);
-                if (Math.Abs(fx - x) < 0.05f && Math.Abs(fy - y) < 0.05f && Math.Abs(fz - z) < 0.05f) return o;
+                int cls = *(ushort*)((byte*)g.LocalPlayer.Address + 0x33C);
+                if (cls >= 1) return (byte)((cls - 1) % 3 + 4);
             }
-            return -1;
-        }
-
-        private static void ShiftPosition(byte[] buf, int offset, float dx)
-        {
-            if (offset < 0) return;
-            float x = BitConverter.ToSingle(buf, offset) + dx;
-            Buffer.BlockCopy(BitConverter.GetBytes(x), 0, buf, offset, 4);
+            return (byte)(CharacterCode(g.LocalPlayer.Character) + 3);
         }
 
         private static void WriteName(byte[] buf, int offset, string name)

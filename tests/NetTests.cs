@@ -29,6 +29,7 @@ internal static class NetTests
         Run("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
         Run("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
         Run("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
+        Run("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"

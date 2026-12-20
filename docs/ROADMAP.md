@@ -44,15 +44,18 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * ✅ Milestone 1a — the lobby goes online on PC: `LobbyNet` starts the orphaned network library, answers the missing
   ad-hoc steps, and the lobby reaches its presence loop (state 7). The **ghost self-test spawns a remote player through
   the game's own spawn code** (first time on PC).
-* ⏳ Milestone 1b — the ghost/remote player does not move yet: the PC never writes the local player's presence data
-  (position, animation, nickname) into buffer B[0]. Next: find the PSP per-frame writer (`0x0898A580` family) and
-  restore or re-implement it, then two copies over LAN.
+* ⏳ Milestone 1b — remote players move. Found why they stood still: the PC kept the PSP's network-player controller
+  and all its per-state handlers but compiled out the two routines that fed it (the local writer `0x08989DE8` and
+  the remote reader `0x0898A580`; RE-NOTES §10). `PlayerSync` ports both back. Code complete and unit-tested;
+  **needs an in-game ghost test**, then two copies over LAN.
 * Next: ghost test → two copies seeing each other in the lobby → arena match (channel A, host block, the
   `[0xC4]/[0xC8]` match code).
 
 ## Phase 3b: co-op Arena details
 Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player
-resources, Healing Light revival, Trinity Limit joining (`Limit_*` commands), results, medals and MVP.
+resources (each player's own keyblade), results, medals and MVP, and the **group commands**: Group Cure, Healing
+Light (revival), Trinity Limit joining (the `Limit_*` script commands are still on PC) and Taunt/Group Esuna (removed
+from the HD medal shop; their data comes back with Phase 6).
 
 ## Phase 4: Versus mode (up to 6)
 Restore the cut entry (`CNetGameVSMode` ctor `0x14035A0C0`), the team/solo setup UI (`p10vsteam` / `p10vssolo`),
@@ -63,7 +66,7 @@ victim's machine.
 Turn-based board sync through `CBdNetwork`, which is lockstep and much easier than action sync. Racing restores
 `CNetGameRace` (ctor `0x140358D90`) with `CMgRrNetCar` for remote cars.
 
-## Phase 6: PSP Mirage Arena content ⏳ needs testersr own PSP dump
+## Phase 6: PSP Mirage Arena content (data from your own PSP dump)
 The HD version re-tuned the arena for solo play. It replaced MVP/ranking with per-match bonus challenges and removed
 Taunt and Group Esuna. Restoring the PSP version needs the PSP *BBS Final Mix* data (`ArenaData.bin`, arena enemy
 tables, medal shop data) from **a dump of your own UMD**. MirageNet cannot download game data. The plan is to extract
