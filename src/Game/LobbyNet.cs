@@ -65,6 +65,7 @@ namespace MirageNet.Game
             try
             {
                 NetPlayers.Bind();
+                NetPlayers.InstallProfileNameRepair(); // must succeed before the despawn repair (see NetPlayers)
                 NetPlayers.InstallDespawnRepair();
             }
             catch (Exception ex)
@@ -133,6 +134,7 @@ namespace MirageNet.Game
 
             if (lobby == IntPtr.Zero || g.World != WorldMirageArena)
             {
+                NetPlayers.LobbyOnline = false;
                 if (_loggedOnline) ReleaseLocalBlock(g);
                 _loggedOnline = false;
                 StopLibrary("left the Mirage Arena lobby");
@@ -140,6 +142,9 @@ namespace MirageNet.Game
                 Rejoin.Reset();
                 return;
             }
+
+            // The lobby's name lookup must answer as online while its presence loop runs (see NetPlayers).
+            NetPlayers.LobbyOnline = state == 7;
 
             // 0. the game takes the lobby offline by itself when the player uses a transporter (the warp only runs
             //    once the online state reads 0, as on PSP). Rejoin once its menu state machine is idle again.
@@ -284,6 +289,7 @@ namespace MirageNet.Game
             NetPlayers.SetupLocal(local);
             *(int*)(lob + 0x98) = PlayerSync.GetHandle((byte*)local);
             *(short*)(lob + LobbyStateOffset) = 7;
+            NetPlayers.LobbyOnline = true; // the presence loop runs later in this same frame
             return true;
         }
 

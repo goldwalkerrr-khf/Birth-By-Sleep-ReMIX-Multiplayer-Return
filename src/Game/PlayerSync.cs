@@ -295,6 +295,8 @@ namespace MirageNet.Game
 
         private static PlayerFn _createWeapon;
         private static readonly bool[] Reported = new bool[NetLib.MaxSlots];
+        private static readonly int[] WeaponsCreated = new int[NetLib.MaxSlots];
+        private const int WeaponLogLimit = 3;
 
         /// <summary>Binds the PSP's weapon creator (PC 0x14021B570; PSP 0x08928B10), kept intact but unused on PC.</summary>
         public static void Bind()
@@ -308,7 +310,11 @@ namespace MirageNet.Game
 
         public static void ResetReports()
         {
-            for (int i = 0; i < Reported.Length; i++) Reported[i] = false;
+            for (int i = 0; i < Reported.Length; i++)
+            {
+                Reported[i] = false;
+                WeaponsCreated[i] = 0;
+            }
         }
 
         /// <summary>Game thread only. Packs the local lobby/match player into its buffer.</summary>
@@ -353,14 +359,17 @@ namespace MirageNet.Game
             // (0x08928B10) once the keyblade was loaded.
             if (*(IntPtr*)(pl + Weapon) == IntPtr.Zero && _createWeapon != null && local != 0)
             {
-                Log.Info("PlayerSync: net slot " + net + " has no weapon; creating one with the game's own routine");
+                bool log = WeaponsCreated[net]++ < WeaponLogLimit;
+                if (log) Log.Info("PlayerSync: net slot " + net + " has no weapon; creating one with the game's own routine");
                 _createWeapon(player);
                 *(uint*)(pl + Flags) &= ~3u;
                 *(float*)(pl + Budget) = 0f;
                 byte* transform = *(byte**)(pl + Transform);
                 if (transform != null) *(uint*)(transform + 0x170) |= 0x80u;
-                Log.Info(string.Format("PlayerSync: created a weapon for net slot {0} (keyblade {1}{2}) -> {3}",
-                    net, local, wanted != local ? ", sender has " + wanted : "", Native.Hex(*(IntPtr*)(pl + Weapon))));
+                if (log)
+                    Log.Info(string.Format("PlayerSync: created a weapon for net slot {0} (keyblade {1}{2}) -> {3}{4}",
+                        net, local, wanted != local ? ", sender has " + wanted : "", Native.Hex(*(IntPtr*)(pl + Weapon)),
+                        WeaponsCreated[net] == WeaponLogLimit ? " (further ones for this slot are not logged)" : ""));
             }
         }
     }

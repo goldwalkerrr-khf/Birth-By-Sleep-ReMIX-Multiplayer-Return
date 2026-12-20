@@ -84,4 +84,24 @@ internal static class RejoinTests
         for (int i = 0; i < 100; i++) Check(Step(t, 0, 0, true) == RejoinTracker.Action.None, "never online, nothing to rejoin");
         Check(!t.Pending, "no rejoin after a failed first join");
     }
+
+    public static void DespawnGuardStopsLoops()
+    {
+        var g = new DespawnGuard(6);
+        int now = 1000;
+        for (int i = 0; i < DespawnGuard.MaxDespawns; i++, now += 33)
+            Check(g.Check(5, now) == DespawnGuard.Verdict.Despawn, "normal despawns pass");
+        Check(g.Check(5, now) == DespawnGuard.Verdict.SkipAndWarn, "a loop is stopped once with a warning");
+        Check(g.Check(5, now + 100) == DespawnGuard.Verdict.Skip, "then kept quietly");
+        Check(g.Check(4, now + 100) == DespawnGuard.Verdict.Despawn, "other slots are not affected");
+        Check(g.Check(5, now + DespawnGuard.PauseMs + 1) == DespawnGuard.Verdict.Despawn, "resumes after the pause");
+    }
+
+    public static void DespawnGuardAllowsNormalLeaves()
+    {
+        var g = new DespawnGuard(6);
+        int now = int.MaxValue - 5000; // TickCount wraps after ~25 days
+        for (int i = 0; i < 50; i++, now = unchecked(now + DespawnGuard.WindowMs + 500))
+            Check(g.Check(1, now) == DespawnGuard.Verdict.Despawn, "spaced-out despawns always pass (incl. clock wrap)");
+    }
 }

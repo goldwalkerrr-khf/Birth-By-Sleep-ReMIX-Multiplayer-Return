@@ -34,6 +34,8 @@ internal static class NetTests
         Run("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Run("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);
         Run("No rejoin after a failed first join", RejoinTests.ErrorsBeforeOnlineAreNotRejoined);
+        Run("Despawn guard stops a spawn/kill loop and lets real leaves through", RejoinTests.DespawnGuardStopsLoops);
+        Run("Despawn guard: spaced-out despawns always pass", RejoinTests.DespawnGuardAllowsNormalLeaves);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"

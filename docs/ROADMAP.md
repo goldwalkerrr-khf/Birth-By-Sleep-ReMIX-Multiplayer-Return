@@ -50,7 +50,9 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   running, jumping and keyblade combos.
 * ⏳ Milestone 1c — stay online through transporters. A transporter takes the lobby offline (original behaviour),
   and the PC never removed remote players, so the ghost froze. Restored the PSP despawn and added an automatic rejoin
-  that skips the spawn-point teleport (RE-NOTES §9). Unit-tested; **needs an in-game test**.
+  that skips the spawn-point teleport (RE-NOTES §9). In-game (2026-12-20) the rejoin worked, but the restored
+  despawn exposed a placeholder-name bug in the lobby's presence check that killed the ghost every frame; fixed by
+  patching the name lookup. **Needs an in-game re-test.**
 * Next: two copies over LAN.
 * Then: arena match (channel A, host block, the `[0xC4]/[0xC8]` match code).
 

@@ -210,6 +210,16 @@ from vfunc 1 (`0x14034DE30`). It is the PSP's (`+0x4C`, `0x08A3EFA0`) almost lin
   therefore stayed behind, frozen, after the lobby went offline. MirageNet patches that return to run the PSP
   logic (`NetPlayers`). Callers are all lobby/match code (`0x14034xxxx`, `0x14035xxxx`); the teardown paths pass
   `0x10` ("all"), for which MirageNet removes slots 1–5 and leaves slot 0 to the PC's code.
+* **The presence check needs the network-game flag.** Each frame the presence loop compares a remote player's
+  name (`+0x710`) with `sub_1401AD420(slot, 0, 0)`. When the network-game flag (`0x150FA0548`, PSP `0x08B5BE74`,
+  mirrors lobby `+0x58` bit 0) is 0, that lookup returns a placeholder system message (`0x1C008400`) instead of the
+  slot's profile name. On PSP the terminal set the flag when you chose to go online; on PC nothing sets it, so the
+  check failed for every remote player every frame. While the despawn was gutted that was invisible, but with the
+  despawn restored it became a spawn/kill loop: 4,512 kills in two minutes on 2026-12-20. Setting the flag itself
+  would enable about 80 other readers. Some of them index by the player number, which is 255 because the library's
+  "network on" flag `0x80` (which `sub_140270E30` needs to assign numbers) is never set. So MirageNet patches only
+  this lookup (`0x1401AD436`) to read "flag OR MirageNet lobby online", plus a guard that pauses the despawn for a
+  slot if it repeats more than 8 times in 3 s.
 * **Rejoining without the teleport.** Lobby state 4 is: arena mode 6 (`sub_14026CB20`, which also keeps the previous
   mode at `+0x158`), manager flags `0x150F9EE48` |= `0x80000000`, a teleport to spawn point 3/4 (the transform's
   position and previous position, the player's warp method vfunc `+0x110` → `0x1401D1D40`, camera snap
