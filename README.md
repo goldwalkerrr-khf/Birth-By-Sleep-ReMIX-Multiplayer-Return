@@ -85,6 +85,10 @@ single copy: with *PSP movement sync* on, the ghost copies your movements. Using
 offline for a moment, as in the original game; MirageNet brings it back online where you arrive. Untick the first two
 before starting a match. If something misbehaves, untick *PSP movement sync* and include the log in your report.
 
+**Two players (or two copies on one PC):** connect the two games first (see above), go to the Mirage Arena lobby in
+both, then tick *Online Mirage Arena lobby* in both, with *Ghost self-test* off. Each game should show the other
+player moving around the lobby. Both must run the same MirageNet build; a mismatch is refused when connecting.
+
 ## Building and testing
 
 ```powershell
