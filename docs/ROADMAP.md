@@ -53,6 +53,8 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   that skips the spawn-point teleport (RE-NOTES §9). In-game (2026-12-20) the rejoin worked, but the restored
   despawn exposed a placeholder-name bug in the lobby's presence check that killed the ghost every frame; fixed by
   patching the name lookup. **Needs an in-game re-test.**
+* ✅ Network buffers are sent packed (zero runs skipped; protocol 2): about a third of the bytes in the lobby,
+  important for internet play with several players.
 * Next: two copies over LAN.
 * Then: arena match (channel A, host block, the `[0xC4]/[0xC8]` match code).
 

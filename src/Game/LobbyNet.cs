@@ -255,9 +255,23 @@ namespace MirageNet.Game
 
             ApplyRemoteSlots();
 
-            // 4. ghost self-test
-            if (GhostTest) WriteGhost(g, localA, localB);
-            else if (SlotInUse[GhostSlot] && !NetSlotOfSession.ContainsValue(GhostSlot)) ClearSlot(GhostSlot);
+            // 4. ghost self-test: mirrors what the writer packed. Without it (PSP movement sync off) B[0] holds no state
+            //    and the ghost would be a nameless copy at the map origin, so keep it away until there is state.
+            bool haveState = BitConverter.ToInt32(localB, 0x94) != 0 && BitConverter.ToInt32(localB, 0x08) != 0;
+            if (GhostTest && haveState)
+            {
+                _ghostWaitLogged = false;
+                WriteGhost(g, localA, localB);
+            }
+            else
+            {
+                if (GhostTest && !_ghostWaitLogged)
+                {
+                    _ghostWaitLogged = true;
+                    Log.Info("LobbyNet: ghost self-test is waiting for your state (it needs PSP movement sync)");
+                }
+                if (SlotInUse[GhostSlot] && !NetSlotOfSession.ContainsValue(GhostSlot)) ClearSlot(GhostSlot);
+            }
 
             // 5. every remote player takes its sender's state (restored PSP reader); without it they stand still
             if (sync)
@@ -433,6 +447,7 @@ namespace MirageNet.Game
         }
 
         private static readonly int[] LastSequence = new int[NetLib.MaxSlots];
+        private static bool _ghostWaitLogged;
 
         /// <summary>Ghost x offset from the real player, in the buffers' fixed point (1/100 unit).</summary>
         private const int GhostShift = 300;
@@ -448,9 +463,7 @@ namespace MirageNet.Game
             if (nick.Length == 0) nick = "Ghost";
             WriteName(a, 0x10, nick + suffix);
             WriteName(b, 0x10, nick + suffix);
-            // Without the restored writer B[0] has no handle or class; the lobby needs both to keep the player.
-            if (BitConverter.ToInt32(b, 0x94) == 0) b[0x94] = 1;
-            if (b[0x9B] == 0) b[0x9B] = ClassCode(g);
+            if (b[0x9B] == 0) b[0x9B] = ClassCode(g); // the lobby needs the class code to keep the player
             ShiftFixed(a, 0xF0, GhostShift); ShiftFixed(a, 0xFC, GhostShift);
             ShiftFixed(b, 0xF0, GhostShift); ShiftFixed(b, 0xFC, GhostShift);
             NetLib.Write(NetLib.SlotA(GhostSlot), a, NetLib.SlotBytes);

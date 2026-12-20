@@ -36,6 +36,9 @@ internal static class NetTests
         Run("No rejoin after a failed first join", RejoinTests.ErrorsBeforeOnlineAreNotRejoined);
         Run("Despawn guard stops a spawn/kill loop and lets real leaves through", RejoinTests.DespawnGuardStopsLoops);
         Run("Despawn guard: spaced-out despawns always pass", RejoinTests.DespawnGuardAllowsNormalLeaves);
+        Run("Packed buffers: exact round trips (dense, sparse, edges)", SlotCodecTests.RoundTrips);
+        Run("Packed buffers: a lobby buffer is less than half size", SlotCodecTests.LobbyBufferIsSmall);
+        Run("Packed buffers: malformed input is rejected", SlotCodecTests.RejectsBadInput);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"

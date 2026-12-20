@@ -41,7 +41,7 @@ namespace MirageNet.Net
     /// </summary>
     public sealed class Session
     {
-        public const ushort ProtocolVersion = 1;
+        public const ushort ProtocolVersion = 2; // 2: network-library buffers are sent SlotCodec-packed (payload types 4/5)
         public const int MaxSlots = 6;
         public const byte ToAll = 255;
 

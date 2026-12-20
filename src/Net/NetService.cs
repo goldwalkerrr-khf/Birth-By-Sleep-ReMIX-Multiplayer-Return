@@ -100,7 +100,8 @@ namespace MirageNet.Net
         public static volatile GameSnapshot LatestGame;
 
         // Network-library buffer exchange (game thread <-> network thread).
-        public const byte PayloadPresence = 1, PayloadSlotA = 2, PayloadSlotB = 3;
+        /// <summary>2/3: raw 0x400-byte buffers (protocol 1); 4/5: <see cref="SlotCodec"/>-packed (protocol 2+).</summary>
+        public const byte PayloadPresence = 1, PayloadSlotA = 2, PayloadSlotB = 3, PayloadSlotAPacked = 4, PayloadSlotBPacked = 5;
         private const int SlotRateHz = 30;
         private static readonly object SlotLock = new object();
         private static byte[] _pendingLocalA, _pendingLocalB;
@@ -134,15 +135,36 @@ namespace MirageNet.Net
 
         private static void OnStateReceived(byte slot, byte[] payload)
         {
-            if (payload.Length < 1 + 0x400 || (payload[0] != PayloadSlotA && payload[0] != PayloadSlotB)) return;
-            var data = new byte[0x400];
-            Buffer.BlockCopy(payload, 1, data, 0, 0x400);
+            byte[] data;
+            if (!TryDecodeSlot(payload, out data)) return;
+            bool isA = payload[0] == PayloadSlotA || payload[0] == PayloadSlotAPacked;
             lock (SlotLock)
             {
                 RemoteSlots r;
                 if (!Remote.TryGetValue(slot, out r)) { r = new RemoteSlots(); Remote[slot] = r; }
-                if (payload[0] == PayloadSlotA) r.A = data; else r.B = data;
+                if (isA) r.A = data; else r.B = data;
                 r.LastUtc = DateTime.UtcNow;
+            }
+        }
+
+        /// <summary>Decodes a buffer payload (raw or packed); false for anything else or anything malformed.</summary>
+        public static bool TryDecodeSlot(byte[] payload, out byte[] data)
+        {
+            data = null;
+            if (payload == null || payload.Length < 1) return false;
+            switch (payload[0])
+            {
+                case PayloadSlotA:
+                case PayloadSlotB:
+                    if (payload.Length < 1 + SlotCodec.BufferBytes) return false;
+                    data = new byte[SlotCodec.BufferBytes];
+                    Buffer.BlockCopy(payload, 1, data, 0, SlotCodec.BufferBytes);
+                    return true;
+                case PayloadSlotAPacked:
+                case PayloadSlotBPacked:
+                    return SlotCodec.TryDecode(payload, 1, payload.Length - 1, out data);
+                default:
+                    return false;
             }
         }
 
@@ -157,8 +179,8 @@ namespace MirageNet.Net
             }
             if (a == null && b == null) return;
             _nextSlotSendMs = now + 1000 / SlotRateHz;
-            if (a != null) _session.BroadcastState(Tag(PayloadSlotA, a));
-            if (b != null) _session.BroadcastState(Tag(PayloadSlotB, b));
+            if (a != null) _session.BroadcastState(Tag(PayloadSlotAPacked, SlotCodec.Encode(a)));
+            if (b != null) _session.BroadcastState(Tag(PayloadSlotBPacked, SlotCodec.Encode(b)));
         }
 
         private static byte[] Tag(byte type, byte[] data)
