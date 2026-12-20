@@ -79,22 +79,40 @@ namespace MirageNet.Game
             });
         }
 
-        /// <summary>PSP 0x089866CC for slots 1..5: kill the slot's player object and clear its handle. Game thread.</summary>
+        /// <summary>Slot value the game passes to mean "every player" (lobby and match teardown paths).</summary>
+        private const int AllSlots = 0x10;
+
+        /// <summary>
+        /// PSP 0x089866CC for remote slots: kill the slot's player object and clear its handle. Slot 0x10 ("all", used
+        /// by the teardown paths) removes slots 1..5; the local player (slot 0) stays with the PC's own code.
+        /// Called from the patched sub_14026B220 on the game thread.
+        /// </summary>
         private static void Despawn(int slot)
         {
             try
             {
-                if (slot < 1 || slot >= NetLib.MaxSlots) return;
-                byte* manager = Manager;
-                IntPtr obj = _find(slot, 0);
-                if (obj != IntPtr.Zero) Kill(obj);
-                if (manager != null) *(int*)(manager + Handles + slot * 4) = 0;
-                if (obj != IntPtr.Zero) Log.Info("NetPlayers: removed the remote player in net slot " + slot + " (restored PSP despawn)");
+                if (slot == AllSlots)
+                {
+                    for (int s = 1; s < NetLib.MaxSlots; s++) DespawnOne(s);
+                }
+                else if (slot >= 1 && slot < NetLib.MaxSlots)
+                {
+                    DespawnOne(slot);
+                }
             }
             catch (Exception ex)
             {
                 Log.Error("NetPlayers: despawn of slot " + slot + " failed", ex);
             }
+        }
+
+        private static void DespawnOne(int slot)
+        {
+            byte* manager = Manager;
+            IntPtr obj = _find(slot, 0);
+            if (obj != IntPtr.Zero) Kill(obj);
+            if (manager != null) *(int*)(manager + Handles + slot * 4) = 0;
+            if (obj != IntPtr.Zero) Log.Info("NetPlayers: removed the remote player in net slot " + slot + " (restored PSP despawn)");
         }
 
         /// <summary>The object's own kill method (vfunc +0x40: sets the "dead" bit, the object list deletes it).</summary>

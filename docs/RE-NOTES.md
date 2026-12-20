@@ -208,7 +208,8 @@ from vfunc 1 (`0x14034DE30`). It is the PSP's (`+0x4C`, `0x08A3EFA0`) almost lin
   in the manager table (`+0x138 + 4i`; PSP `+0xB8`). The PC version still does this for story mode, but in lobby and
   match mode (manager `+0x154` ≥ 5) it returns at once for every slot except 0 (`0x14026B296`). Remote players
   therefore stayed behind, frozen, after the lobby went offline. MirageNet patches that return to run the PSP
-  logic (`NetPlayers`).
+  logic (`NetPlayers`). Callers are all lobby/match code (`0x14034xxxx`, `0x14035xxxx`); the teardown paths pass
+  `0x10` ("all"), for which MirageNet removes slots 1–5 and leaves slot 0 to the PC's code.
 * **Rejoining without the teleport.** Lobby state 4 is: arena mode 6 (`sub_14026CB20`, which also keeps the previous
   mode at `+0x158`), manager flags `0x150F9EE48` |= `0x80000000`, a teleport to spawn point 3/4 (the transform's
   position and previous position, the player's warp method vfunc `+0x110` → `0x1401D1D40`, camera snap
