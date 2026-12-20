@@ -1,0 +1,386 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using MirageNet.Net;
+
+/// <summary>
+/// Standalone tests for the MirageNet network stack (no game needed). Runs everything over loopback UDP,
+/// including simulated packet loss. Exit code 0 = all passed.
+/// </summary>
+internal static class NetTests
+{
+    private static int _failures;
+    private static int _passed;
+
+    private static int Main()
+    {
+        Run("Wire format round trip", WireRoundTrip);
+        Run("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", UdpReliability);
+        Run("UDP unreliable channel drops stale packets", UdpUnreliable);
+        Run("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
+        Run("Session: wrong password and full session are rejected", SessionRejects);
+        Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
+        Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
+        Run("LAN discovery datagrams over loopback", Discovery);
+        Run("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
+        Run("Native: import-slot hook routes through managed code and back", NativeTests.ImportSlotHook);
+        Run("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
+        Run("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
+        Run("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
+        Console.WriteLine();
+        Console.WriteLine(_failures == 0
+            ? "ALL " + _passed + " TESTS PASSED"
+            : _failures + " TEST(S) FAILED, " + _passed + " passed");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Run(string name, Action test)
+    {
+        var sw = Stopwatch.StartNew();
+        Console.Write("- " + name + " ... ");
+        try
+        {
+            test();
+            _passed++;
+            Console.WriteLine("ok (" + sw.ElapsedMilliseconds + " ms)");
+        }
+        catch (Exception ex)
+        {
+            _failures++;
+            Console.WriteLine("FAILED");
+            Console.WriteLine("    " + ex.Message);
+        }
+        finally
+        {
+            UdpTransport.TestDropRate = 0;
+            Session.SilenceTimeoutMs = 12000;
+            Session.HeartbeatIntervalMs = 1000;
+        }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static void PumpUntil(Func<bool> done, int timeoutMs, params Action[] pumps)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!done())
+        {
+            if (sw.ElapsedMilliseconds > timeoutMs) throw new Exception("timed out after " + timeoutMs + " ms");
+            foreach (Action p in pumps) p();
+            System.Threading.Thread.Sleep(1);
+        }
+    }
+
+    private static void PumpFor(int ms, params Action[] pumps)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < ms)
+        {
+            foreach (Action p in pumps) p();
+            System.Threading.Thread.Sleep(1);
+        }
+    }
+
+    private static int _nextPort = 47930;
+    private static int FreshPort() { return _nextPort++; }
+
+    // ------------------------------------------------------------------ tests
+
+    private static void WireRoundTrip()
+    {
+        var w = new WireWriter(4);
+        w.U8(7).U16(65000).U32(0xDEADBEEF).I32(-5).U64(0x0123456789ABCDEFUL).F32(3.25f).Str("Mirage ünïcødé").Bool(true);
+        w.Blob(new byte[] { 1, 2, 3 }, 0, 3);
+        var r = new WireReader(w.Buffer, 0, w.Length);
+        Check(r.U8() == 7, "u8");
+        Check(r.U16() == 65000, "u16");
+        Check(r.U32() == 0xDEADBEEF, "u32");
+        Check(r.I32() == -5, "i32");
+        Check(r.U64() == 0x0123456789ABCDEFUL, "u64");
+        Check(r.F32() == 3.25f, "f32");
+        Check(r.Str() == "Mirage ünïcødé", "str");
+        Check(r.Bool(), "bool");
+        byte[] blob = r.Blob();
+        Check(blob.Length == 3 && blob[2] == 3, "blob");
+        Check(r.Remaining == 0, "remaining");
+        bool threw = false;
+        try { r.U8(); } catch (WireException) { threw = true; }
+        Check(threw, "reading past the end must throw");
+    }
+
+    private static byte[] Pattern(int index, int length)
+    {
+        var b = new byte[length];
+        b[0] = (byte)index; b[1] = (byte)(index >> 8); b[2] = (byte)(index >> 16); b[3] = (byte)(index >> 24);
+        for (int i = 4; i < length; i++) b[i] = (byte)(index * 31 + i * 7);
+        return b;
+    }
+
+    private static void UdpReliability()
+    {
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        int hostSideConn = -1, guestSideConn = -1;
+        host.Connected += c => hostSideConn = c;
+        guest.Connected += c => guestSideConn = c;
+        guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+        PumpUntil(() => hostSideConn > 0 && guestSideConn > 0, 5000, host.Poll, guest.Poll);
+
+        UdpTransport.TestDropRate = 0.20;
+        var rng = new Random(1234);
+        const int count = 400;
+        var sizes = new int[count];
+        for (int i = 0; i < count; i++) sizes[i] = i % 97 == 0 ? 200000 : 4 + rng.Next(3000);
+
+        var gotAtHost = new List<int>();
+        var gotAtGuest = new List<int>();
+        string error = null;
+        host.Received += (c, ch, data, off, len) => Verify(gotAtHost, sizes, data, off, len, ref error);
+        guest.Received += (c, ch, data, off, len) => Verify(gotAtGuest, sizes, data, off, len, ref error);
+
+        for (int i = 0; i < count; i++)
+        {
+            byte[] m = Pattern(i, sizes[i]);
+            guest.Send(guestSideConn, Channels.Events, Delivery.Reliable, m, 0, m.Length);
+            host.Send(hostSideConn, Channels.Events, Delivery.Reliable, m, 0, m.Length);
+        }
+        PumpUntil(() => error != null || gotAtHost.Count == count && gotAtGuest.Count == count, 90000, host.Poll, guest.Poll);
+        Check(error == null, error);
+        host.Dispose();
+        guest.Dispose();
+    }
+
+    private static void Verify(List<int> got, int[] sizes, byte[] data, int off, int len, ref string error)
+    {
+        int index = data[off] | data[off + 1] << 8 | data[off + 2] << 16 | data[off + 3] << 24;
+        if (index != got.Count) { error = "out of order: expected #" + got.Count + " got #" + index; return; }
+        if (len != sizes[index]) { error = "message #" + index + " has length " + len + ", expected " + sizes[index]; return; }
+        byte[] expect = Pattern(index, len);
+        for (int i = 0; i < len; i++)
+        {
+            if (data[off + i] != expect[i]) { error = "message #" + index + " corrupted at byte " + i; return; }
+        }
+        got.Add(index);
+    }
+
+    private static void UdpUnreliable()
+    {
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        int hostConn = -1, guestConn = -1;
+        host.Connected += c => hostConn = c;
+        guest.Connected += c => guestConn = c;
+        guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+        PumpUntil(() => hostConn > 0 && guestConn > 0, 5000, host.Poll, guest.Poll);
+
+        var received = new List<int>();
+        host.Received += (c, ch, data, off, len) => received.Add(BitConverter.ToInt32(data, off));
+        for (int i = 0; i < 200; i++)
+        {
+            byte[] m = BitConverter.GetBytes(i);
+            guest.Send(guestConn, Channels.State, Delivery.Unreliable, m, 0, m.Length);
+        }
+        PumpFor(300, host.Poll, guest.Poll);
+        Check(received.Count > 0, "nothing received on the unreliable channel");
+        for (int i = 1; i < received.Count; i++) Check(received[i] > received[i - 1], "unreliable delivery went backwards");
+        host.Dispose();
+        guest.Dispose();
+    }
+
+    private sealed class Peer
+    {
+        public Session Session;
+        public readonly List<string> Chat = new List<string>();
+        public readonly List<string> States = new List<string>();
+        public readonly List<string> Events = new List<string>();
+        public string ClosedReason;
+
+        public void Attach()
+        {
+            Session.ChatReceived += (slot, name, text) => Chat.Add(name + ":" + text);
+            Session.StateReceived += (slot, payload) => States.Add(slot + ":" + Encoding.UTF8.GetString(payload));
+            Session.EventReceived += (slot, payload) => Events.Add(slot + ":" + Encoding.UTF8.GetString(payload));
+            Session.Closed += reason => ClosedReason = reason;
+        }
+
+        public void Poll() { Session.Poll(); }
+    }
+
+    private static Peer MakeHost(int port, string name, int maxPlayers, string password)
+    {
+        var transport = new UdpTransport(port) { AcceptIncoming = true };
+        var p = new Peer
+        {
+            Session = Session.CreateHost(transport, new LocalPlayerInfo { Name = name, Character = 2, Password = password }, "Test Arena", maxPlayers),
+        };
+        p.Attach();
+        return p;
+    }
+
+    private static Peer MakeGuest(int port, string name, string password)
+    {
+        var transport = new UdpTransport(0);
+        var p = new Peer
+        {
+            Session = Session.CreateGuest(transport, new LocalPlayerInfo { Name = name, Character = 3, Password = password }, -1),
+        };
+        p.Attach();
+        p.Session.SetHostConnection(transport.Connect(new IPEndPoint(IPAddress.Loopback, port)));
+        return p;
+    }
+
+    private static int CountMembers(Session s)
+    {
+        int n = 0;
+        foreach (Member m in s.Members) if (m != null) n++;
+        return n;
+    }
+
+    private static void SessionFlow()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Aqua", 3, "");
+        Peer g1 = MakeGuest(port, "Ven", "");
+        Peer g2 = MakeGuest(port, "Terra", "");
+        Action[] all = { host.Poll, g1.Poll, g2.Poll };
+
+        PumpUntil(() => g1.Session.State == SessionState.Joined && g2.Session.State == SessionState.Joined &&
+                        CountMembers(host.Session) == 3 && CountMembers(g1.Session) == 3 && CountMembers(g2.Session) == 3, 5000, all);
+        Check(g1.Session.LocalSlot != g2.Session.LocalSlot, "guests got the same slot");
+        Check(g2.Session.Members[g1.Session.LocalSlot].Name == "Ven", "roster name not propagated");
+
+        g1.Session.SendChat("hello from ven");
+        PumpUntil(() => g2.Chat.Contains("Ven:hello from ven") && host.Chat.Contains("Ven:hello from ven"), 3000, all);
+
+        g2.Session.BroadcastState(Encoding.UTF8.GetBytes("pos-1"));
+        PumpUntil(() => g1.States.Contains(g2.Session.LocalSlot + ":pos-1") && host.States.Contains(g2.Session.LocalSlot + ":pos-1"), 3000, all);
+
+        host.Session.BroadcastState(Encoding.UTF8.GetBytes("host-pos"));
+        PumpUntil(() => g1.States.Contains("0:host-pos") && g2.States.Contains("0:host-pos"), 3000, all);
+
+        g1.Session.SendEvent(Session.ToAll, Encoding.UTF8.GetBytes("trinity-limit"));
+        PumpUntil(() => host.Events.Contains(g1.Session.LocalSlot + ":trinity-limit") &&
+                        g2.Events.Contains(g1.Session.LocalSlot + ":trinity-limit"), 3000, all);
+
+        g1.Session.SendEvent(g2.Session.LocalSlot, Encoding.UTF8.GetBytes("direct"));
+        PumpUntil(() => g2.Events.Contains(g1.Session.LocalSlot + ":direct"), 3000, all);
+        Check(!host.Events.Contains(g1.Session.LocalSlot + ":direct"), "direct event leaked to the host");
+
+        g1.Session.UpdateSelf(1, true);
+        PumpUntil(() => g2.Session.Members[g1.Session.LocalSlot] != null && g2.Session.Members[g1.Session.LocalSlot].Ready, 4000, all);
+
+        g2.Session.Leave("bye");
+        PumpUntil(() => CountMembers(host.Session) == 2 && CountMembers(g1.Session) == 2, 4000, host.Poll, g1.Poll);
+
+        host.Session.Leave("host quit");
+        PumpUntil(() => g1.ClosedReason != null, 4000, g1.Poll);
+        Check(g1.ClosedReason.Contains("host"), "guest close reason was: " + g1.ClosedReason);
+    }
+
+    private static void SessionRejects()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 2, "secret");
+        Peer wrong = MakeGuest(port, "Intruder", "nope");
+        PumpUntil(() => wrong.ClosedReason != null, 5000, host.Poll, wrong.Poll);
+        Check(wrong.ClosedReason.Contains("password"), "reason was: " + wrong.ClosedReason);
+
+        Peer ok = MakeGuest(port, "Friend", "secret");
+        PumpUntil(() => ok.Session.State == SessionState.Joined, 5000, host.Poll, ok.Poll);
+
+        Peer third = MakeGuest(port, "Late", "secret");
+        PumpUntil(() => third.ClosedReason != null, 5000, host.Poll, ok.Poll, third.Poll);
+        Check(third.ClosedReason.Contains("full"), "reason was: " + third.ClosedReason);
+        host.Session.Leave("done");
+        PumpFor(100, ok.Poll);
+    }
+
+    private static void SessionTimeout()
+    {
+        Session.SilenceTimeoutMs = 1500;
+        Session.HeartbeatIntervalMs = 200;
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "");
+        Peer g = MakeGuest(port, "Ghost", "");
+        PumpUntil(() => g.Session.State == SessionState.Joined && CountMembers(host.Session) == 2, 5000, host.Poll, g.Poll);
+        // The guest stops polling (crash / frozen game): the host must notice on its own.
+        PumpUntil(() => CountMembers(host.Session) == 1, 6000, host.Poll);
+        host.Session.Leave("done");
+    }
+
+    private static void SessionUnderLoss()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "");
+        Peer g1 = MakeGuest(port, "A", "");
+        Peer g2 = MakeGuest(port, "B", "");
+        Action[] all = { host.Poll, g1.Poll, g2.Poll };
+        PumpUntil(() => g1.Session.State == SessionState.Joined && g2.Session.State == SessionState.Joined, 5000, all);
+        UdpTransport.TestDropRate = 0.10;
+        var sw = Stopwatch.StartNew();
+        int i = 0, statesSent = 0;
+        while (sw.ElapsedMilliseconds < 3000)
+        {
+            if (i % 2 == 0)
+            {
+                g1.Session.BroadcastState(Encoding.UTF8.GetBytes("a" + i));
+                g2.Session.BroadcastState(Encoding.UTF8.GetBytes("b" + i));
+                g1.Session.SendChat("msg" + i);
+                statesSent++;
+            }
+            i++;
+            foreach (Action p in all) p();
+            System.Threading.Thread.Sleep(1);
+        }
+        UdpTransport.TestDropRate = 0;
+        PumpFor(2500, all);
+        Check(host.Session.State == SessionState.Joined && g1.Session.State == SessionState.Joined &&
+              g2.Session.State == SessionState.Joined, "a session closed under packet loss");
+        // g1 -> host -> g2 is two lossy hops (~81% expected). Unreliable state may drop; it must not collapse.
+        int relayed = 0;
+        foreach (string s in g2.States) if (s.StartsWith(g1.Session.LocalSlot + ":a")) relayed++;
+        Check(relayed >= statesSent * 0.6, "too few relayed state packets: " + relayed + " of " + statesSent);
+        int chats = 0;
+        foreach (string c in g2.Chat) if (c.StartsWith("A:msg")) chats++;
+        int sent = 0;
+        foreach (string c in host.Chat) if (c.StartsWith("A:msg")) sent++;
+        Check(chats == sent && sent > 0, "reliable chat lost under packet loss (" + chats + " of " + sent + ")");
+        host.Session.Leave("done");
+        PumpFor(100, g1.Poll, g2.Poll);
+    }
+
+    private static void LogRedaction()
+    {
+        string s = MirageNet.Core.Log.Redact("peer 203.0.113.45:47821 lan 192.168.1.20 loop 127.0.0.1 nat 10.0.0.7 v1.0.0.1");
+        Check(!s.Contains("203.0.113.45"), "public IP not masked: " + s);
+        Check(s.Contains("x.x.x.x:47821"), "masked form missing: " + s);
+        Check(s.Contains("192.168.1.20") && s.Contains("127.0.0.1") && s.Contains("10.0.0.7"), "private addresses should stay: " + s);
+    }
+
+    private static void Discovery()
+    {
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var scanner = new UdpTransport(0);
+        string answer = null;
+        host.UnconnectedReceived += (from, data, off, len) =>
+        {
+            byte[] reply = Encoding.UTF8.GetBytes("R:" + Encoding.UTF8.GetString(data, off, len));
+            host.SendUnconnected(from, reply, 0, reply.Length);
+        };
+        scanner.UnconnectedReceived += (from, data, off, len) => answer = Encoding.UTF8.GetString(data, off, len);
+        byte[] q = Encoding.UTF8.GetBytes("Q42");
+        scanner.SendUnconnected(new IPEndPoint(IPAddress.Loopback, port), q, 0, q.Length);
+        PumpUntil(() => answer != null, 3000, host.Poll, scanner.Poll);
+        Check(answer == "R:Q42", "unexpected discovery answer " + answer);
+        host.Dispose();
+        scanner.Dispose();
+    }
+}

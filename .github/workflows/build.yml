@@ -1,0 +1,19 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repository safety check (no game files, no personal data)
+        shell: powershell
+        run: .\tools\check-repo.ps1
+
+      - name: Build and run the test-suite
+        shell: powershell
+        run: .\build.ps1 -Test

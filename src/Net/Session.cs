@@ -1,0 +1,640 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using MirageNet.Core;
+
+namespace MirageNet.Net
+{
+    public enum SessionRole { Host, Guest }
+
+    public enum SessionState { Connecting, Joined, Closed }
+
+    /// <summary>One participant. Slot 0 is always the host.</summary>
+    public sealed class Member
+    {
+        public byte Slot;
+        public string Name = "";
+        public byte Character;
+        public bool Ready;
+        public int PingMs = -1;
+        internal int Connection = -1;     // host side: transport connection of this guest
+        public byte[] LastState;          // latest opaque game-state blob from this player
+        public DateTime LastStateUtc;
+
+        public Member Clone()
+        {
+            return (Member)MemberwiseClone();
+        }
+    }
+
+    public sealed class LocalPlayerInfo
+    {
+        public string Name = "Player";
+        public byte Character;
+        public string Password = "";
+    }
+
+    /// <summary>
+    /// Transport-independent multiplayer session (star topology: guests talk to the host, the host relays).
+    /// Handles the join handshake with version/build checks, player slots, roster, chat, heartbeats and
+    /// routing of game state (unreliable) and game events (reliable). Runs on the network thread only.
+    /// </summary>
+    public sealed class Session
+    {
+        public const ushort ProtocolVersion = 1;
+        public const int MaxSlots = 6;
+        public const byte ToAll = 255;
+
+        // Control messages (channel 0, reliable)
+        private const byte MHello = 1, MWelcome = 2, MReject = 3, MRoster = 4, MChat = 5, MUpdateSelf = 6,
+                           MPing = 7, MPong = 8, MLeave = 9, MMode = 10;
+        // Game traffic
+        private const byte MState = 20;   // channel 1, unreliable
+        private const byte MEvent = 30;   // channel 2, reliable
+
+        public static int HeartbeatIntervalMs = 1000;
+        public static int SilenceTimeoutMs = 12000;
+        public static int JoinTimeoutMs = 20000;
+
+        private readonly ITransport _transport;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly WireWriter _w = new WireWriter(512);
+        private readonly LocalPlayerInfo _local;
+        private readonly Dictionary<int, long> _lastHeard = new Dictionary<int, long>();
+        private readonly Dictionary<int, long> _lastPing = new Dictionary<int, long>();
+        private int _hostConnection = -1;
+        private long _joinStartedMs;
+        private long _lastHelloMs = -100000;
+        private long _lastRosterMs;
+        private bool _rosterDirty;
+
+        public SessionRole Role { get; private set; }
+        public SessionState State { get; private set; }
+        public string SessionName { get; private set; }
+        public int MaxPlayers { get; private set; }
+        public byte LocalSlot { get; private set; }
+        public string CloseReason { get; private set; }
+        public byte Mode { get; private set; }
+        public string ModeParams { get; private set; }
+        public ITransport Transport { get { return _transport; } }
+
+        /// <summary>Indexed by slot; null entries are free.</summary>
+        public readonly Member[] Members = new Member[MaxSlots];
+
+        public event Action<string> SystemMessage;
+        public event Action<byte, string, string> ChatReceived;        // slot, name, text
+        public event Action<byte, byte[]> StateReceived;               // from slot, payload
+        public event Action<byte, byte[]> EventReceived;               // from slot, payload
+        public event Action<byte, string> ModeChanged;
+        public event Action RosterChanged;
+        public event Action<string> Closed;
+
+        private Session(ITransport transport, LocalPlayerInfo local, SessionRole role)
+        {
+            _transport = transport;
+            _local = local;
+            Role = role;
+            _transport.Connected += OnConnected;
+            _transport.Disconnected += OnDisconnected;
+            _transport.Received += OnReceived;
+        }
+
+        public static Session CreateHost(ITransport transport, LocalPlayerInfo local, string name, int maxPlayers)
+        {
+            var s = new Session(transport, local, SessionRole.Host);
+            s.SessionName = string.IsNullOrEmpty(name) ? "Mirage Arena" : name;
+            s.MaxPlayers = Math.Max(2, Math.Min(MaxSlots, maxPlayers));
+            s.LocalSlot = 0;
+            s.Members[0] = new Member { Slot = 0, Name = local.Name, Character = local.Character, PingMs = 0 };
+            s.State = SessionState.Joined;
+            return s;
+        }
+
+        /// <summary>Guest: the transport connection to the host may still be establishing.</summary>
+        public static Session CreateGuest(ITransport transport, LocalPlayerInfo local, int hostConnection)
+        {
+            var s = new Session(transport, local, SessionRole.Guest);
+            s._hostConnection = hostConnection;
+            s.State = SessionState.Connecting;
+            s._joinStartedMs = s._clock.ElapsedMilliseconds;
+            s.SessionName = "";
+            return s;
+        }
+
+        /// <summary>Guest with a transport that connects asynchronously (UDP): the host connection id arrives later.</summary>
+        public void SetHostConnection(int connection)
+        {
+            _hostConnection = connection;
+        }
+
+        private long Now { get { return _clock.ElapsedMilliseconds; } }
+
+        public int PlayerCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (Member m in Members) if (m != null) n++;
+                return n;
+            }
+        }
+
+        // ------------------------------------------------------------------ public commands
+
+        public void Poll()
+        {
+            if (State == SessionState.Closed) return;
+            _transport.Poll();
+            if (State == SessionState.Closed) return;
+            long now = Now;
+
+            if (Role == SessionRole.Guest && State == SessionState.Connecting)
+            {
+                if (now - _joinStartedMs > JoinTimeoutMs)
+                {
+                    Close("the host did not answer");
+                    return;
+                }
+                if (_hostConnection > 0 && now - _lastHelloMs >= 2000) SendHello();
+            }
+
+            foreach (int conn in new List<int>(_lastHeard.Keys))
+            {
+                if (now - _lastHeard[conn] > SilenceTimeoutMs)
+                {
+                    _transport.Disconnect(conn, "no response for " + SilenceTimeoutMs / 1000 + " s");
+                    continue;
+                }
+                long last;
+                if (!_lastPing.TryGetValue(conn, out last) || now - last >= HeartbeatIntervalMs)
+                {
+                    _lastPing[conn] = now;
+                    Begin(MPing).U32((uint)now);
+                    SendControl(conn);
+                }
+            }
+
+            if (Role == SessionRole.Host && (_rosterDirty || now - _lastRosterMs > 2000))
+            {
+                BroadcastRoster();
+            }
+        }
+
+        public void SendChat(string text)
+        {
+            if (string.IsNullOrEmpty(text) || State != SessionState.Joined) return;
+            if (text.Length > 300) text = text.Substring(0, 300);
+            if (Role == SessionRole.Host)
+            {
+                DeliverChat(0, text);
+                Begin(MChat).U8(0).Str(text);
+                BroadcastControl(-1);
+            }
+            else
+            {
+                Begin(MChat).U8(LocalSlot).Str(text);
+                SendControl(_hostConnection);
+            }
+        }
+
+        public void UpdateSelf(byte character, bool ready)
+        {
+            _local.Character = character;
+            if (Role == SessionRole.Host)
+            {
+                Members[0].Character = character;
+                Members[0].Ready = ready;
+                _rosterDirty = true;
+            }
+            else if (State == SessionState.Joined)
+            {
+                Begin(MUpdateSelf).U8(character).Bool(ready);
+                SendControl(_hostConnection);
+            }
+        }
+
+        /// <summary>Host only: announces the activity everyone should start (arena match, versus, board...).</summary>
+        public void SetMode(byte mode, string parameters)
+        {
+            if (Role != SessionRole.Host) return;
+            Mode = mode;
+            ModeParams = parameters ?? "";
+            Begin(MMode).U8(mode).Str(ModeParams);
+            BroadcastControl(-1);
+            var h = ModeChanged;
+            if (h != null) h(mode, ModeParams);
+        }
+
+        /// <summary>Sends this player's game state to everyone (unreliable, latest wins).</summary>
+        public void BroadcastState(byte[] payload)
+        {
+            if (State != SessionState.Joined || payload.Length > UdpTransport.MaxUnreliablePayload - 8) return;
+            Member self = Members[LocalSlot];
+            if (self != null && IsPresence(payload))
+            {
+                self.LastState = payload;
+                self.LastStateUtc = DateTime.UtcNow;
+            }
+            _w.Reset();
+            _w.U8(MState).U8(LocalSlot).Raw(payload, 0, payload.Length);
+            if (Role == SessionRole.Host) BroadcastRaw(Channels.State, Delivery.Unreliable, -1);
+            else _transport.Send(_hostConnection, Channels.State, Delivery.Unreliable, _w.Buffer, 0, _w.Length);
+        }
+
+        /// <summary>Sends a reliable game event to one slot or to everyone (ToAll).</summary>
+        public void SendEvent(byte toSlot, byte[] payload)
+        {
+            if (State != SessionState.Joined) return;
+            _w.Reset();
+            _w.U8(MEvent).U8(LocalSlot).U8(toSlot).Raw(payload, 0, payload.Length);
+            if (Role == SessionRole.Guest)
+            {
+                _transport.Send(_hostConnection, Channels.Events, Delivery.Reliable, _w.Buffer, 0, _w.Length);
+                return;
+            }
+            if (toSlot == ToAll) BroadcastRaw(Channels.Events, Delivery.Reliable, -1);
+            else if (toSlot < MaxSlots && Members[toSlot] != null && Members[toSlot].Connection > 0)
+                _transport.Send(Members[toSlot].Connection, Channels.Events, Delivery.Reliable, _w.Buffer, 0, _w.Length);
+        }
+
+        public void Leave(string reason)
+        {
+            if (State == SessionState.Closed) return;
+            Begin(MLeave).Str(reason ?? "left");
+            if (Role == SessionRole.Host) BroadcastControl(-1);
+            else if (_hostConnection > 0) SendControl(_hostConnection);
+            _transport.Poll(); // flush what we can
+            Close(reason ?? "left the session");
+        }
+
+        // ------------------------------------------------------------------ transport events
+
+        private void OnConnected(int conn)
+        {
+            _lastHeard[conn] = Now;
+            if (Role == SessionRole.Guest)
+            {
+                if (_hostConnection <= 0) _hostConnection = conn;
+                if (conn == _hostConnection) SendHello();
+            }
+        }
+
+        private void OnDisconnected(int conn, string reason)
+        {
+            _lastHeard.Remove(conn);
+            _lastPing.Remove(conn);
+            if (State == SessionState.Closed) return;
+            if (Role == SessionRole.Guest)
+            {
+                if (conn == _hostConnection) Close(State == SessionState.Joined ? "lost connection to host (" + reason + ")" : reason);
+                return;
+            }
+            Member m = FindByConnection(conn);
+            if (m == null) return;
+            Members[m.Slot] = null;
+            _rosterDirty = true;
+            Notify(m.Name + " left (" + reason + ")");
+        }
+
+        private void OnReceived(int conn, byte channel, byte[] data, int offset, int count)
+        {
+            if (State == SessionState.Closed || count < 1) return;
+            _lastHeard[conn] = Now;
+            try
+            {
+                var r = new WireReader(data, offset, count);
+                byte type = r.U8();
+                if (Role == SessionRole.Host) HandleAsHost(conn, type, r, data, offset, count);
+                else if (conn == _hostConnection) HandleAsGuest(type, r);
+            }
+            catch (WireException ex)
+            {
+                Log.Warn("Dropped malformed message from " + _transport.Describe(conn) + ": " + ex.Message);
+            }
+        }
+
+        private void HandleAsHost(int conn, byte type, WireReader r, byte[] data, int offset, int count)
+        {
+            Member sender = FindByConnection(conn);
+            switch (type)
+            {
+                case MHello:
+                    HandleHello(conn, r);
+                    return;
+                case MPing:
+                    Begin(MPong).U32(r.U32());
+                    SendControl(conn);
+                    return;
+                case MPong:
+                    if (sender != null) { sender.PingMs = (int)((uint)Now - r.U32()); }
+                    return;
+            }
+            if (sender == null) return; // everything else requires a completed handshake
+
+            switch (type)
+            {
+                case MChat:
+                {
+                    r.U8();
+                    string text = Trim(r.Str(), 300);
+                    DeliverChat(sender.Slot, text);
+                    Begin(MChat).U8(sender.Slot).Str(text);
+                    BroadcastControl(-1);
+                    break;
+                }
+                case MUpdateSelf:
+                    sender.Character = r.U8();
+                    sender.Ready = r.Bool();
+                    _rosterDirty = true;
+                    break;
+                case MLeave:
+                    _transport.Disconnect(conn, Trim(r.Str(), 100));
+                    break;
+                case MState:
+                {
+                    r.U8();
+                    byte[] payload = r.Rest();
+                    if (IsPresence(payload))
+                    {
+                        sender.LastState = payload;
+                        sender.LastStateUtc = DateTime.UtcNow;
+                    }
+                    RaiseState(sender.Slot, payload);
+                    _w.Reset();
+                    _w.U8(MState).U8(sender.Slot).Raw(payload, 0, payload.Length);
+                    BroadcastRaw(Channels.State, Delivery.Unreliable, conn);
+                    break;
+                }
+                case MEvent:
+                {
+                    r.U8();
+                    byte to = r.U8();
+                    byte[] payload = r.Rest();
+                    if (to == ToAll || to == 0) RaiseEvent(sender.Slot, payload);
+                    _w.Reset();
+                    _w.U8(MEvent).U8(sender.Slot).U8(to).Raw(payload, 0, payload.Length);
+                    if (to == ToAll) BroadcastRaw(Channels.Events, Delivery.Reliable, conn);
+                    else if (to < MaxSlots && to != 0 && Members[to] != null && Members[to].Connection > 0)
+                        _transport.Send(Members[to].Connection, Channels.Events, Delivery.Reliable, _w.Buffer, 0, _w.Length);
+                    break;
+                }
+            }
+        }
+
+        private void HandleHello(int conn, WireReader r)
+        {
+            ushort proto = r.U16();
+            uint build = r.U32();
+            string modVersion = Trim(r.Str(), 40);
+            string name = Trim(r.Str(), 32);
+            byte character = r.U8();
+            string password = r.Str();
+
+            Member existing = FindByConnection(conn);
+            if (existing != null)
+            {
+                SendWelcome(conn, existing.Slot); // duplicate HELLO (retry): answer again
+                return;
+            }
+            if (proto != ProtocolVersion) { Reject(conn, "MirageNet protocol mismatch (host " + ProtocolVersion + ", you " + proto + "). Install the same MirageNet version."); return; }
+            if (build != GameBuild.Fingerprint) { Reject(conn, "different game build. Both players need the same game version and MirageNet version."); return; }
+            if (!string.IsNullOrEmpty(_local.Password) && password != _local.Password) { Reject(conn, "wrong session password"); return; }
+
+            int slot = -1;
+            for (int i = 1; i < MaxPlayers; i++)
+            {
+                if (Members[i] == null) { slot = i; break; }
+            }
+            if (slot < 0) { Reject(conn, "the session is full (" + MaxPlayers + " players)"); return; }
+
+            if (name.Length == 0) name = "Player " + (slot + 1);
+            Members[slot] = new Member { Slot = (byte)slot, Name = name, Character = character, Connection = conn };
+            SendWelcome(conn, (byte)slot);
+            _rosterDirty = true;
+            Notify(name + " joined (" + _transport.Describe(conn) + ", MirageNet " + modVersion + ")");
+        }
+
+        private void SendWelcome(int conn, byte slot)
+        {
+            Begin(MWelcome).U8(slot).U8((byte)MaxPlayers).Str(SessionName).Str(Mod.Version).U8(Mode).Str(ModeParams ?? "");
+            SendControl(conn);
+        }
+
+        private void Reject(int conn, string reason)
+        {
+            Log.Info("Rejecting " + _transport.Describe(conn) + ": " + reason);
+            Begin(MReject).Str(reason);
+            SendControl(conn);
+            // Let the reject reach the guest before the connection is dropped by silence; the guest closes itself.
+        }
+
+        private void HandleAsGuest(byte type, WireReader r)
+        {
+            switch (type)
+            {
+                case MWelcome:
+                {
+                    LocalSlot = r.U8();
+                    MaxPlayers = r.U8();
+                    SessionName = r.Str();
+                    string hostVersion = r.Str();
+                    Mode = r.U8();
+                    ModeParams = r.Str();
+                    if (State != SessionState.Joined)
+                    {
+                        State = SessionState.Joined;
+                        Notify("Joined \"" + SessionName + "\" as player " + (LocalSlot + 1) + " (host MirageNet " + hostVersion + ")");
+                    }
+                    break;
+                }
+                case MReject:
+                    Close("host rejected the connection: " + r.Str());
+                    break;
+                case MRoster:
+                {
+                    var seen = new bool[MaxSlots];
+                    int n = r.U8();
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte slot = r.U8();
+                        string name = r.Str();
+                        byte character = r.U8();
+                        byte flags = r.U8();
+                        int ping = r.U16();
+                        if (slot >= MaxSlots) continue;
+                        seen[slot] = true;
+                        Member m = Members[slot] ?? new Member { Slot = slot };
+                        m.Name = name;
+                        m.Character = character;
+                        m.Ready = (flags & 1) != 0;
+                        m.PingMs = ping == 0xFFFF ? -1 : ping;
+                        Members[slot] = m;
+                    }
+                    for (int i = 0; i < MaxSlots; i++) if (!seen[i]) Members[i] = null;
+                    var h = RosterChanged;
+                    if (h != null) h();
+                    break;
+                }
+                case MChat:
+                {
+                    byte slot = r.U8();
+                    DeliverChat(slot, r.Str());
+                    break;
+                }
+                case MPing:
+                    Begin(MPong).U32(r.U32());
+                    SendControl(_hostConnection);
+                    break;
+                case MPong:
+                    if (Members[LocalSlot] != null) Members[LocalSlot].PingMs = (int)((uint)Now - r.U32());
+                    break;
+                case MLeave:
+                    Close("host closed the session (" + r.Str() + ")");
+                    break;
+                case MMode:
+                {
+                    Mode = r.U8();
+                    ModeParams = r.Str();
+                    var h = ModeChanged;
+                    if (h != null) h(Mode, ModeParams);
+                    break;
+                }
+                case MState:
+                {
+                    byte from = r.U8();
+                    byte[] payload = r.Rest();
+                    if (from < MaxSlots && Members[from] != null && IsPresence(payload))
+                    {
+                        Members[from].LastState = payload;
+                        Members[from].LastStateUtc = DateTime.UtcNow;
+                    }
+                    RaiseState(from, payload);
+                    break;
+                }
+                case MEvent:
+                {
+                    byte from = r.U8();
+                    r.U8();
+                    RaiseEvent(from, r.Rest());
+                    break;
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        private void SendHello()
+        {
+            _lastHelloMs = Now;
+            Begin(MHello).U16(ProtocolVersion).U32(GameBuild.Fingerprint).Str(Mod.Version)
+                .Str(Trim(_local.Name, 32)).U8(_local.Character).Str(_local.Password ?? "");
+            SendControl(_hostConnection);
+        }
+
+        private void BroadcastRoster()
+        {
+            _rosterDirty = false;
+            _lastRosterMs = Now;
+            Begin(MRoster).U8((byte)PlayerCount);
+            foreach (Member m in Members)
+            {
+                if (m == null) continue;
+                _w.U8(m.Slot).Str(m.Name).U8(m.Character).U8((byte)(m.Ready ? 1 : 0))
+                  .U16((ushort)(m.PingMs < 0 ? 0xFFFF : Math.Min(m.PingMs, 0xFFFE)));
+            }
+            BroadcastControl(-1);
+            var h = RosterChanged;
+            if (h != null) h();
+        }
+
+        private WireWriter Begin(byte type)
+        {
+            _w.Reset();
+            return _w.U8(type);
+        }
+
+        private void SendControl(int conn)
+        {
+            if (conn > 0) _transport.Send(conn, Channels.Control, Delivery.Reliable, _w.Buffer, 0, _w.Length);
+        }
+
+        private void BroadcastControl(int exceptConn)
+        {
+            BroadcastRaw(Channels.Control, Delivery.Reliable, exceptConn);
+        }
+
+        private void BroadcastRaw(byte channel, Delivery delivery, int exceptConn)
+        {
+            for (int i = 1; i < MaxSlots; i++)
+            {
+                Member m = Members[i];
+                if (m == null || m.Connection <= 0 || m.Connection == exceptConn) continue;
+                _transport.Send(m.Connection, channel, delivery, _w.Buffer, 0, _w.Length);
+            }
+        }
+
+        private Member FindByConnection(int conn)
+        {
+            for (int i = 1; i < MaxSlots; i++)
+            {
+                if (Members[i] != null && Members[i].Connection == conn) return Members[i];
+            }
+            return null;
+        }
+
+        private void DeliverChat(byte slot, string text)
+        {
+            string name = slot < MaxSlots && Members[slot] != null ? Members[slot].Name : "?";
+            var h = ChatReceived;
+            if (h != null) h(slot, name, text);
+        }
+
+        private void RaiseState(byte slot, byte[] payload)
+        {
+            var h = StateReceived;
+            if (h != null) h(slot, payload);
+        }
+
+        private void RaiseEvent(byte slot, byte[] payload)
+        {
+            var h = EventReceived;
+            if (h != null) h(slot, payload);
+        }
+
+        private void Notify(string text)
+        {
+            Log.Info("Session: " + text);
+            var h = SystemMessage;
+            if (h != null) h(text);
+        }
+
+        private void Close(string reason)
+        {
+            if (State == SessionState.Closed) return;
+            State = SessionState.Closed;
+            CloseReason = reason;
+            Log.Info("Session closed: " + reason);
+            _transport.Connected -= OnConnected;
+            _transport.Disconnected -= OnDisconnected;
+            _transport.Received -= OnReceived;
+            try { _transport.Dispose(); } catch { }
+            var h = Closed;
+            if (h != null) h(reason);
+        }
+
+        /// <summary>State payloads start with a type byte; type 1 is the player's presence (location) summary.</summary>
+        public const byte PresencePayloadType = 1;
+
+        private static bool IsPresence(byte[] payload)
+        {
+            return payload != null && payload.Length > 0 && payload[0] == PresencePayloadType;
+        }
+
+        private static string Trim(string s, int max)
+        {
+            if (s == null) return "";
+            s = s.Trim();
+            return s.Length > max ? s.Substring(0, max) : s;
+        }
+    }
+}

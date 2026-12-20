@@ -1,0 +1,181 @@
+using System;
+using MirageNet.Core;
+
+namespace MirageNet.Game
+{
+    /// <summary>
+    /// The PSP game's network library as it survives in the PC port: its state and per-player buffers are intact
+    /// (see docs/RE-NOTES.md §8); only the ad-hoc transport was removed. MirageNet re-creates that transport by
+    /// reading and writing these globals from the game thread.
+    /// </summary>
+    public static unsafe class NetLib
+    {
+        // RVAs (Steam build 0x669E3897)
+        public const long RvaMode = 0x8F8B208;          // int: current library mode (0 off, 1 joining, 2 lobby presence, 3 match)
+        public const long RvaRequestedMode = 0x8F8B20C; // int: pending mode change (-1 none), consumed by sub_1401ACC10
+        public const long RvaFlags = 0x8F8B210;         // uint: 0x4 connected, 0x80 net game on, 0x200 want presence, 0x400 presence up...
+        public const long RvaConnState = 0x8F8B228;     // int: 1 init, 2 joining, 5 joined, 12 connected, 19 net game, 20 disconnected...
+        public const long RvaNickname = 0x8F8B218;      // char[16]: local nickname (set by sub_1401AD860)
+        public const long RvaProfiles = 0x8F88080;      // 6 x 0x26: per-player profile (nickname...)
+        public const long RvaSlotsA = 0x8F88170;        // 6 x 0x404: match buffers (slot 0 = me)
+        public const long RvaSlotsB = 0x8F899F0;        // 6 x 0x404: lobby presence buffers (slot 0 = me)
+        public const long RvaLastTime = 0x8F89988;      // 6 x float: network clock at last packet
+        public const long RvaInterval = 0x8F899A0;      // 6 x float: interval between packets
+        public const long RvaClock = 0x8F881B0;         // float: network clock (slot A0 + 0x40)
+
+        public const int SlotStride = 0x404;
+        public const int SlotBytes = 0x400;
+        public const int ProfileBytes = 0x26;
+        public const int MaxSlots = 6;
+
+        public static int Mode { get { return *(int*)Native.Rva(RvaMode); } }
+        public static int RequestedMode { get { return *(int*)Native.Rva(RvaRequestedMode); } }
+        public static uint Flags { get { return *(uint*)Native.Rva(RvaFlags); } set { *(uint*)Native.Rva(RvaFlags) = value; } }
+        public static int ConnState { get { return *(int*)Native.Rva(RvaConnState); } set { *(int*)Native.Rva(RvaConnState) = value; } }
+
+        public static byte* SlotA(int i) { return (byte*)Native.Rva(RvaSlotsA + (long)i * SlotStride); }
+        public static byte* SlotB(int i) { return (byte*)Native.Rva(RvaSlotsB + (long)i * SlotStride); }
+        public static byte* Profile(int i) { return (byte*)Native.Rva(RvaProfiles + (long)i * ProfileBytes); }
+
+        public static float Clock { get { return *(float*)Native.Rva(RvaClock); } set { *(float*)Native.Rva(RvaClock) = value; } }
+
+        public static void MarkReceived(int i)
+        {
+            float now = Clock;
+            float* last = (float*)Native.Rva(RvaLastTime) + i;
+            float* interval = (float*)Native.Rva(RvaInterval) + i;
+            *interval = now - *last;
+            *last = now;
+        }
+
+        public static byte[] Copy(byte* src, int count)
+        {
+            var b = new byte[count];
+            for (int i = 0; i < count; i++) b[i] = src[i];
+            return b;
+        }
+
+        public static void Write(byte* dst, byte[] src, int count)
+        {
+            for (int i = 0; i < count; i++) dst[i] = src[i];
+        }
+
+        public static void Clear(byte* dst, int count)
+        {
+            for (int i = 0; i < count; i++) dst[i] = 0;
+        }
+
+        public static string ReadCString(byte* p, int max)
+        {
+            int n = 0;
+            while (n < max && p[n] != 0) n++;
+            return new string((sbyte*)p, 0, n, System.Text.Encoding.ASCII);
+        }
+
+        public static string ReadCString(byte[] buf, int offset, int max)
+        {
+            int n = 0;
+            while (n < max && offset + n < buf.Length && buf[offset + n] != 0) n++;
+            return System.Text.Encoding.ASCII.GetString(buf, offset, n);
+        }
+
+        public static string Describe()
+        {
+            return string.Format("mode={0} req={1} conn={2} flags=0x{3:X}", Mode, RequestedMode, ConnState, Flags);
+        }
+
+        // ---- the library's own lifecycle functions (all orphaned in the PC port: nothing calls the start function)
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        private delegate void GameFn();
+
+        private static GameFn _start, _stop, _update, _term;
+
+        /// <summary>
+        /// Binds sub_1401AD600 (start: register the library task id 40000 + init), sub_1401AD3D0 (stop: unregister),
+        /// sub_1401ACC10 (the per-frame state machine) and sub_1401AD1E0 (reset). Entry bytes are verified first.
+        /// </summary>
+        public static void BindGameFunctions()
+        {
+            _start = Bind(0x1AD600, "48 83 EC 28 4C 8D 0D 25 F4 FF FF BA");
+            _stop = Bind(0x1AD3D0, "48 83 EC 28 33 C9 E8 15 1D 1A 00 B9");
+            _update = Bind(0x1ACC10, "48 83 EC 28 8B 0D F2 E5 DD 08 85 C9");
+            _term = Bind(0x1AD1E0, "48 83 EC 28 F7 05 22 E0 DD 08 00 00");
+        }
+
+        private static GameFn Bind(long rva, string expected)
+        {
+            byte[] want = Hex(expected);
+            byte* p = (byte*)Native.Rva(rva);
+            for (int i = 0; i < want.Length; i++)
+            {
+                if (p[i] != want[i]) throw new InvalidOperationException("network library function at RVA 0x" + rva.ToString("X") + " does not match");
+            }
+            return (GameFn)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(Native.Rva(rva), typeof(GameFn));
+        }
+
+        /// <summary>Game thread only. Registers the library task and initialises the library (conn 1, mode 0).</summary>
+        public static void GameStart() { _start(); }
+        /// <summary>Game thread only. Unregisters the library task.</summary>
+        public static void GameStop() { _stop(); }
+        /// <summary>Game thread only. Runs the library state machine once (processes a pending mode request).</summary>
+        public static void GameUpdate() { _update(); }
+        /// <summary>Game thread only. Resets the library state.</summary>
+        public static void GameTerm() { _term(); }
+
+        /// <summary>
+        /// The PC port folded the lobby branch of the network-player setup (sub_140270EB0, PSP 0x08989878) onto a NULL
+        /// buffer: it writes the local appearance data to address 0x168 and a value to address 0xC, which would crash
+        /// the moment the lobby goes online. These two patches point those writes back at presence buffer B[0],
+        /// exactly as the PSP did. They change nothing in normal (offline) play because that branch never runs.
+        /// </summary>
+        public static void InstallLobbyRepairs()
+        {
+            long slotB0 = Native.Rva(RvaSlotsB).ToInt64();
+
+            // 0x140270FAE: mov edi,0x168 | mov [rsi+0x736],cl | xor edx,edx | mov ecx,edi | lea r8d,[rdi-0x5C]
+            CodePatch.Install("lobby appearance buffer", 0x270FAE,
+                Hex("BF 68 01 00 00 88 8E 36 07 00 00 33 D2 8B CF 44 8D 47 A4"),
+                cave =>
+                {
+                    var b = new System.Collections.Generic.List<byte>();
+                    b.AddRange(Hex("88 8E 36 07 00 00"));              // mov byte ptr [rsi+0x736], cl
+                    b.AddRange(Hex("48 BF")); b.AddRange(BitConverter.GetBytes(slotB0 + 0x168)); // mov rdi, &B0[0x168]
+                    b.AddRange(Hex("33 D2"));                          // xor edx, edx
+                    b.AddRange(Hex("48 8B CF"));                       // mov rcx, rdi
+                    b.AddRange(Hex("41 B8 0C 01 00 00"));              // mov r8d, 0x10C   (memset size)
+                    return b.ToArray();                                // → back to the memset call
+                });
+
+            // 0x140271046: mov dword ptr [0xC], ebx
+            CodePatch.Install("lobby presence word", 0x271046,
+                Hex("89 1C 25 0C 00 00 00"),
+                cave =>
+                {
+                    var b = new System.Collections.Generic.List<byte>();
+                    b.AddRange(Hex("48 B8")); b.AddRange(BitConverter.GetBytes(slotB0 + 0xC));  // mov rax, &B0[0xC]
+                    b.AddRange(Hex("89 18"));                          // mov dword ptr [rax], ebx
+                    return b.ToArray();
+                });
+
+            // sub_140520E00 is the PSP's immediate-mode "get N vertices" call (sceGu-style). The PC stubbed it to
+            // return NULL; the online-wait overlay (CGOnlineWait::Draw) and the old FontEx text renderer write vertices
+            // through it without a NULL check, so the online lobby crashed writing to address 0 (crash dump,
+            // 2026-12-19). Return a private scratch buffer instead: those draws become invisible no-ops.
+            const int ScratchBytes = 1 << 20;
+            IntPtr scratch = Native.VirtualAlloc(IntPtr.Zero, new UIntPtr(ScratchBytes), Native.MEM_COMMIT | Native.MEM_RESERVE, Native.PAGE_READWRITE);
+            if (scratch == IntPtr.Zero) throw new InvalidOperationException("could not allocate the vertex scratch buffer");
+            var stub = new System.Collections.Generic.List<byte>();
+            stub.AddRange(Hex("48 B8")); stub.AddRange(BitConverter.GetBytes(scratch.ToInt64()));       // mov rax, scratch
+            stub.AddRange(Hex("C3"));                                                                  // ret
+            CodePatch.Replace("legacy vertex buffer", 0x520E00, Hex("33 C0 C3 CC CC CC CC CC CC CC CC"), stub.ToArray());
+        }
+
+        private static byte[] Hex(string s)
+        {
+            string[] parts = s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var b = new byte[parts.Length];
+            for (int i = 0; i < parts.Length; i++) b[i] = Convert.ToByte(parts[i], 16);
+            return b;
+        }
+    }
+}

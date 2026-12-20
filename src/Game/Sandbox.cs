@@ -1,0 +1,110 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using MirageNet.Core;
+
+namespace MirageNet.Game
+{
+    /// <summary>
+    /// Test-instance support: lets a second copy of the game run on the same PC (for two-player testing) without
+    /// touching the real save folder. Enabled only when the process is started with MIRAGENET_INSTANCE=2 (see
+    /// launch-instance2.ps1); normal Steam launches are never affected.
+    ///
+    /// The game finds its save folder with SHGetFolderPathA(CSIDL_PERSONAL) + "\My Games\..." (sub_1404CA790).
+    /// In a test instance that import is redirected to MirageNet\instanceN\Documents, which is seeded once with a copy
+    /// of the player's current save so the copy can load straight into the Mirage Arena.
+    /// </summary>
+    public static unsafe class Sandbox
+    {
+        private const int CsidlPersonal = 0x05;
+        private const string SaveFolderName = "KINGDOM HEARTS HD 1.5+2.5 ReMIX";
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int SHGetFolderPathAFn(IntPtr hwnd, int csidl, IntPtr token, uint flags, IntPtr path);
+
+        private static IatHook _hook;
+        private static SHGetFolderPathAFn _original;
+        private static byte[] _documentsAnsi;
+        private static int _redirects;
+
+        /// <summary>1 = the normal game, 2+ = a sandboxed test copy.</summary>
+        public static int Instance { get; private set; }
+        public static bool IsTestInstance { get { return Instance > 1; } }
+        public static string DocumentsRoot { get; private set; }
+
+        public static void Detect()
+        {
+            int n;
+            string v = Environment.GetEnvironmentVariable("MIRAGENET_INSTANCE");
+            Instance = int.TryParse(v, out n) && n >= 2 && n <= 6 ? n : 1;
+        }
+
+        /// <summary>Redirects the save folder. Throws if that is not possible; callers must then stop the game.</summary>
+        public static void Install(string modFolder)
+        {
+            if (!IsTestInstance) return;
+            DocumentsRoot = Path.Combine(modFolder, "instance" + Instance, "Documents");
+            Directory.CreateDirectory(DocumentsRoot);
+            Seed();
+
+            _documentsAnsi = Encoding.Default.GetBytes(DocumentsRoot + "\0");
+            if (_documentsAnsi.Length > 260) throw new InvalidOperationException("sandbox path is longer than MAX_PATH");
+            if (Encoding.Default.GetString(_documentsAnsi, 0, _documentsAnsi.Length - 1) != DocumentsRoot)
+                throw new InvalidOperationException("sandbox path cannot be represented in the ANSI code page");
+
+            _hook = new IatHook(Addresses.Iat_SHGetFolderPathA, (SHGetFolderPathAFn)OnGetFolderPath, "shell32.dll,windows.storage.dll");
+            _original = _hook.OriginalAs<SHGetFolderPathAFn>();
+            _hook.Install();
+            Log.Info("Test instance " + Instance + ": save folder redirected to <game>\\MirageNet\\instance" + Instance + "\\Documents");
+        }
+
+        private static int OnGetFolderPath(IntPtr hwnd, int csidl, IntPtr token, uint flags, IntPtr path)
+        {
+            int hr = _original(hwnd, csidl, token, flags, path);
+            if ((csidl & 0xFF) == CsidlPersonal && path != IntPtr.Zero)
+            {
+                Marshal.Copy(_documentsAnsi, 0, path, _documentsAnsi.Length);
+                hr = 0;
+                if (_redirects++ < 3) Log.Info("Test instance: Documents -> sandbox");
+            }
+            return hr;
+        }
+
+        private static void Seed()
+        {
+            string real = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string source = Path.Combine(Path.Combine(real, "My Games"), SaveFolderName);
+            string target = Path.Combine(Path.Combine(DocumentsRoot, "My Games"), SaveFolderName);
+            if (Directory.Exists(target))
+            {
+                Log.Info("Test instance: using the existing sandbox saves");
+                return;
+            }
+            if (!Directory.Exists(source))
+            {
+                Log.Warn("Test instance: no save folder found; the copy starts without saves");
+                Directory.CreateDirectory(target);
+                return;
+            }
+            int copied = CopyTree(source, target);
+            Log.Info("Test instance: copied " + copied + " save/config files into the sandbox (originals untouched)");
+        }
+
+        private static int CopyTree(string source, string target)
+        {
+            Directory.CreateDirectory(target);
+            int n = 0;
+            foreach (string file in Directory.GetFiles(source))
+            {
+                string name = Path.GetFileName(file);
+                if (name.Equals("steam_autocloud.vdf", StringComparison.OrdinalIgnoreCase)) continue; // Steam Cloud marker
+                File.Copy(file, Path.Combine(target, name), false);
+                n++;
+            }
+            foreach (string dir in Directory.GetDirectories(source))
+                n += CopyTree(dir, Path.Combine(target, Path.GetFileName(dir)));
+            return n;
+        }
+    }
+}

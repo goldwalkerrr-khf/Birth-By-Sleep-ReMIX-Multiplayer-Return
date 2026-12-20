@@ -1,0 +1,64 @@
+# Contributing to MirageNet
+
+Thanks for helping. MirageNet only works if the repository stays legally clean and nobody's personal data ends up in
+it, so please read the two rule sections first.
+
+## Rule 1: nothing from the game
+
+* Never commit or attach game files, disc images, extracted data, textures, audio, video, save files, or tools'
+  output generated from the game (disassembly listings, decompiled code, string dumps, symbol tables, Ghidra
+  projects). `.gitignore` blocks the usual file types and `tools/check-repo.ps1` checks again.
+* Write down **what the game does** instead: addresses, field offsets, state machines and data layouts, in your own
+  words. `docs/RE-NOTES.md` is the place. Short byte signatures that MirageNet uses to verify it's running on the
+  right build (a few instruction bytes) are fine. Pasting decompiled functions is not.
+* Anyone testing needs their own legally purchased Steam copy. Research on the PSP original uses a dump of your own
+  copy, and stays on your PC.
+
+## Rule 2: nothing personal
+
+* Don't commit your `MirageNet.ini`, logs, research dumps, sandbox save copies or crash dumps (`.gitignore` covers
+  them).
+* MirageNet's logs are designed to be shareable: no Steam ID, no Steam name, no full paths, public IPs masked. Still,
+  read an excerpt before pasting it into an issue.
+* **Never upload crash dumps** (`.dmp`). They contain the game's memory, which can include account data. For a crash,
+  give the *fault offset* from Windows Event Viewer instead: Windows Logs → Application → "Application Error" for
+  `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe`, the line `Fault offset: 0x...`.
+* Before pushing, run `powershell -ExecutionPolicy Bypass -File tools\check-repo.ps1`. Add your own identifiers
+  (real name, Steam name, Windows user name...) one per line to `.private-strings.txt` in the repository root. That
+  file is ignored by git and makes the check refuse anything containing them.
+* Use a private commit e-mail address: on GitHub, Settings → Emails → "Keep my email addresses private", then
+  `git config user.email <id>+<username>@users.noreply.github.com` in your clone.
+
+## Getting set up
+
+1. Requirements: Windows 10/11, the Steam version of KINGDOM HEARTS HD 1.5+2.5 ReMIX (Birth by Sleep exe build
+   `0x669E3897`). Nothing else; MirageNet builds with the C# compiler that ships with Windows.
+2. `build.cmd -Test` builds and runs the test-suite (no game needed).
+3. `install.cmd` installs into the game (it finds the game through your Steam libraries). `uninstall.cmd` removes it.
+4. `launch-instance2.cmd` starts a second, sandboxed copy of the game for two-player tests on one PC. Its saves are
+   kept apart from yours.
+
+## Reporting a bug or test result
+
+Include:
+* the MirageNet version (window title) and what you did, step by step;
+* the relevant part of `<game>\MirageNet\logs\MirageNet.log` (or `MirageNet.instance2.log` for the test copy);
+* for crashes, the exception code and fault offset from Event Viewer (see Rule 2).
+
+## Code guidelines
+
+* C# 5 / .NET Framework 4.8, no external dependencies (it must build with `csc.exe` from Windows).
+* Touch game memory only from the game thread (`FrameHook.Frame` subscribers). The network thread never reads or
+  writes game objects.
+* Every address belongs in `src/Game/Addresses.cs` or `src/Game/NetLib.cs`, with a comment saying how it was found.
+* Verify bytes before patching anything (`CodePatch` does this). On an unknown game build, MirageNet must stay passive.
+* Experimental behaviour stays behind a Mirage Link toggle or a setting, off by default.
+* Add tests to `tests/` for anything that can be tested without the game. `build.cmd -Test` must pass.
+
+## Reverse-engineering workflow
+
+* `tools/re/`: Python + capstone scripts for the PC executable (see `tools/re/README.md`).
+* `tools/re/psp/`: the same for the PSP original, plus Ghidra helper scripts.
+* MirageNet's research mode logs which multiplayer classes run and records their objects; see
+  `src/Game/Research.cs`.
+* Record findings in `docs/RE-NOTES.md`, and update `docs/ROADMAP.md` when a milestone moves.

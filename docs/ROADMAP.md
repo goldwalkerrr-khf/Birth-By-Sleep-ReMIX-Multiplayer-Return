@@ -1,0 +1,76 @@
+# Roadmap
+
+The goal is the full PSP *Birth by Sleep Final Mix* multiplayer in the PC port, playable on LAN and over the
+internet, and stable. This is a multi-stage reverse-engineering project. Each phase ends with something testable,
+and nothing ships to players until it has been tested in real two-PC sessions.
+
+## Phase 0: feasibility ✅
+Confirmed that the PSP multiplayer game code is still in the PC exe and only the ad-hoc layer and some entry points
+were removed. Found a safe way to run code inside the game with no extra toolchain. See `RE-NOTES.md`.
+
+## Phase 1: foundation ✅ (code complete and tested outside the game; in-game confirmation pending)
+Loader, build gate, per-frame hook, game-state reader, UDP transport (LAN + direct IP), Steam lobbies and P2P,
+sessions (6 slots, roster, chat, heartbeats, version checks), Mirage Link window, research mode, test-suite.
+
+## Phase 2: in-game confirmation and dynamic RE (mostly done)
+1. ✅ Loads in the real game (title screen, lobby, a solo arena match and results; 2026-12-19).
+2. ✅ Research run through one solo Mirage Arena match: lobby task `CMirageArena`, match task `CNetGameArena`
+   (created in the lobby), HUD `CGameCockpit`, results `CArenaResult`; world 15 room 1 = lobby, room 3 = arena.
+3. ✅ The PSP original was analysed from a dump of the game (see RE-NOTES §8). **The PC port kept the PSP network
+   library's state and accessors; only the transport is missing.**
+4. ⏳ Still to do: a Command Board game and a Rumble Racing race with research mode on, and a two-PC (or friend) test
+   of hosting/joining.
+
+## Phase 3: emulate the PSP network library (replaces "build new sync")
+The PSP game broadcast one 1 KB state buffer per player about 25 times a second over two ad-hoc PDP channels
+(port 333 = lobby presence, port 777 = match). Every receiver filled per-player slots and mirrored the host's shared
+block. The PC still fills and reads the same buffers, so MirageNet re-creates the missing layer:
+* Channel A/B emulation: send slot 0 (`0x148F88170` / `0x148F899F0`) to every peer through the existing
+  UDP/Steam session; write received buffers into slots 1–5; update arrival times, intervals and profiles; mirror the
+  host's `+0x44` block, exactly as PSP `0x088C4D90` / `0x088C55D0` did.
+* Drive the connection state machine (`0x148F8B228`, flags `0x148F8B210`, events `0x148F8B20C` consumed by
+  `0x1401ACC10`) and fill the player table, MAC table, host flag and player count. Restore the hard-wired
+  `IsNowGameMaster` and the per-player resource stub (`0x140279A30`).
+* Re-enable the lobby's host/join flow. On PSP that's the matching library plus `MENU_TERM.ELF`; on PC it's merged
+  into the exe and needs mapping.
+* Exit criterion: two players see each other in the Mirage Arena lobby, then three clear an arena match together on
+  LAN and over Steam with no desync in 10 consecutive runs.
+
+### Phase 3 progress
+* ✅ Two copies of the game run on one PC; the second copy is sandboxed (`launch-instance2.ps1`, saves in
+  `MirageNet\instance2`).
+* ✅ Lobby online flow mapped on PC and PSP (RE-NOTES §9). The gutted lobby code is patched, with the patches verified
+  in-game.
+* ✅ Milestone 1a — the lobby goes online on PC: `LobbyNet` starts the orphaned network library, answers the missing
+  ad-hoc steps, and the lobby reaches its presence loop (state 7). The **ghost self-test spawns a remote player through
+  the game's own spawn code** (first time on PC).
+* ⏳ Milestone 1b — the ghost/remote player does not move yet: the PC never writes the local player's presence data
+  (position, animation, nickname) into buffer B[0]. Next: find the PSP per-frame writer (`0x0898A580` family) and
+  restore or re-implement it, then two copies over LAN.
+* Next: ghost test → two copies seeing each other in the lobby → arena match (channel A, host block, the
+  `[0xC4]/[0xC8]` match code).
+
+## Phase 3b: co-op Arena details
+Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player
+resources, Healing Light revival, Trinity Limit joining (`Limit_*` commands), results, medals and MVP.
+
+## Phase 4: Versus mode (up to 6)
+Restore the cut entry (`CNetGameVSMode` ctor `0x14035A0C0`), the team/solo setup UI (`p10vsteam` / `p10vssolo`),
+preset decks, time limit and damage scoring, and the six stages. Player-vs-player damage is authoritative on the
+victim's machine.
+
+## Phase 5: Command Board (3) and Rumble Racing (6)
+Turn-based board sync through `CBdNetwork`, which is lockstep and much easier than action sync. Racing restores
+`CNetGameRace` (ctor `0x140358D90`) with `CMgRrNetCar` for remote cars.
+
+## Phase 6: PSP Mirage Arena content ⏳ needs testersr own PSP dump
+The HD version re-tuned the arena for solo play. It replaced MVP/ranking with per-match bonus challenges and removed
+Taunt and Group Esuna. Restoring the PSP version needs the PSP *BBS Final Mix* data (`ArenaData.bin`, arena enemy
+tables, medal shop data) from **a dump of your own UMD**. MirageNet cannot download game data. The plan is to extract
+those tables, convert them to the PC formats, and ship them as an optional "PSP Arena" data patch that every
+player in a session must have (enforced by the handshake).
+
+## Phase 7: hardening
+Reconnect after short drops, desync detection with resync, latency compensation tuning, host leaving mid-match,
+NAT edge cases on direct IP, and long-session soak tests. "Stable and consistent" is judged here against real play
+logs, not assumed.

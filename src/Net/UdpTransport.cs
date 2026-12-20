@@ -1,0 +1,664 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+
+namespace MirageNet.Net
+{
+    /// <summary>
+    /// Connection-oriented messaging over a single UDP socket, used for LAN and direct-IP play.
+    ///
+    /// Datagram header (8 bytes): 'M' 'N' version type connId(u32)
+    /// Per channel it provides either reliable-ordered delivery (selective-repeat ARQ with RTT-based
+    /// retransmission, ordering, duplicate suppression and fragmentation) or unreliable-sequenced delivery
+    /// (late packets dropped). Connections time out after 10 s of silence; reliable data that cannot be
+    /// delivered for 15 s drops the connection instead of stalling forever.
+    /// </summary>
+    public sealed class UdpTransport : ITransport
+    {
+        public const byte ProtocolVersion = 1;
+        public const int DefaultPort = 47821;
+
+        private const byte Magic0 = (byte)'M';
+        private const byte Magic1 = (byte)'N';
+        private const byte TConnect = 1, TAccept = 2, TData = 3, TAck = 4, TPing = 5, TPong = 6,
+                           TDisconnect = 7, TUnconnected = 8, TRefuse = 9;
+        private const byte FReliable = 1, FFirst = 2, FLast = 4;
+
+        private const int HeaderSize = 8;
+        private const int MaxDatagram = 1400;
+        private const int FragmentPayload = 1100;
+        public const int MaxUnreliablePayload = MaxDatagram - HeaderSize - 4;
+        private const int Window = 512;
+        private const int MaxMessageBytes = 1 << 20;
+        private const int ConnectRetryMs = 250;
+        private const int ConnectTimeoutMs = 8000;
+        private const int IdleTimeoutMs = 10000;
+        private const int ReliableGiveUpMs = 15000;
+        private const int PingIntervalMs = 500;
+        private const int SIO_UDP_CONNRESET = -1744830452;
+
+        /// <summary>Test hook: fraction of outgoing datagrams to drop (0 in production).</summary>
+        public static double TestDropRate;
+
+        private enum ConnState { Connecting, Connected }
+
+        private sealed class Segment
+        {
+            public ushort Seq;
+            public byte Flags;
+            public byte[] Payload;
+            public long FirstSentMs;
+            public long LastSentMs;
+            public int SendCount;
+        }
+
+        private sealed class Sender
+        {
+            public ushort NextSeq;
+            public readonly Dictionary<ushort, Segment> InFlight = new Dictionary<ushort, Segment>();
+            public readonly Queue<Segment> Backlog = new Queue<Segment>();
+        }
+
+        private sealed class Receiver
+        {
+            public ushort Expected;
+            public readonly Dictionary<ushort, Segment> OutOfOrder = new Dictionary<ushort, Segment>();
+            public bool AckPending;
+            public MemoryStream Assembly;
+        }
+
+        private sealed class Conn
+        {
+            public int Handle;
+            public uint ConnId;
+            public uint Nonce;
+            public IPEndPoint Remote;
+            public ConnState State;
+            public long CreatedMs, LastRecvMs, LastConnectSendMs, LastPingMs;
+            public double Srtt = 100, RttVar = 50;
+            public bool HasRtt;
+            public readonly Sender[] Senders = new Sender[Channels.Count];
+            public readonly Receiver[] Receivers = new Receiver[Channels.Count];
+            public readonly ushort[] UnreliableSendSeq = new ushort[Channels.Count];
+            public readonly ushort[] UnreliableRecvSeq = new ushort[Channels.Count];
+            public readonly bool[] UnreliableHasRecv = new bool[Channels.Count];
+
+            public Conn()
+            {
+                for (int i = 0; i < Channels.Count; i++)
+                {
+                    Senders[i] = new Sender();
+                    Receivers[i] = new Receiver();
+                }
+            }
+
+            public int RtoMs
+            {
+                get { return (int)Math.Max(40, Math.Min(1000, Srtt + 4 * RttVar)); }
+            }
+        }
+
+        private readonly Socket _socket;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly Random _random = new Random();
+        private readonly byte[] _recvBuffer = new byte[2048];
+        private readonly WireWriter _out = new WireWriter(MaxDatagram);
+        private readonly Dictionary<uint, Conn> _byConnId = new Dictionary<uint, Conn>();
+        private readonly Dictionary<int, Conn> _byHandle = new Dictionary<int, Conn>();
+        private int _nextHandle = 1;
+        private bool _disposed;
+
+        public string Name { get { return "UDP"; } }
+        public int LocalPort { get; private set; }
+
+        /// <summary>When false, incoming connection attempts are refused (guests, or a full host).</summary>
+        public bool AcceptIncoming { get; set; }
+
+        public event Action<int> Connected;
+        public event Action<int, string> Disconnected;
+        public event Action<int, byte, byte[], int, int> Received;
+
+        /// <summary>Connectionless datagrams (LAN discovery).</summary>
+        public event Action<IPEndPoint, byte[], int, int> UnconnectedReceived;
+
+        public UdpTransport(int port)
+        {
+            _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            try
+            {
+                _socket.IOControl(SIO_UDP_CONNRESET, new byte[] { 0, 0, 0, 0 }, null);
+            }
+            catch
+            {
+                // Not fatal: only affects how ICMP "port unreachable" is reported.
+            }
+            _socket.EnableBroadcast = true;
+            _socket.ReceiveBufferSize = 1 << 20;
+            _socket.SendBufferSize = 1 << 20;
+            _socket.Bind(new IPEndPoint(IPAddress.Any, port));
+            _socket.Blocking = false;
+            LocalPort = ((IPEndPoint)_socket.LocalEndPoint).Port;
+        }
+
+        private long Now { get { return _clock.ElapsedMilliseconds; } }
+
+        // ------------------------------------------------------------------ public API
+
+        /// <summary>Starts connecting to a host. Completion is reported through Connected / Disconnected.</summary>
+        public int Connect(IPEndPoint remote)
+        {
+            var c = new Conn
+            {
+                Handle = _nextHandle++,
+                Nonce = NonZeroRandom(),
+                Remote = remote,
+                State = ConnState.Connecting,
+                CreatedMs = Now,
+                LastRecvMs = Now,
+            };
+            _byHandle[c.Handle] = c;
+            SendConnect(c);
+            return c.Handle;
+        }
+
+        public void Send(int connection, byte channel, Delivery delivery, byte[] data, int offset, int count)
+        {
+            Conn c;
+            if (!_byHandle.TryGetValue(connection, out c) || c.State != ConnState.Connected) return;
+            if (channel >= Channels.Count) throw new ArgumentOutOfRangeException("channel");
+
+            if (delivery == Delivery.Unreliable)
+            {
+                if (count > MaxUnreliablePayload)
+                    throw new ArgumentException("unreliable message too large (" + count + " bytes)");
+                ushort seq = ++c.UnreliableSendSeq[channel];
+                BeginPacket(TData, c.ConnId);
+                _out.U8(channel).U8(0).U16(seq).Raw(data, offset, count);
+                Flush(c.Remote);
+                return;
+            }
+
+            if (count > MaxMessageBytes) throw new ArgumentException("reliable message too large");
+            Sender s = c.Senders[channel];
+            int pos = 0;
+            do
+            {
+                int n = Math.Min(FragmentPayload, count - pos);
+                var seg = new Segment
+                {
+                    Seq = s.NextSeq++,
+                    Flags = (byte)(FReliable | (pos == 0 ? FFirst : 0) | (pos + n >= count ? FLast : 0)),
+                    Payload = new byte[n],
+                };
+                Buffer.BlockCopy(data, offset + pos, seg.Payload, 0, n);
+                pos += n;
+                if (s.InFlight.Count < Window && s.Backlog.Count == 0)
+                {
+                    s.InFlight[seg.Seq] = seg;
+                    Transmit(c, channel, seg);
+                }
+                else
+                {
+                    s.Backlog.Enqueue(seg);
+                }
+            } while (pos < count);
+        }
+
+        public void SendUnconnected(IPEndPoint remote, byte[] data, int offset, int count)
+        {
+            if (count > MaxUnreliablePayload) throw new ArgumentException("unconnected payload too large");
+            BeginPacket(TUnconnected, 0);
+            _out.Raw(data, offset, count);
+            Flush(remote);
+        }
+
+        public void Disconnect(int connection, string reason)
+        {
+            Conn c;
+            if (!_byHandle.TryGetValue(connection, out c)) return;
+            if (c.State == ConnState.Connected)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    BeginPacket(TDisconnect, c.ConnId);
+                    _out.Str(reason ?? "", 200);
+                    Flush(c.Remote);
+                }
+            }
+            Remove(c, reason ?? "disconnected");
+        }
+
+        public int GetRtt(int connection)
+        {
+            Conn c;
+            if (!_byHandle.TryGetValue(connection, out c) || !c.HasRtt) return -1;
+            return (int)Math.Round(c.Srtt);
+        }
+
+        public string Describe(int connection)
+        {
+            Conn c;
+            return _byHandle.TryGetValue(connection, out c) ? "udp " + c.Remote : "udp ?";
+        }
+
+        public bool WaitForData(int microseconds)
+        {
+            try { return _socket.Poll(microseconds, SelectMode.SelectRead); }
+            catch { return false; }
+        }
+
+        public void Poll()
+        {
+            if (_disposed) return;
+            ReceiveAll();
+            long now = Now;
+            var snapshot = new List<Conn>(_byHandle.Values);
+            foreach (Conn c in snapshot)
+            {
+                if (!_byHandle.ContainsKey(c.Handle)) continue;
+                if (c.State == ConnState.Connecting)
+                {
+                    if (now - c.CreatedMs > ConnectTimeoutMs)
+                    {
+                        Remove(c, "no answer from host (check the address, port and firewall)");
+                        continue;
+                    }
+                    if (now - c.LastConnectSendMs >= ConnectRetryMs) SendConnect(c);
+                    continue;
+                }
+                if (now - c.LastRecvMs > IdleTimeoutMs)
+                {
+                    Remove(c, "connection timed out");
+                    continue;
+                }
+                if (now - c.LastPingMs >= PingIntervalMs)
+                {
+                    c.LastPingMs = now;
+                    BeginPacket(TPing, c.ConnId);
+                    _out.U32((uint)now);
+                    Flush(c.Remote);
+                }
+                if (!ServiceReliable(c, now)) continue;
+                FlushAcks(c);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            foreach (Conn c in new List<Conn>(_byHandle.Values)) Disconnect(c.Handle, "host closed");
+            _disposed = true;
+            try { _socket.Close(); } catch { }
+        }
+
+        // ------------------------------------------------------------------ internals
+
+        private uint NonZeroRandom()
+        {
+            var b = new byte[4];
+            uint v;
+            do
+            {
+                _random.NextBytes(b);
+                v = BitConverter.ToUInt32(b, 0);
+            } while (v == 0 || _byConnId.ContainsKey(v));
+            return v;
+        }
+
+        private void BeginPacket(byte type, uint connId)
+        {
+            _out.Reset();
+            _out.U8(Magic0).U8(Magic1).U8(ProtocolVersion).U8(type).U32(connId);
+        }
+
+        private void Flush(EndPoint remote)
+        {
+            if (TestDropRate > 0 && _random.NextDouble() < TestDropRate) return;
+            try
+            {
+                _socket.SendTo(_out.Buffer, 0, _out.Length, SocketFlags.None, remote);
+            }
+            catch (SocketException)
+            {
+                // Transient (no route, buffer full); reliability layer retries where it matters.
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void SendConnect(Conn c)
+        {
+            c.LastConnectSendMs = Now;
+            BeginPacket(TConnect, 0);
+            _out.U32(c.Nonce);
+            Flush(c.Remote);
+        }
+
+        private void Transmit(Conn c, byte channel, Segment seg)
+        {
+            long now = Now;
+            if (seg.SendCount == 0) seg.FirstSentMs = now;
+            seg.LastSentMs = now;
+            seg.SendCount++;
+            BeginPacket(TData, c.ConnId);
+            _out.U8(channel).U8(seg.Flags).U16(seg.Seq).Raw(seg.Payload, 0, seg.Payload.Length);
+            Flush(c.Remote);
+        }
+
+        /// <summary>Retransmits overdue segments and drains backlogs. Returns false if the connection was dropped.</summary>
+        private bool ServiceReliable(Conn c, long now)
+        {
+            for (byte ch = 0; ch < Channels.Count; ch++)
+            {
+                Sender s = c.Senders[ch];
+                if (s.InFlight.Count > 0)
+                {
+                    int rto = c.RtoMs;
+                    foreach (Segment seg in s.InFlight.Values)
+                    {
+                        if (now - seg.FirstSentMs > ReliableGiveUpMs)
+                        {
+                            Remove(c, "reliable data could not be delivered (connection lost)");
+                            return false;
+                        }
+                        int backoff = Math.Min(8, 1 << Math.Min(3, seg.SendCount - 1));
+                        if (now - seg.LastSentMs >= (long)rto * backoff) Transmit(c, ch, seg);
+                    }
+                }
+                while (s.Backlog.Count > 0 && s.InFlight.Count < Window)
+                {
+                    Segment seg = s.Backlog.Dequeue();
+                    s.InFlight[seg.Seq] = seg;
+                    Transmit(c, ch, seg);
+                }
+            }
+            return true;
+        }
+
+        private void FlushAcks(Conn c)
+        {
+            for (byte ch = 0; ch < Channels.Count; ch++)
+            {
+                Receiver r = c.Receivers[ch];
+                if (!r.AckPending) continue;
+                r.AckPending = false;
+                uint mask = 0;
+                for (int i = 0; i < 32; i++)
+                {
+                    if (r.OutOfOrder.ContainsKey((ushort)(r.Expected + 1 + i))) mask |= 1u << i;
+                }
+                BeginPacket(TAck, c.ConnId);
+                _out.U8(ch).U16(r.Expected).U32(mask);
+                Flush(c.Remote);
+            }
+        }
+
+        private void ReceiveAll()
+        {
+            for (int guard = 0; guard < 4096; guard++)
+            {
+                int n;
+                EndPoint from = new IPEndPoint(IPAddress.Any, 0);
+                try
+                {
+                    if (_socket.Available <= 0) return;
+                    n = _socket.ReceiveFrom(_recvBuffer, 0, _recvBuffer.Length, SocketFlags.None, ref from);
+                }
+                catch (SocketException ex)
+                {
+                    if (ex.SocketErrorCode == SocketError.WouldBlock) return;
+                    continue; // ConnectionReset / MessageSize etc.: ignore this datagram
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                try
+                {
+                    HandleDatagram((IPEndPoint)from, n);
+                }
+                catch (WireException)
+                {
+                    // Malformed datagram: drop it.
+                }
+            }
+        }
+
+        private void HandleDatagram(IPEndPoint from, int length)
+        {
+            if (length < HeaderSize || _recvBuffer[0] != Magic0 || _recvBuffer[1] != Magic1) return;
+            if (_recvBuffer[2] != ProtocolVersion) return;
+            byte type = _recvBuffer[3];
+            var r = new WireReader(_recvBuffer, 4, length - 4);
+            uint connId = r.U32();
+
+            if (type == TUnconnected)
+            {
+                var h = UnconnectedReceived;
+                if (h != null) h(from, _recvBuffer, HeaderSize, length - HeaderSize);
+                return;
+            }
+            if (type == TConnect)
+            {
+                HandleConnect(from, r.U32());
+                return;
+            }
+            if (type == TAccept || type == TRefuse)
+            {
+                uint nonce = r.U32();
+                foreach (Conn pending in _byHandle.Values)
+                {
+                    if (pending.State != ConnState.Connecting || pending.Nonce != nonce || !SameEndpoint(pending.Remote, from)) continue;
+                    if (type == TRefuse)
+                    {
+                        Remove(pending, "host refused the connection: " + r.Str());
+                        return;
+                    }
+                    pending.ConnId = r.U32();
+                    pending.State = ConnState.Connected;
+                    pending.LastRecvMs = Now;
+                    _byConnId[pending.ConnId] = pending;
+                    var h = Connected;
+                    if (h != null) h(pending.Handle);
+                    return;
+                }
+                return;
+            }
+
+            Conn c;
+            if (!_byConnId.TryGetValue(connId, out c) || !SameEndpoint(c.Remote, from)) return;
+            c.LastRecvMs = Now;
+
+            switch (type)
+            {
+                case TData:
+                    HandleData(c, r);
+                    break;
+                case TAck:
+                    HandleAck(c, r);
+                    break;
+                case TPing:
+                {
+                    uint t = r.U32();
+                    BeginPacket(TPong, c.ConnId);
+                    _out.U32(t);
+                    Flush(c.Remote);
+                    break;
+                }
+                case TPong:
+                {
+                    uint t = r.U32();
+                    long sample = (long)((uint)Now - t);
+                    if (sample >= 0 && sample < 10000) AddRttSample(c, sample);
+                    break;
+                }
+                case TDisconnect:
+                    Remove(c, "peer disconnected: " + (r.Remaining > 0 ? r.Str() : ""));
+                    break;
+            }
+        }
+
+        private void HandleConnect(IPEndPoint from, uint nonce)
+        {
+            foreach (Conn existing in _byHandle.Values)
+            {
+                if (existing.Nonce == nonce && SameEndpoint(existing.Remote, from))
+                {
+                    if (existing.State == ConnState.Connected) SendAccept(existing); // our ACCEPT was lost
+                    return;
+                }
+            }
+            if (!AcceptIncoming)
+            {
+                BeginPacket(TRefuse, 0);
+                _out.U32(nonce).Str("not hosting", 100);
+                Flush(from);
+                return;
+            }
+            var c = new Conn
+            {
+                Handle = _nextHandle++,
+                ConnId = NonZeroRandom(),
+                Nonce = nonce,
+                Remote = from,
+                State = ConnState.Connected,
+                CreatedMs = Now,
+                LastRecvMs = Now,
+            };
+            _byHandle[c.Handle] = c;
+            _byConnId[c.ConnId] = c;
+            SendAccept(c);
+            var h = Connected;
+            if (h != null) h(c.Handle);
+        }
+
+        private void SendAccept(Conn c)
+        {
+            BeginPacket(TAccept, 0);
+            _out.U32(c.Nonce).U32(c.ConnId);
+            Flush(c.Remote);
+        }
+
+        private void HandleData(Conn c, WireReader r)
+        {
+            byte channel = r.U8();
+            byte flags = r.U8();
+            ushort seq = r.U16();
+            if (channel >= Channels.Count) return;
+            int payloadOffset = r.Position;
+            int payloadLength = r.Remaining;
+
+            if ((flags & FReliable) == 0)
+            {
+                if (c.UnreliableHasRecv[channel] && (short)(seq - c.UnreliableRecvSeq[channel]) <= 0) return; // stale
+                c.UnreliableHasRecv[channel] = true;
+                c.UnreliableRecvSeq[channel] = seq;
+                RaiseReceived(c, channel, _recvBuffer, payloadOffset, payloadLength);
+                return;
+            }
+
+            Receiver rx = c.Receivers[channel];
+            rx.AckPending = true;
+            int distance = (short)(seq - rx.Expected);
+            if (distance < 0 || distance >= Window) return; // duplicate or far ahead (ack still goes out)
+            var seg = new Segment { Seq = seq, Flags = flags, Payload = new byte[payloadLength] };
+            Buffer.BlockCopy(_recvBuffer, payloadOffset, seg.Payload, 0, payloadLength);
+            if (distance > 0)
+            {
+                if (!rx.OutOfOrder.ContainsKey(seq)) rx.OutOfOrder[seq] = seg;
+                return;
+            }
+            Deliver(c, channel, rx, seg);
+            rx.Expected++;
+            Segment next;
+            while (_byHandle.ContainsKey(c.Handle) && rx.OutOfOrder.TryGetValue(rx.Expected, out next))
+            {
+                rx.OutOfOrder.Remove(rx.Expected);
+                Deliver(c, channel, rx, next);
+                rx.Expected++;
+            }
+        }
+
+        private void Deliver(Conn c, byte channel, Receiver rx, Segment seg)
+        {
+            bool first = (seg.Flags & FFirst) != 0;
+            bool last = (seg.Flags & FLast) != 0;
+            if (first && last)
+            {
+                RaiseReceived(c, channel, seg.Payload, 0, seg.Payload.Length);
+                return;
+            }
+            if (first) rx.Assembly = new MemoryStream();
+            if (rx.Assembly == null) return; // protocol violation; ignore
+            rx.Assembly.Write(seg.Payload, 0, seg.Payload.Length);
+            if (rx.Assembly.Length > MaxMessageBytes)
+            {
+                Remove(c, "peer sent an oversized message");
+                return;
+            }
+            if (last)
+            {
+                byte[] whole = rx.Assembly.ToArray();
+                rx.Assembly = null;
+                RaiseReceived(c, channel, whole, 0, whole.Length);
+            }
+        }
+
+        private void HandleAck(Conn c, WireReader r)
+        {
+            byte channel = r.U8();
+            ushort next = r.U16();
+            uint mask = r.U32();
+            if (channel >= Channels.Count) return;
+            Sender s = c.Senders[channel];
+            if (s.InFlight.Count == 0) return;
+            long now = Now;
+            var acked = new List<ushort>();
+            foreach (Segment seg in s.InFlight.Values)
+            {
+                int d = (short)(seg.Seq - next);
+                bool isAcked = d < 0 || d >= 1 && d <= 32 && (mask & (1u << (d - 1))) != 0;
+                if (!isAcked) continue;
+                acked.Add(seg.Seq);
+                if (seg.SendCount == 1) AddRttSample(c, now - seg.FirstSentMs); // Karn's rule
+            }
+            foreach (ushort seq in acked) s.InFlight.Remove(seq);
+        }
+
+        private void AddRttSample(Conn c, long sampleMs)
+        {
+            if (!c.HasRtt)
+            {
+                c.Srtt = sampleMs;
+                c.RttVar = sampleMs / 2.0;
+                c.HasRtt = true;
+                return;
+            }
+            c.RttVar = 0.75 * c.RttVar + 0.25 * Math.Abs(c.Srtt - sampleMs);
+            c.Srtt = 0.875 * c.Srtt + 0.125 * sampleMs;
+        }
+
+        private void RaiseReceived(Conn c, byte channel, byte[] data, int offset, int count)
+        {
+            var h = Received;
+            if (h != null) h(c.Handle, channel, data, offset, count);
+        }
+
+        private void Remove(Conn c, string reason)
+        {
+            if (!_byHandle.Remove(c.Handle)) return;
+            if (c.ConnId != 0) _byConnId.Remove(c.ConnId);
+            var h = Disconnected;
+            if (h != null) h(c.Handle, reason);
+        }
+
+        private static bool SameEndpoint(IPEndPoint a, IPEndPoint b)
+        {
+            return a.Port == b.Port && a.Address.Equals(b.Address);
+        }
+    }
+}

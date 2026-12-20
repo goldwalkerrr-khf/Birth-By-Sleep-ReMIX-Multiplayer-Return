@@ -1,0 +1,146 @@
+using System;
+using System.Collections.Generic;
+
+namespace MirageNet.Core
+{
+    /// <summary>
+    /// Small, verified code patches: the original bytes at the patch site are checked first (any mismatch aborts
+    /// the patch), the site is replaced with "jmp cave" (+ NOP padding), and the cave runs replacement code then
+    /// jumps back. Caves are allocated within ±1.5 GB of the game so 5-byte relative jumps reach them.
+    /// </summary>
+    public static unsafe class CodePatch
+    {
+        private sealed class Applied
+        {
+            public string Name;
+            public IntPtr Site;
+            public byte[] Original;
+        }
+
+        private static readonly List<Applied> Patches = new List<Applied>();
+        private static IntPtr _caveBlock;
+        private static int _caveUsed;
+        private const int CaveBlockSize = 0x10000;
+
+        public static int Count { get { return Patches.Count; } }
+
+        /// <summary>
+        /// Patches <paramref name="expected"/>.Length bytes at <paramref name="rva"/>.
+        /// <paramref name="buildBody"/> receives the cave address and returns the cave code (without the jump back).
+        /// </summary>
+        public static void Install(string name, long rva, byte[] expected, Func<long, byte[]> buildBody)
+        {
+            if (expected.Length < 5) throw new ArgumentException("a patch site needs at least 5 bytes");
+            IntPtr site = Native.Rva(rva);
+            byte* p = (byte*)site;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (p[i] != expected[i])
+                    throw new InvalidOperationException(string.Format("{0}: unexpected bytes at RVA 0x{1:X} (offset {2}); patch not applied", name, rva, i));
+            }
+
+            long cave = AllocateCave(64);
+            byte[] body = buildBody(cave);
+            long back = site.ToInt64() + expected.Length;
+            var code = new byte[body.Length + 5];
+            Buffer.BlockCopy(body, 0, code, 0, body.Length);
+            code[body.Length] = 0xE9;
+            WriteRel32(code, body.Length + 1, cave + body.Length + 5, back);
+            fixed (byte* src = code)
+            {
+                for (int i = 0; i < code.Length; i++) ((byte*)cave)[i] = src[i];
+            }
+
+            var original = new byte[expected.Length];
+            for (int i = 0; i < original.Length; i++) original[i] = p[i];
+
+            var jump = new byte[expected.Length];
+            jump[0] = 0xE9;
+            WriteRel32(jump, 1, site.ToInt64() + 5, cave);
+            for (int i = 5; i < jump.Length; i++) jump[i] = 0x90;
+            WriteCode(site, jump);
+            Patches.Add(new Applied { Name = name, Site = site, Original = original });
+            Log.Info(string.Format("Code patch '{0}' applied at RVA 0x{1:X} (cave 0x{2:X})", name, rva, cave));
+        }
+
+        /// <summary>Overwrites code in place with same-length replacement bytes (original bytes verified first).</summary>
+        public static void Replace(string name, long rva, byte[] expected, byte[] replacement)
+        {
+            if (replacement.Length != expected.Length) throw new ArgumentException("replacement must be as long as the original");
+            IntPtr site = Native.Rva(rva);
+            byte* p = (byte*)site;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                if (p[i] != expected[i])
+                    throw new InvalidOperationException(string.Format("{0}: unexpected bytes at RVA 0x{1:X} (offset {2}); patch not applied", name, rva, i));
+            }
+            var original = new byte[expected.Length];
+            for (int i = 0; i < original.Length; i++) original[i] = p[i];
+            WriteCode(site, replacement);
+            Patches.Add(new Applied { Name = name, Site = site, Original = original });
+            Log.Info(string.Format("Code patch '{0}' applied in place at RVA 0x{1:X}", name, rva));
+        }
+
+        public static void RemoveAll()
+        {
+            foreach (Applied a in Patches)
+            {
+                try { WriteCode(a.Site, a.Original); } catch { }
+            }
+            Patches.Clear();
+        }
+
+        private static void WriteCode(IntPtr site, byte[] bytes)
+        {
+            uint old;
+            if (!Native.VirtualProtect(site, new UIntPtr((uint)bytes.Length), Native.PAGE_EXECUTE_READWRITE, out old))
+                throw new InvalidOperationException("VirtualProtect failed on code");
+            for (int i = 0; i < bytes.Length; i++) ((byte*)site)[i] = bytes[i];
+            uint ignored;
+            Native.VirtualProtect(site, new UIntPtr((uint)bytes.Length), old, out ignored);
+            Native.FlushInstructionCache(Native.GetCurrentProcess(), site, new UIntPtr((uint)bytes.Length));
+        }
+
+        private static void WriteRel32(byte[] buffer, int offset, long nextInstruction, long target)
+        {
+            long rel = target - nextInstruction;
+            if (rel < int.MinValue || rel > int.MaxValue) throw new InvalidOperationException("jump target out of rel32 range");
+            int r = (int)rel;
+            buffer[offset] = (byte)r;
+            buffer[offset + 1] = (byte)(r >> 8);
+            buffer[offset + 2] = (byte)(r >> 16);
+            buffer[offset + 3] = (byte)(r >> 24);
+        }
+
+        private static long AllocateCave(int size)
+        {
+            if (_caveBlock == IntPtr.Zero || _caveUsed + size > CaveBlockSize)
+            {
+                _caveBlock = AllocNear(Native.ImageBase, CaveBlockSize);
+                if (_caveBlock == IntPtr.Zero) throw new InvalidOperationException("no free memory near the game for a code cave");
+                _caveUsed = 0;
+            }
+            long cave = _caveBlock.ToInt64() + _caveUsed;
+            _caveUsed += (size + 15) & ~15;
+            return cave;
+        }
+
+        /// <summary>Executable memory within ±1.5 GB of <paramref name="near"/> (searched in 64 KB steps).</summary>
+        public static IntPtr AllocNear(IntPtr near, int size)
+        {
+            const long Granularity = 0x10000;
+            long origin = near.ToInt64() & ~(Granularity - 1);
+            for (long delta = Granularity * 16; delta < 0x60000000L; delta += Granularity)
+            {
+                foreach (long candidate in new[] { origin - delta, origin + 0x12000000L + delta })
+                {
+                    if (candidate <= 0x100000) continue;
+                    IntPtr p = Native.VirtualAlloc(new IntPtr(candidate), new UIntPtr((uint)size),
+                        Native.MEM_COMMIT | Native.MEM_RESERVE, Native.PAGE_EXECUTE_READWRITE);
+                    if (p != IntPtr.Zero) return p;
+                }
+            }
+            return IntPtr.Zero;
+        }
+    }
+}

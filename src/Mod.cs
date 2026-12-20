@@ -1,0 +1,182 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using MirageNet.Core;
+using MirageNet.Game;
+using MirageNet.Net;
+using MirageNet.UI;
+
+namespace MirageNet
+{
+    /// <summary>
+    /// Entry point. The game executable is a mixed native/.NET program, so the CLR starts before the game and
+    /// honours "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config", which names this class as the
+    /// AppDomainManager. That loads MirageNet before the game's own code runs, without patching any game file.
+    /// </summary>
+    public sealed class Loader : AppDomainManager
+    {
+        private static int _started;
+
+        public override void InitializeNewDomain(AppDomainSetup appDomainInfo)
+        {
+            if (Interlocked.Exchange(ref _started, 1) != 0) return;
+            try
+            {
+                Mod.Start();
+            }
+            catch (Exception ex)
+            {
+                try { Log.Error("MirageNet failed to start; the game will run without it", ex); } catch { }
+            }
+        }
+    }
+
+    public static class Mod
+    {
+        public const string Version = "0.1.0";
+        public const string GameExeName = "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe";
+
+        public static bool InGame { get; private set; }
+        public static string Folder { get; private set; }
+        public static Settings Settings { get; private set; }
+
+        private const string DefaultSettings =
+@"; MirageNet settings (Birth by Sleep online multiplayer). Edit while the game is closed.
+
+[General]
+; Name shown to other players. Empty = your Steam name.
+PlayerName=
+; Terra, Ventus or Aqua (used for the player list until the game reports your character).
+Character=Ventus
+
+[Network]
+; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet without Steam).
+LanPort=47821
+; Maximum players when hosting (2-6). Arena / Command Board used 3 on PSP, Versus / Rumble Racing up to 6.
+MaxPlayers=3
+; Optional password for LAN / direct-IP sessions.
+Password=
+; Use Steam lobbies and Steam networking for online play.
+Steam=true
+; Receive Steam invites while the game is running.
+SteamCallbacks=true
+
+[UI]
+; Show the Mirage Link window at startup. Ctrl+F12 toggles it at any time.
+ShowWindow=true
+
+[Research]
+; Records which multiplayer code paths run (logs + object dumps in MirageNet\research). Harmless; helps development.
+Enabled=true
+
+[Debug]
+VerboseLog=false
+";
+
+        public static void Start()
+        {
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            if (!string.Equals(Path.GetFileName(exe), GameExeName, StringComparison.OrdinalIgnoreCase)) return;
+            InGame = true;
+            Folder = Path.Combine(Path.GetDirectoryName(exe), "MirageNet");
+            Directory.CreateDirectory(Folder);
+            Sandbox.Detect();
+            Log.Init(Path.Combine(Folder, "logs"), Sandbox.IsTestInstance ? "MirageNet.instance" + Sandbox.Instance : "MirageNet");
+            Log.Info("MirageNet " + Version + " loading into " + Path.GetFileName(exe) + " (CLR " + Environment.Version + ", " +
+                     (Environment.Is64BitProcess ? "x64" : "x86") + ")" +
+                     (Sandbox.IsTestInstance ? " as TEST INSTANCE " + Sandbox.Instance : ""));
+
+            Settings = Settings.Load(Path.Combine(Folder, "MirageNet.ini"), DefaultSettings);
+            ApplySettings();
+
+            if (Sandbox.IsTestInstance)
+            {
+                // A test copy must never run against the real save folder. If redirection fails, stop the game here.
+                try
+                {
+                    Sandbox.Install(Folder);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Test instance sandbox failed; exiting to protect your saves", ex);
+                    System.Windows.Forms.MessageBox.Show(
+                        "MirageNet could not redirect this test copy's save folder, so it was closed to protect your saves.\n\n" + ex.Message,
+                        "MirageNet test instance", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Error);
+                    Environment.Exit(1);
+                }
+                NetService.SteamEnabled = false; // both copies share one Steam account; test over LAN instead
+                NetService.Local.Name = NetService.Local.Name + " (" + Sandbox.Instance + ")";
+            }
+
+            GameBuild.Check();
+            if (GameBuild.IsSupported)
+            {
+                GameState.Init();
+                FrameHook.Install();
+                FrameHook.Frame += snapshot => NetService.LatestGame = snapshot;
+                try
+                {
+                    // Before research mode, so the lobby tracker owns the CMirageArena update slot.
+                    LobbyNet.Install();
+                    FrameHook.Frame += LobbyNet.Tick;
+                }
+                catch (Exception ex)
+                {
+                    CodePatch.RemoveAll();
+                    Log.Error("Lobby networking unavailable (continuing without it)", ex);
+                }
+                if (Settings.GetBool("Research.Enabled", true))
+                {
+                    string researchRoot = Sandbox.IsTestInstance ? Path.Combine(Folder, "instance" + Sandbox.Instance) : Folder;
+                    try { Research.Install(researchRoot); }
+                    catch (Exception ex) { Log.Error("Research instrumentation failed (continuing without it)", ex); }
+                }
+            }
+            else
+            {
+                Log.Warn("Game hooks disabled. Networking and chat still work, but no game state is shared.");
+            }
+
+            NetService.Start();
+            if (Settings.GetBool("UI.ShowWindow", true)) LinkWindow.Launch(true);
+            else LinkWindow.Launch(false);
+
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown();
+            Log.Info("MirageNet started");
+        }
+
+        private static void ApplySettings()
+        {
+            Log.Verbose = Settings.GetBool("Debug.VerboseLog", false);
+            string name = Settings.GetString("General.PlayerName", "");
+            NetService.Local.Name = name.Length > 0 ? name : "Player"; // replaced by the Steam name once Steam is ready
+            NetService.Local.Character = ParseCharacter(Settings.GetString("General.Character", "Ventus"));
+            NetService.Local.Password = Settings.GetString("Network.Password", "");
+            NetService.LanPort = Math.Max(1, Math.Min(65535, Settings.GetInt("Network.LanPort", UdpTransport.DefaultPort)));
+            NetService.MaxPlayers = Math.Max(2, Math.Min(Session.MaxSlots, Settings.GetInt("Network.MaxPlayers", 3)));
+            NetService.SteamEnabled = Settings.GetBool("Network.Steam", true);
+            NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
+        }
+
+        public static byte ParseCharacter(string s)
+        {
+            s = (s ?? "").Trim().ToLowerInvariant();
+            if (s.StartsWith("t")) return (byte)Character.Terra;
+            if (s.StartsWith("a")) return (byte)Character.Aqua;
+            return (byte)Character.Ventus;
+        }
+
+        private static void Shutdown()
+        {
+            try
+            {
+                Log.Info("Game is exiting; shutting MirageNet down");
+                NetService.Stop();
+            }
+            catch
+            {
+            }
+        }
+    }
+}

@@ -1,0 +1,76 @@
+# ---------------------------------------------------------------------------------------------------------------
+# MirageNet .gitignore
+# Rule 1: never commit anything from the game (files, extracted data, disassembly, decompiled code, dumps).
+# Rule 2: never commit anything personal (logs, settings, save copies, crash dumps, local paths).
+# tools/check-repo.ps1 enforces both before pushing and in CI.
+# ---------------------------------------------------------------------------------------------------------------
+
+# Build output
+bin/
+obj/
+*.dll
+*.exe
+*.pdb
+*.xml
+
+# Game files and disc images (never commit these)
+*.iso
+*.cso
+*.chd
+*.pbp
+*.elf
+*.prx
+*.bin
+*.dat
+*.pkg
+*.hed
+*.arc
+*.at3
+*.pmf
+*.mp4
+*.tm2
+*.l2d
+*.pak
+
+# Anything derived from game executables (disassembly, decompiled code, symbol/xref tables, string dumps)
+*.asm
+*.c
+*.h
+*.pkl
+*_strings.txt
+psp_imports.json
+psp_stub_names.json
+*.gpr
+*.rep/
+*.lock
+*.lock~
+
+# Crash dumps (contain process memory)
+*.dmp
+*.mdmp
+
+# Runtime data MirageNet writes next to the game (if this repo lives inside the game folder)
+MirageNet.ini
+logs/
+research/
+instance*/
+*.log
+
+# Local-only list of your own identifiers that tools/check-repo.ps1 must never let through
+.private-strings.txt
+
+# Python / tooling
+__pycache__/
+*.pyc
+.venv/
+venv/
+revenv/
+
+# Editors and OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
