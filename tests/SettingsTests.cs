@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading;
+using MirageNet.Core;
+
+/// <summary>MirageNet.ini: saving the player's changes, keeping their comments, and updating old files.</summary>
+internal static class SettingsTests
+{
+    private const string Defaults =
+        "; Test settings.\n" +
+        "\n" +
+        "[General]\n" +
+        "; Name shown to other players.\n" +
+        "PlayerName=\n" +
+        "; Terra, Ventus or Aqua.\n" +
+        "Character=Ventus\n" +
+        "\n" +
+        "[Network]\n" +
+        "; UDP port.\n" +
+        "LanPort=47821\n" +
+        "; Maximum players.\n" +
+        "MaxPlayers=3\n";
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    // Temp files are named settings-test-<name>.ini in the temp folder and removed by the test that made them.
+    private static string TempFile(string name)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "settings-test-" + name + ".ini");
+        if (File.Exists(path)) File.Delete(path);
+        return path;
+    }
+
+    private static void Remove(string path)
+    {
+        if (File.Exists(path)) File.Delete(path);
+        if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
+    }
+
+    private static string Read(string path)
+    {
+        return File.ReadAllText(path, Encoding.UTF8);
+    }
+
+    public static void RoundTrip()
+    {
+        string path = TempFile("roundtrip");
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            Check(File.Exists(path), "a missing file should be made from the defaults");
+            s.Set("General.PlayerName", "Tester");
+            s.Set("General.Character", "Aqua");
+            s.Set("Network.LanPort", "50000");
+            s.Set("Network.MaxPlayers", "6");
+            s.Save();
+            Settings again = Settings.Load(path, Defaults, "1", null);
+            Check(again.GetString("General.PlayerName", "") == "Tester", "name not saved: " + again.GetString("General.PlayerName", ""));
+            Check(again.GetString("General.Character", "") == "Aqua", "character not saved");
+            Check(again.GetInt("Network.LanPort", 0) == 50000, "LAN port not saved");
+            Check(again.GetInt("Network.MaxPlayers", 0) == 6, "max players not saved");
+        }
+        finally { Remove(path); }
+    }
+
+    public static void SaveKeepsComments()
+    {
+        string path = TempFile("comments");
+        try
+        {
+            string player =
+                "; my own note at the top\n" +
+                "settings_version=1\n" +
+                "\n" +
+                "[General]\n" +
+                "; Name shown to other players.\n" +
+                "PlayerName=Old\n" +
+                "; I prefer Terra\n" +
+                "Character=Terra\n" +
+                "Custom=kept\n" +
+                "\n" +
+                "[Network]\n" +
+                "; UDP port.\n" +
+                "LanPort=47821\n" +
+                "; Maximum players.\n" +
+                "MaxPlayers=3\n";
+            File.WriteAllText(path, player, new UTF8Encoding(false));
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            s.Set("General.PlayerName", "New");
+            s.Set("General.Character", "Terra"); // unchanged value: no rewrite needed
+            s.Save();
+            string expected = player.Replace("PlayerName=Old", "PlayerName=New");
+            string actual = Read(path);
+            Check(actual == expected, "only the changed line should differ; got:\n" + actual);
+
+            // A key that isn't in the file yet goes at the end of its section, not at the end of the file.
+            s.Set("General.Extra", "1");
+            s.Save();
+            actual = Read(path);
+            Check(actual.Contains("Custom=kept\nExtra=1\n\n[Network]"), "new key not placed in its section:\n" + actual);
+        }
+        finally { Remove(path); }
+    }
+
+    public static void SaveSoonIsDebounced()
+    {
+        string path = TempFile("debounce");
+        int oldDelay = Settings.SaveDelayMs;
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            string before = Read(path);
+            Settings.SaveDelayMs = 150;
+            s.Set("General.PlayerName", "A");
+            s.SaveSoon();
+            s.Set("General.PlayerName", "B");
+            s.SaveSoon();
+            Check(Read(path) == before, "SaveSoon should not write straight away");
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !Read(path).Contains("PlayerName=B")) Thread.Sleep(20);
+            Check(Read(path).Contains("PlayerName=B"), "SaveSoon never wrote the file");
+            Check(!Read(path).Contains("PlayerName=A"), "an older value was written");
+        }
+        finally
+        {
+            Settings.SaveDelayMs = oldDelay;
+            Thread.Sleep(300); // let any pending timer finish before the file is removed
+            Remove(path);
+        }
+    }
+
+    public static void NewKeysAreMerged()
+    {
+        string path = TempFile("merge");
+        try
+        {
+            // An older file: no MaxPlayers and no [Debug] section, the player's own name and comment.
+            string player =
+                "[General]\n" +
+                "; mine\n" +
+                "PlayerName=Sora\n" +
+                "Character=Aqua\n" +
+                "\n" +
+                "[Network]\n" +
+                "; UDP port.\n" +
+                "LanPort=50001\n";
+            File.WriteAllText(path, player, new UTF8Encoding(false));
+            string defaults = Defaults + "\n[Debug]\n; More log lines.\nVerboseLog=false\n";
+            Settings s = Settings.Load(path, defaults, "1", null);
+            string text = Read(path);
+            Check(text.Contains("; mine\nPlayerName=Sora\nCharacter=Aqua\n"), "player's lines changed:\n" + text);
+            Check(text.Contains("LanPort=50001\n; Maximum players.\nMaxPlayers=3\n"), "missing key not added with its comment after the section:\n" + text);
+            Check(text.Contains("[Debug]\n; More log lines.\nVerboseLog=false\n"), "missing section not appended:\n" + text);
+            Check(text.Contains("settings_version=1"), "settings_version not stamped:\n" + text);
+            Check(s.GetString("General.PlayerName", "") == "Sora" && s.GetInt("Network.LanPort", 0) == 50001, "player's values lost");
+            Check(s.GetInt("Network.MaxPlayers", 0) == 3, "new key's default not loaded");
+
+            // A second load finds nothing to add and leaves the file alone.
+            Settings.Load(path, defaults, "1", null);
+            Check(Read(path) == text, "an up-to-date file was rewritten");
+        }
+        finally { Remove(path); }
+    }
+
+    public static void DefaultMigrationTouchesOnlyUntouchedValues()
+    {
+        string path = TempFile("migrate");
+        var lines = new List<string>();
+        Action<string> capture = line => { lock (lines) lines.Add(line); };
+        Log.LineWritten += capture;
+        try
+        {
+            var changes = new[]
+            {
+                new DefaultChange("2", "Network.MaxPlayers", "3", "4"),
+                new DefaultChange("2", "Network.LanPort", "47821", "47822"),
+                new DefaultChange("3", "General.Character", "Ventus", "Terra"),
+            };
+            // Written before settings_version existed: MaxPlayers is still the old default, LanPort was changed.
+            string player =
+                "[General]\n" +
+                "PlayerName=Private Name\n" +
+                "Character=Aqua\n" +
+                "\n" +
+                "[Network]\n" +
+                "LanPort=50002\n" +
+                "MaxPlayers=3\n";
+            File.WriteAllText(path, player, new UTF8Encoding(false));
+            Settings s = Settings.Load(path, Defaults, "3", changes);
+            Check(s.GetInt("Network.MaxPlayers", 0) == 4, "untouched default not moved");
+            Check(s.GetInt("Network.LanPort", 0) == 50002, "the player's own value was moved");
+            Check(s.GetString("General.Character", "") == "Aqua", "the player's character was moved");
+            string text = Read(path);
+            Check(text.Contains("settings_version=3"), "version not stamped:\n" + text);
+            bool logged = false;
+            lock (lines)
+            {
+                foreach (string l in lines)
+                {
+                    if (l.Contains("Network.MaxPlayers") && l.Contains("3") && l.Contains("4")) logged = true;
+                    Check(!l.Contains("Private Name") && !l.Contains("50002"), "a personal value reached the log: " + l);
+                }
+            }
+            Check(logged, "the move was not logged");
+
+            // A file already at version 2 only gets the version-3 change.
+            player =
+                "settings_version=2\n" +
+                "[General]\n" +
+                "Character=Ventus\n" +
+                "[Network]\n" +
+                "MaxPlayers=3\n";
+            File.WriteAllText(path, player, new UTF8Encoding(false));
+            s = Settings.Load(path, Defaults, "3", changes);
+            Check(s.GetInt("Network.MaxPlayers", 0) == 3, "a change older than the file's version was applied");
+            Check(s.GetString("General.Character", "") == "Terra", "the newer change was not applied");
+
+            // A file from a newer release is neither migrated nor stamped down.
+            player = "settings_version=9\n[Network]\nMaxPlayers=3\n";
+            File.WriteAllText(path, player, new UTF8Encoding(false));
+            s = Settings.Load(path, Defaults, "3", changes);
+            Check(s.GetInt("Network.MaxPlayers", 0) == 3, "a newer file was migrated");
+            Check(Read(path).Contains("settings_version=9"), "a newer file's version was stamped down");
+        }
+        finally
+        {
+            Log.LineWritten -= capture;
+            Remove(path);
+        }
+    }
+
+    public static void VersionCompare()
+    {
+        Check(Settings.VersionLess("0.2.2", "0.3.0") && !Settings.VersionLess("0.3.0", "0.2.2"), "0.2.2 < 0.3.0");
+        Check(!Settings.VersionLess("0.3.0", "0.3.0"), "equal versions are not less");
+        Check(Settings.VersionLess("0.9.9", "1.0.0"), "0.9.9 < 1.0.0");
+        Check(Settings.VersionLess("0.9.0", "0.10.0") && !Settings.VersionLess("0.10.0", "0.9.0"), "numbers, not text");
+        Check(Settings.VersionLess("0.3", "0.3.1") && !Settings.VersionLess("0.3", "0.3.0"), "a missing part counts as 0");
+        Check(Settings.VersionLess("1", "2") && !Settings.VersionLess("2", "1"), "single numbers");
+        Check(Settings.VersionLess("", "0.0.1") && !Settings.VersionLess("", ""), "empty is 0");
+        Check(!Settings.VersionLess("garbage", "0.0.0"), "garbage is 0");
+    }
+}
