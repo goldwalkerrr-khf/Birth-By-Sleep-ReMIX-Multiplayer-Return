@@ -32,6 +32,8 @@ internal static class NetTests
         Run("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
         Run("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
         Run("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
+        Run("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
+        Run("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
         Run("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
         Run("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Run("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);

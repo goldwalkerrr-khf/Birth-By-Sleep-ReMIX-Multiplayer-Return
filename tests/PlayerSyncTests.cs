@@ -111,4 +111,89 @@ internal static unsafe class PlayerSyncTests
         foreach (byte* p in new[] { local, remote, slot, transform, motion, weapon, manager, remoteTransform, gauge })
             Marshal.FreeHGlobal((IntPtr)p);
     }
+
+    /// <summary>A remote lobby player (kind 2, number 1) with a manager, and a sender buffer that unpacks cleanly.</summary>
+    private static void MakeRemote(byte* remote, byte* manager, byte* slot)
+    {
+        *(uint*)(remote + 0x318) = 0xC0000000u;
+        remote[PlayerSync.Kind] = 2;
+        remote[PlayerSync.NetId] = 1;
+        remote[PlayerSync.Number] = 1;
+        *(byte**)(remote + 0x360) = manager;
+        *(int*)(manager + 0x154) = 6;
+        *(int*)(slot + 0x08) = 5;                      // sequence
+        *(int*)(slot + 0x94) = 0x1234;                 // handle
+        slot[0x9B] = 5;                                // class code (Aqua)
+        slot[0x9C] = 9;                                // keyblade
+        slot[0x13E] = 0xFF;                            // no target player
+        slot[0x132] = 0x42;
+        *(short*)(slot + 0xF0) = 100;
+    }
+
+    public static void NicknameIsTerminated()
+    {
+        byte* remote = Alloc(0x800), slot = Alloc(0x404), manager = Alloc(0x200), table = Alloc(0x30);
+        MakeRemote(remote, manager, slot);
+        for (int i = 0; i < 0x26; i++) slot[0x10 + i] = (byte)'A';   // a nickname with no NUL in its 0x26 bytes
+        slot[0x36] = 0x11;                                            // first byte after it (+0x736 in the player)
+
+        Check(PlayerSync.Unpack(remote, slot, 1f, 0), "unpack refused a valid buffer");
+        Check(remote[0x710] == (byte)'A' && remote[0x710 + 0x24] == (byte)'A', "nickname copied");
+        Check(remote[0x710 + 0x25] == 0, "nickname in the player is not NUL-terminated: last byte " + remote[0x710 + 0x25]);
+        Check(remote[0x736] == 0x11, "the field after the nickname must still be copied");
+
+        // the profile table copy uses the same helper
+        for (int i = 0; i < 0x30; i++) table[i] = (byte)'B';
+        PlayerSync.TerminateNickname(table);
+        Check(table[0x24] == (byte)'B' && table[0x25] == 0 && table[0x26] == (byte)'B', "profile copy terminated at byte 0x25 only");
+
+        foreach (byte* p in new[] { remote, slot, manager, table }) Marshal.FreeHGlobal((IntPtr)p);
+    }
+
+    public static void OutOfRangeBufferIsNotWritten()
+    {
+        byte* remote = Alloc(0x800), slot = Alloc(0x404), manager = Alloc(0x200), before = Alloc(0x800), managerBefore = Alloc(0x200);
+        // buffer offset and an out-of-range value for it
+        int[,] bad = { { 0x9A, 6 }, { 0x9A, 0x80 }, { 0x9B, 7 }, { 0x9B, 0xFF }, { 0x13E, 6 }, { 0x13E, 0xFE } };
+        string[] what = { "player number 6", "player number 0x80", "class code 7", "class code 0xFF", "target number 6", "target number 0xFE" };
+        for (int c = 0; c < what.Length; c++)
+        {
+            for (int i = 0; i < 0x800; i++) remote[i] = 0;
+            for (int i = 0; i < 0x404; i++) slot[i] = 0;
+            for (int i = 0; i < 0x200; i++) manager[i] = 0;
+            MakeRemote(remote, manager, slot);
+            slot[bad[c, 0]] = (byte)bad[c, 1];
+            for (int i = 0; i < 0x800; i++) before[i] = remote[i];
+            for (int i = 0; i < 0x200; i++) managerBefore[i] = manager[i];
+
+            byte[] copy = new byte[0x400];
+            for (int i = 0; i < 0x400; i++) copy[i] = slot[i];
+            Check(!PlayerSync.IsValidRemote(copy), what[c] + ": received buffer accepted");
+            Check(!PlayerSync.Unpack(remote, slot, 1f, 0), what[c] + ": unpack accepted the buffer");
+            for (int i = 0; i < 0x800; i++)
+                Check(remote[i] == before[i], what[c] + ": player byte +0x" + i.ToString("X") + " changed");
+            for (int i = 0; i < 0x200; i++)
+                Check(manager[i] == managerBefore[i], what[c] + ": manager byte +0x" + i.ToString("X") + " changed");
+        }
+
+        // the in-range limits themselves pass: number 0/5/0xFF, class 0..6 (1..3 outside world 15), target 0/5/0xFF
+        for (int i = 0; i < 0x800; i++) remote[i] = 0;
+        for (int i = 0; i < 0x404; i++) slot[i] = 0;
+        MakeRemote(remote, manager, slot);
+        byte[] ok = new byte[0x400];
+        foreach (int number in new[] { 0, 5, 0xFF })
+            for (int cls = 0; cls <= 6; cls++)
+                foreach (int target in new[] { 0, 5, 0xFF })
+                {
+                    slot[0x9A] = (byte)number; slot[0x9B] = (byte)cls; slot[0x13E] = (byte)target;
+                    for (int i = 0; i < 0x400; i++) ok[i] = slot[i];
+                    Check(PlayerSync.IsValidRemote(ok), "valid buffer rejected: number " + number + " class " + cls + " target " + target);
+                }
+        slot[0x9A] = 0; slot[0x9B] = 5; slot[0x13E] = 0xFF;
+        Check(PlayerSync.Unpack(remote, slot, 1f, 0) && manager[0x1CC + 1] == 0x42, "a valid buffer must still unpack");
+        Check(PlayerSync.IsValidRemote(new byte[0x400]), "an empty buffer is valid");
+        Check(!PlayerSync.IsValidRemote((byte[])null) && !PlayerSync.IsValidRemote(new byte[0x3FF]), "missing or short buffers are rejected");
+
+        foreach (byte* p in new[] { remote, slot, manager, before, managerBefore }) Marshal.FreeHGlobal((IntPtr)p);
+    }
 }

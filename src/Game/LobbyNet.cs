@@ -337,14 +337,15 @@ namespace MirageNet.Game
                 if (!p.IsRemote || p.Dying || p.NetId < 1 || p.NetId >= NetLib.MaxSlots || !SlotInUse[p.NetId]) return;
                 byte* profile = NetLib.Profile(p.NetId);
                 byte* name = (byte*)(p.Address + 0x710);
-                bool same = true;
-                for (int i = 0; i < NetLib.ProfileBytes; i++)
+                bool same = name[NetLib.ProfileBytes - 1] == 0;
+                for (int i = 0; same && i < NetLib.ProfileBytes - 1; i++)
                 {
                     if (name[i] != profile[i]) { same = false; break; }
                     if (profile[i] == 0) break;
                 }
                 if (same) return;
                 for (int i = 0; i < NetLib.ProfileBytes; i++) name[i] = profile[i];
+                PlayerSync.TerminateNickname(name);
                 Log.Info("LobbyNet: set nickname of remote player in net slot " + p.NetId);
             });
         }
@@ -428,13 +429,25 @@ namespace MirageNet.Game
                     Log.Info("LobbyNet: session player " + kv.Key + " -> net slot " + net);
                 }
                 RemoteSlots r = kv.Value;
-                if (r.B != null) NetLib.Write(NetLib.SlotB(net), r.B, NetLib.SlotBytes);
-                if (r.A != null) NetLib.Write(NetLib.SlotA(net), r.A, NetLib.SlotBytes);
-                byte[] source = r.B ?? r.A;
+                // A buffer whose numbers or codes are out of range never reaches game memory; the slot keeps the
+                // last good one. Nicknames are NUL-terminated wherever they are copied.
+                byte[] b = Accept(net, r.B, "B"), a = Accept(net, r.A, "A");
+                if (b != null)
+                {
+                    NetLib.Write(NetLib.SlotB(net), b, NetLib.SlotBytes);
+                    PlayerSync.TerminateNickname(NetLib.SlotB(net) + 0x10);
+                }
+                if (a != null)
+                {
+                    NetLib.Write(NetLib.SlotA(net), a, NetLib.SlotBytes);
+                    PlayerSync.TerminateNickname(NetLib.SlotA(net) + 0x10);
+                }
+                byte[] source = b ?? a;
                 if (source != null)
                 {
                     byte* profile = NetLib.Profile(net);
                     for (int i = 0; i < NetLib.ProfileBytes; i++) profile[i] = source[0x10 + i];
+                    PlayerSync.TerminateNickname(profile);
                     // A new packet is one whose sequence (+8, bumped by the sender's writer every frame) changed;
                     // only then does the per-player packet interval move, as on PSP.
                     int seq = BitConverter.ToInt32(source, 0x08);
@@ -449,6 +462,20 @@ namespace MirageNet.Game
         }
 
         private static readonly int[] LastSequence = new int[NetLib.MaxSlots];
+        private static readonly bool[] RejectLogged = new bool[NetLib.MaxSlots];
+
+        /// <summary>The buffer if its checked fields are in range (<see cref="PlayerSync.IsValidRemote(byte[])"/>), else null.</summary>
+        private static byte[] Accept(int net, byte[] buffer, string channel)
+        {
+            if (buffer == null || PlayerSync.IsValidRemote(buffer)) return buffer;
+            if (!RejectLogged[net])
+            {
+                RejectLogged[net] = true;
+                Log.Info("LobbyNet: dropped a " + channel + " buffer for net slot " + net + " with out-of-range fields (further ones are not logged)");
+            }
+            return null;
+        }
+
         private static bool _ghostWaitLogged;
 
         /// <summary>Ghost x offset from the real player, in the buffers' fixed point (1/100 unit).</summary>
@@ -535,6 +562,7 @@ namespace MirageNet.Game
             NetLib.Clear(NetLib.SlotB(i), NetLib.SlotStride);
             NetLib.Clear(NetLib.Profile(i), NetLib.ProfileBytes);
             SlotInUse[i] = false;
+            RejectLogged[i] = false;
             Log.Info("LobbyNet: cleared net slot " + i);
         }
 

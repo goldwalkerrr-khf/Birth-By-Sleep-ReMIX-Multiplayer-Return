@@ -95,6 +95,36 @@ namespace MirageNet.Game
             return (short)v;
         }
 
+        // ---- checks on received buffers, before anything from them reaches game memory
+
+        /// <summary>
+        /// True if a received buffer's numbers and codes are ones a writer can produce: player number (+0x9A) and
+        /// target's player number (+0x13E) below <see cref="NetLib.MaxSlots"/> or 0xFF (none), class code (+0x9B) 0..6.
+        /// The lobby spawns from the class code; it holds 4..6 in world 15 and the character codes 1..3 elsewhere
+        /// (docs/RE-NOTES.md §9 "Character codes in the buffers" and §10 "Buffer layout"). Other fields have no known
+        /// limit yet.
+        /// </summary>
+        public static bool IsValidRemote(byte* slot)
+        {
+            byte number = slot[0x9A], target = slot[0x13E], cls = slot[0x9B];
+            if (number >= NetLib.MaxSlots && number != 0xFF) return false;
+            if (target >= NetLib.MaxSlots && target != 0xFF) return false;
+            return cls <= 6;
+        }
+
+        /// <summary>The same check on a received 0x400-byte buffer; false if it is missing or short.</summary>
+        public static bool IsValidRemote(byte[] buffer)
+        {
+            if (buffer == null || buffer.Length < NetLib.SlotBytes) return false;
+            fixed (byte* p = buffer) return IsValidRemote(p);
+        }
+
+        /// <summary>Forces a NUL into the last byte of a copied 0x26-byte profile, so the nickname always ends.</summary>
+        public static void TerminateNickname(byte* profile)
+        {
+            profile[NetLib.ProfileBytes - 1] = 0;
+        }
+
         public static int GetHandle(byte* pl)
         {
             int h = *(int*)(pl + Handle);
@@ -205,9 +235,11 @@ namespace MirageNet.Game
         {
             byte kind = pl[Kind];
             if ((*(uint*)(pl + Flags) & 0x80000000u) == 0) return false;
+            if (!IsValidRemote(slot)) return false;
             if (kind == 2)
             {
                 for (int i = 0; i < 0x26; i++) pl[Profile + i] = slot[0x10 + i];
+                TerminateNickname(pl + Profile);
                 for (int i = 0; i < 8; i++) pl[Profile2 + i] = slot[0x36 + i];
                 *(ushort*)(pl + Keyblade) = slot[0x9C];
                 byte* gauge = *(byte**)(pl + Gauge);
