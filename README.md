@@ -53,7 +53,7 @@ Clone or download this repository anywhere, then double-click:
 * `uninstall.cmd`: removes those two files.
 
 If the game isn't found, run `install.cmd -GameDir "<game folder>"` or set `MIRAGENET_GAME_DIR`. The `.cmd` files run
-the matching `.ps1` with PowerShell's execution policy bypassed for that one run, because Windows blocks `.ps1`
+the matching PowerShell script in `scripts\` with PowerShell's execution policy bypassed for that one run, because Windows blocks `.ps1`
 scripts by default; your system setting is not changed. Nothing in the game's own files is modified, so Steam's
 "Verify integrity" won't flag anything.
 
@@ -114,7 +114,7 @@ src/Game/               addresses for the supported build, frame hook, game stat
 src/Net/                wire format, UDP transport, Steam API + transport + lobbies, session, network service
 src/UI/LinkWindow.cs    the Mirage Link window
 tests/                  standalone test-suite
-scripts/                shared PowerShell helpers (game folder detection)
+scripts/                build, install, uninstall and test-copy scripts (the .cmd files at the root run them)
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original)
 tools/check-repo.ps1    pre-push check: no game files, no personal data
 docs/                   reverse-engineering notes and roadmap

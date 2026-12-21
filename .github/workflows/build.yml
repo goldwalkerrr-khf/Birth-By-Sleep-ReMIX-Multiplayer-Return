@@ -16,4 +16,4 @@ jobs:
 
       - name: Build and run the test-suite
         shell: powershell
-        run: .\build.ps1 -Test
+        run: .\scripts\build.ps1 -Test

@@ -2,18 +2,18 @@
 # Adds two files next to the game executables and changes nothing else:
 #   MirageNet.dll
 #   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config
-# Run uninstall.ps1 to remove them again.
+# Run uninstall.cmd to remove them again.
 param([string]$GameDir)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'scripts\common.ps1')
+$root = Split-Path -Parent $PSScriptRoot   # the repository root (this script lives in scripts\)
+. (Join-Path $PSScriptRoot 'common.ps1')
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $exeName = $script:GameExeName
 
 # Always build: an existing DLL may be from before the last update of this folder.
 $dll = Join-Path $root 'bin\MirageNet.dll'
-& (Join-Path $root 'build.ps1')
+& (Join-Path $PSScriptRoot 'build.ps1')
 
 if (Get-Process -Name 'KINGDOM HEARTS Birth by Sleep FINAL MIX' -ErrorAction SilentlyContinue) {
     throw 'Close Birth by Sleep before installing.'

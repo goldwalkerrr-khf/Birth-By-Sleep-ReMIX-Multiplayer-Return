@@ -1,10 +1,11 @@
 # Builds MirageNet with the C# compiler that ships with Windows (.NET Framework 4.x). No SDK needed.
-#   .\build.ps1            build bin\MirageNet.dll and bin\MirageNet.Tests.exe
-#   .\build.ps1 -Test      build, then run the network test-suite
+#   build.cmd           build bin\MirageNet.dll and bin\MirageNet.Tests.exe
+#   build.cmd -Test     build, then run the network test-suite
+# (build.cmd at the repository root runs this script, scripts\build.ps1.)
 param([switch]$Test)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $PSScriptRoot   # the repository root (this script lives in scripts\)
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "C# compiler not found at $csc (.NET Framework 4.x is required)" }
 

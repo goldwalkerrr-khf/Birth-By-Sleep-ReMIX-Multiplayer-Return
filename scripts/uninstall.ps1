@@ -2,8 +2,8 @@
 param([string]$GameDir, [switch]$Purge)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'scripts\common.ps1')
+$root = Split-Path -Parent $PSScriptRoot   # the repository root (this script lives in scripts\)
+. (Join-Path $PSScriptRoot 'common.ps1')
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $exeName = $script:GameExeName
 
