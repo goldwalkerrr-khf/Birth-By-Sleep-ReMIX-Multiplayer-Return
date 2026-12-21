@@ -82,6 +82,8 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
   resends is capped at 1 s. The UDP loss test now fails at once on a disconnect.
 - The reliable UDP sender no longer sends sequence numbers past the receiver's window while an earlier segment is
   missing; the receiver dropped them, and those tries still counted toward the give-up.
+- A pause of more than 100 ms between polls (a long frame, a burst of sends) no longer raises the UDP retransmit
+  timeout: replies that waited in the socket during it are not used as round-trip samples.
 
 ### Changed
 

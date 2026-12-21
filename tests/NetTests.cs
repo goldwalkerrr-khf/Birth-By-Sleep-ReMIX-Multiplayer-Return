@@ -32,6 +32,7 @@ internal static class NetTests
         Add("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
         Add("UDP: a segment lost 5 times while the retransmit timeout is at its maximum still arrives", UdpRetransmitAtMaxRto);
         Add("UDP: the sender never sends past the receiver's window while a gap is open", UdpSendStaysInWindow);
+        Add("UDP: a 300 ms pause before the first poll does not inflate the retransmit timeout", UdpPauseKeepsRto);
         Add("UDP unreliable channel drops stale packets", UdpUnreliable);
         Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Add("Session: wrong password and full session are rejected", SessionRejects);
@@ -290,11 +291,12 @@ internal static class NetTests
         const int dataHeader = 12;             // 8-byte header + channel, flags, seq
         byte[] lost = Encoding.ASCII.GetBytes("the segment that keeps getting lost");
         int drops = 0;
+        bool dropPongs = false;
         long now = 0;
         UdpTransport.TestClock = () => now;
         UdpTransport.TestDropFilter = (buf, len) =>
         {
-            if (buf[3] == typePong) return true; // no ping samples: keep the timeout where the ACK sample put it
+            if (buf[3] == typePong) return dropPongs; // once set up: no new samples, the timeout stays at the ceiling
             if (buf[3] != typeData || len != dataHeader + lost.Length || drops >= 5) return false;
             for (int i = 0; i < lost.Length; i++) if (buf[dataHeader + i] != lost[i]) return false;
             drops++;
@@ -327,20 +329,25 @@ internal static class NetTests
             for (int i = 0; i < 200 && (hostConn < 0 || guestConn < 0); i++) step();
             Check(hostConn > 0 && guestConn > 0, "setup: no connection");
 
-            // The host answers 1.5 s late (a long frame): the guest's only RTT sample puts its timeout at the ceiling.
-            byte[] first = Encoding.ASCII.GetBytes("first");
-            guest.Send(guestConn, Channels.Events, Delivery.Reliable, first, 0, first.Length);
-            now += 1500;
+            // The host stalls for 1.5 s (a long frame) while the guest keeps polling: the late answers to its pings
+            // put the guest's timeout at the ceiling.
+            for (int i = 0; i < 150; i++)
+            {
+                now += 10;
+                guest.Poll();
+                System.Threading.Thread.Sleep(1);
+            }
             host.Poll();
             System.Threading.Thread.Sleep(5);
             guest.Poll();
-            Check(got.Count == 1 && guest.GetRtt(guestConn) >= 1000, "setup: RTT " + guest.GetRtt(guestConn) + " ms, " + got.Count + " received");
+            dropPongs = true;
+            Check(guest.GetRtoMs(guestConn) == 1000, "setup: timeout " + guest.GetRtoMs(guestConn) + " ms, expected the 1000 ms ceiling");
 
             guest.Send(guestConn, Channels.Events, Delivery.Reliable, lost, 0, lost.Length);
             long sentAt = now;
-            while (got.Count < 2 && closed == null && now - sentAt < 30000) step();
+            while (got.Count < 1 && closed == null && now - sentAt < 30000) step();
             Check(closed == null, "connection dropped after " + drops + " losses, " + (now - sentAt) + " ms after the send (" + closed + ")");
-            Check(drops == 5 && got.Count == 2 && got[1] == Encoding.ASCII.GetString(lost),
+            Check(drops == 5 && got.Count == 1 && got[0] == Encoding.ASCII.GetString(lost),
                 "segment not delivered (" + drops + " losses, " + got.Count + " received)");
         }
         finally
@@ -413,6 +420,62 @@ internal static class NetTests
             Check(firstLosses == 3 && maxSeq == count - 1, "setup: " + firstLosses + " losses of seq 0, highest seq sent " + maxSeq);
             Check(pastWindow == 0, pastWindow + " data datagrams were sent past the receiver's window while seq 0 was missing");
             Check(got.Count == count, "only " + got.Count + " of " + count + " messages arrived");
+        }
+        finally
+        {
+            host.Dispose();
+            guest.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The program queues a burst and then does other work for 300 ms before polling again (like the loss test's send
+    /// loop, or a long frame). The ACKs that waited in the socket meanwhile measure the pause, not the network: the
+    /// retransmit timeout must never rise above its 300 ms starting value, and the burst must still arrive.
+    /// </summary>
+    private static void UdpPauseKeepsRto()
+    {
+        const int count = 200, startRto = 300;
+        long now = 0;
+        UdpTransport.TestClock = () => now;
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        try
+        {
+            int hostConn = -1, guestConn = -1, got = 0, maxRto = 0;
+            string error = null;
+            host.Connected += c => hostConn = c;
+            guest.Connected += c => guestConn = c;
+            host.Disconnected += (c, why) => error = "host side disconnected: " + why;
+            guest.Disconnected += (c, why) => error = "guest side disconnected: " + why;
+            host.Received += (c, ch, data, off, len) => got++;
+            Action step = () =>
+            {
+                now += 10;
+                host.Poll();
+                System.Threading.Thread.Sleep(1);
+                guest.Poll();
+                System.Threading.Thread.Sleep(1);
+                if (guestConn > 0) maxRto = Math.Max(maxRto, guest.GetRtoMs(guestConn));
+            };
+            guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            for (int i = 0; i < 200 && (hostConn < 0 || guestConn < 0); i++) step();
+            Check(hostConn > 0 && guestConn > 0, "setup: no connection");
+            Check(guest.GetRtoMs(guestConn) == startRto, "setup: timeout " + guest.GetRtoMs(guestConn) + " ms before any data");
+
+            for (int i = 0; i < count; i++)
+            {
+                byte[] m = BitConverter.GetBytes(i);
+                guest.Send(guestConn, Channels.Events, Delivery.Reliable, m, 0, m.Length);
+            }
+            now += 300; // busy elsewhere: neither side polls
+            long start = now;
+            while (got < count && error == null && now - start < 10000) step();
+            for (int i = 0; i < 100 && error == null; i++) step(); // a second of normal traffic and pings
+            Check(error == null, error);
+            Check(got == count, "only " + got + " of " + count + " messages arrived");
+            Check(maxRto <= startRto, "retransmit timeout rose to " + maxRto + " ms after the pause (limit " + startRto + " ms)");
         }
         finally
         {

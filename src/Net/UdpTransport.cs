@@ -43,6 +43,7 @@ namespace MirageNet.Net
         private const int IdleTimeoutMs = 10000;
         private const int ReliableGiveUpMs = 15000;
         private const int MaxRetransmitMs = 1000;
+        private const int LongPollGapMs = 100;
         private const int PingIntervalMs = 500;
         private const int SIO_UDP_CONNRESET = -1744830452;
 
@@ -136,6 +137,8 @@ namespace MirageNet.Net
         private readonly Dictionary<int, Conn> _byHandle = new Dictionary<int, Conn>();
         private int _nextHandle = 1;
         private bool _disposed;
+        private long _lastPollMs;
+        private bool _pollGapWasLong;
 
         public string Name { get { return "UDP"; } }
         public int LocalPort { get; private set; }
@@ -176,6 +179,7 @@ namespace MirageNet.Net
             _socket.Bind(new IPEndPoint(IPAddress.Any, port));
             _socket.Blocking = false;
             LocalPort = ((IPEndPoint)_socket.LocalEndPoint).Port;
+            _lastPollMs = Now;
         }
 
         private long Now
@@ -288,6 +292,13 @@ namespace MirageNet.Net
             return (int)Math.Round(c.Srtt);
         }
 
+        /// <summary>The current retransmit timeout of a connection in milliseconds, or -1 (for tests).</summary>
+        internal int GetRtoMs(int connection)
+        {
+            Conn c;
+            return _byHandle.TryGetValue(connection, out c) ? c.RtoMs : -1;
+        }
+
         public string Describe(int connection)
         {
             Conn c;
@@ -303,6 +314,11 @@ namespace MirageNet.Net
         public void Poll()
         {
             if (_disposed) return;
+            // The network thread polls every few milliseconds; a longer gap means this side was busy, and replies
+            // that waited in the socket meanwhile would measure that pause instead of the round trip.
+            long start = Now;
+            _pollGapWasLong = start - _lastPollMs > LongPollGapMs;
+            _lastPollMs = start;
             ReceiveAll();
             long now = Now;
             var snapshot = new List<Conn>(_byHandle.Values);
@@ -714,6 +730,7 @@ namespace MirageNet.Net
 
         private void AddRttSample(Conn c, long sampleMs)
         {
+            if (_pollGapWasLong) return; // see Poll: the sample would include our own pause
             if (!c.HasRtt)
             {
                 c.Srtt = sampleMs;
