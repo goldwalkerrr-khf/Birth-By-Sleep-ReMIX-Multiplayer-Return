@@ -42,17 +42,34 @@ function Hex([byte[]]$Bytes) { return (-join ($sha.ComputeHash($Bytes) | ForEach
 $contents = [ordered]@{}
 foreach ($k in $files.Keys) { $contents[$k] = [System.IO.File]::ReadAllBytes($files[$k]) }
 foreach ($k in $texts.Keys) { $contents[$k] = [System.Text.Encoding]::ASCII.GetBytes($texts[$k]) }
+# Stable ZIP: entries in ordinal order, all dated SOURCE_DATE_EPOCH if set, else the checked-out commit's time (the
+# tag commit in CI), else 1980-01-01. The same files then give the same ZIP (docs/RELEASING.md, "Reproducibility").
+$epoch = $env:SOURCE_DATE_EPOCH
+if (-not $epoch) {
+    try { $ErrorActionPreference = 'Continue'; $epoch = (& git -C $repo log -1 --format=%ct 2>$null | Out-String).Trim(); if ($LASTEXITCODE -ne 0) { $epoch = '' } }
+    catch { $epoch = '' }
+    finally { $ErrorActionPreference = 'Stop' }
+}
+if (-not $epoch) { $epoch = '315532800' }
+if ($epoch -notmatch '^[0-9]+$') { throw "SOURCE_DATE_EPOCH '$epoch' is not a number of seconds." }
+$stamp = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
+
 $sums = New-Object System.Text.StringBuilder
-foreach ($k in $contents.Keys) { [void]$sums.Append((Hex $contents[$k])).Append('  ').Append($k).Append("`r`n") }
+$names = [string[]]@($contents.Keys)
+[Array]::Sort($names, [StringComparer]::Ordinal)
+foreach ($k in $names) { [void]$sums.Append((Hex $contents[$k])).Append('  ').Append($k).Append("`r`n") }
 $contents['SHA256SUMS.txt'] = [System.Text.Encoding]::ASCII.GetBytes($sums.ToString())
+$names = [string[]]@($contents.Keys)
+[Array]::Sort($names, [StringComparer]::Ordinal)
 
 # Entries are written one by one with '/' separators (some ZIP helpers of older .NET versions write '\').
 Add-Type -AssemblyName System.IO.Compression
 $stream = [System.IO.File]::Open($zip, 'CreateNew')
 try {
     $archive = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Create)
-    foreach ($k in $contents.Keys) {
+    foreach ($k in $names) {
         $entry = $archive.CreateEntry($k, [System.IO.Compression.CompressionLevel]::Optimal)
+        $entry.LastWriteTime = $stamp
         $w = $entry.Open()
         $w.Write($contents[$k], 0, $contents[$k].Length)
         $w.Dispose()

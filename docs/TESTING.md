@@ -112,6 +112,24 @@ used. It checks:
 Exit code 0 means every check passed. `-WorkDir <new folder>` chooses the work folder, `-Keep` keeps it for
 inspection, and `-SkipBuildCases` skips the two cases that run the build.
 
+## The release tools test (no build or game needed)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test-release.ps1
+```
+
+`tools/test-release.ps1` runs `tools/release/check-version.ps1` and `tools/release/make-package.ps1` against copies
+in a temporary folder (with a dummy DLL). It checks:
+
+* the repository's own `Mod.Version` (`src/Mod.cs`) has a section in `CHANGELOG.md`;
+* a tag other than `v` + `Mod.Version` is refused, and so are a version without a `## [X.Y.Z]` section, an empty
+  section and a missing `CHANGELOG.md`; a control case passes once the section is added;
+* `-NotesOut` writes exactly that version's section, which becomes the release notes;
+* the release ZIP is stable: two packs of the same files give the same bytes, with the entries sorted and all dated
+  `SOURCE_DATE_EPOCH` or, without it, the checked-out commit's time.
+
+Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
+
 ## CI
 
 `.github/workflows/build.yml` runs on every push and pull request (windows-latest): `tools/check-repo.ps1` (no game
