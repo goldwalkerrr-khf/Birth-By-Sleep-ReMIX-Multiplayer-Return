@@ -38,7 +38,7 @@ function Case([string]$Name, [scriptblock]$Body) {
 # Runs one of the scripts in this session and returns its output (all streams) and the error it stopped with, if any.
 function Run([string]$Script, [hashtable]$Params) {
     $r = New-Object PSObject -Property @{ Output = ''; Error = $null }
-    try { $r.Output = (& $Script @Params *>&1 | Out-String) }
+    try { $r.Output = (& $Script @Params *>&1 | Out-String -Width 4096) }
     catch { $r.Error = $_.Exception.Message }
     return $r
 }
@@ -410,11 +410,14 @@ function Guided([string[]]$Answers) {
         return $null
     }
     $r = New-Object PSObject -Property @{ Output = ''; Error = $null; Prompts = @() }
-    try { $r.Output = (Invoke-Guided -ScriptsDir (Join-Path $package 'scripts') -RepoRoot $package -Ask $ask *>&1 | Out-String) }
+    try { $r.Output = (Invoke-Guided -ScriptsDir (Join-Path $package 'scripts') -RepoRoot $package -Ask $ask *>&1 | Out-String -Width 4096) }
     catch { $r.Error = $_.Exception.Message }
     $r.Prompts = $script:prompts.ToArray()
     return $r
 }
+# Console output may be wrapped at the window width (Windows PowerShell does), splitting a long path across
+# lines; compare with all white space removed.
+function OutputHas([string]$Output, [string]$Text) { return ($Output -replace '\s', '').Contains(($Text -replace '\s', '')) }
 function YesNoAsked($R) { return @($R.Prompts | Where-Object { $_ -match 'y/N' }).Count }
 
 Case 'guided mode: menu, game choice, plan, then y/N' {
@@ -425,7 +428,7 @@ Case 'guided mode: menu, game choice, plan, then y/N' {
         $r = Guided @('1', '2', 'n')
         Check 'no error' (-not $r.Error) $r.Error
         Check 'menu shown' ($r.Output -match 'Install' -and $r.Output -match 'Uninstall' -and $r.Output -match 'Check only' -and $r.Output -match 'Quit') $r.Output
-        Check 'both games listed' ($r.Output.Contains($s.Games[0]) -and $r.Output.Contains($s.Games[1])) $r.Output
+        Check 'both games listed' ((OutputHas $r.Output $s.Games[0]) -and (OutputHas $r.Output $s.Games[1])) $r.Output
         Check 'the plan is shown' ($r.Output -match 'What if: add MirageNet.dll') $r.Output
         Check 'asked y/N once' ((YesNoAsked $r) -eq 1) ($r.Prompts -join ' | ')
         Check '"n" changes nothing' ((Snapshot $s.Games[1]) -eq $before) ''
