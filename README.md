@@ -40,7 +40,8 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 ## Requirements
 
 * The **Steam** version of KINGDOM HEARTS HD 1.5+2.5 ReMIX with the Birth by Sleep exe build `0x669E3897`
-  (July 2024, Steam buildid 15194255). On any other build MirageNet logs "unsupported build" and stays passive.
+  (July 2024, Steam buildid 15194255). On any other build MirageNet logs "unsupported build" and stays passive;
+  [docs/GAME-UPDATES.md](docs/GAME-UPDATES.md) says what to do when Steam updates the game.
 * Windows 10/11 with .NET Framework 4.8 (built into Windows). Nothing else to install.
 * Linux and Steam Deck (Proton): **experimental**, untested so far; there are bash install scripts (see
   [docs/INSTALL.md](docs/INSTALL.md#linux-and-steam-deck-experimental)), and reports are welcome.
@@ -110,9 +111,11 @@ loader/                 the .exe.config that makes the game load MirageNet.dll
 tools/release/          release ZIP packaging, its INSTALL.txt, and the version check against CHANGELOG.md
 tools/test-install.ps1  install round-trip test on a fake game folder (tools/test-install.sh: the same for Linux)
 tools/test-release.ps1  test for the version check and the release ZIP
-tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original)
+tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original), and
+                        check-game.py, which says whether an exe is the supported build
 tools/check-repo.ps1    pre-push check: no game files, no personal data
-docs/                   install, settings and testing guides, reverse-engineering notes, roadmap, code map
+docs/                   install, settings and testing guides, game updates, reverse-engineering notes, roadmap,
+                        code map
 ```
 ## AI Usage Disclaimer
 

@@ -5,10 +5,16 @@ directly (never the running game) and need Python 3 with `capstone` and `pefile`
 
     python -m venv .venv && .venv\Scripts\python -m pip install capstone pefile
 
-Run them from this folder (set `BBS_EXE` if the game lives elsewhere). Typical order:
+`check-game.py` is the exception: it needs only Python 3's standard library, runs from any folder and is the first
+step after a game update (see [docs/GAME-UPDATES.md](../../docs/GAME-UPDATES.md)). It reads the exe's PE header and
+compares it with the supported build in `src/Game/Addresses.cs`; `--deep` also compares the code bytes MirageNet
+checks. Its tests use synthetic PE files only: `python tools/re/test_check_game.py` from the repository root.
+
+Run the others from this folder (set `BBS_EXE` if the game lives elsewhere). Typical order:
 
 | Script | Purpose |
 |---|---|
+| `check-game.py <game folder or exe> [--deep] [--json]` | Is this the supported build? Exit 0 yes, 2 a different build, 1 not the game exe or an error |
 | `pe_imports.py <exe>` | PE sections and imported functions |
 | `clrhdr.py` | Confirms the exe is a mixed native/.NET (C++/CLI) image |
 | `strs.py <exe> out.txt` | All ASCII/UTF-16 strings with file offsets |

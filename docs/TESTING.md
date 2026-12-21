@@ -166,6 +166,19 @@ their names, `--what-if`, wrong builds and `--force`, kept files, no record and 
 
 `--work-dir <new folder>` chooses the work folder and `--keep` keeps it. Exit code 0 means every check passed.
 
+## The game check test (no game needed)
+
+```
+python tools/re/test_check_game.py
+```
+
+Tests `tools/re/check-game.py` (see [GAME-UPDATES.md](GAME-UPDATES.md)) with Python 3's standard library only, on
+synthetic PE files it writes to a temporary folder: the supported build, a different timestamp or image size, a
+non-PE file, a truncated file, a PE without a CLR header and a 32-bit one; `--deep` with every code check matching,
+one byte changed, and the code missing from the file; JSON output, exit codes, no full path without `--show-path`,
+and nothing written. It also checks that the constants are parsed from `src/Game/Addresses.cs` correctly, and that the
+installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. CI doesn't run it yet.
+
 ## CI
 
 `.github/workflows/build.yml` runs on every push and pull request. On windows-latest: `tools/check-repo.ps1` (no game

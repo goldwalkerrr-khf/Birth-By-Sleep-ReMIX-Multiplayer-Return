@@ -53,6 +53,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `tools/test-release.ps1` | Test for the version check and the stable release ZIP, on temporary copies |
 | `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` goes into the ZIP |
 | `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
+| `tools/re/check-game.py` | Read-only check of an exe against the supported build parsed from `Addresses.cs` (`--deep`: the code bytes the mod checks); tests in `test_check_game.py`, which also compare the installer constants with `Addresses.cs` |
 | `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README) |
 | `scripts/build.ps1` | Builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
 | `scripts/common.ps1` | Shared installer helpers, the supported-build constants, Steam library discovery (`Get-SteamLibraryPaths`, `Get-GameCandidates`) and the guided mode (`Invoke-Guided`) |
@@ -66,7 +67,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `.github/release.yml` | Categories for GitHub's generated release notes, protocol changes first |
 | `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates, SHA pins) |
 | `CHANGELOG.md` | The single source of release notes; `Mod.Version` needs a section in it |
-| `docs/` | Install, settings, testing and releasing guides, reverse-engineering notes, roadmap, this map |
+| `docs/` | Install, settings, testing and releasing guides, what to do after a game update ([GAME-UPDATES.md](GAME-UPDATES.md)), reverse-engineering notes, roadmap, this map |
 
 ## 2. Diagrams
 
@@ -281,7 +282,7 @@ flowchart TD
 | Add a setting | A commented line in `Mod.DefaultSettings` (`Settings.Load` adds it, with its comment, to existing files), read in `Mod.ApplySettings` (`Settings.GetBool`, `GetInt`, `GetString`) with the same default, and a line in [SETTINGS.md](SETTINGS.md). To change a default, raise `Mod.SettingsVersion` and add a `DefaultChange` row to `Mod.DefaultChanges` and to the table in SETTINGS.md. A value the window changes is saved with `Mod.SaveSetting`. Tests: `tests/SettingsTests.cs`. |
 | Add a per-frame game feature | A `FrameHook.Frame` subscriber added in `Mod.Start` inside the supported-build branch. Addresses go in `Addresses.cs` or `NetLib.cs` with how they were found, and patches go through `CodePatch`. |
 | Add a UI control | `LinkWindow`. Send actions to the network thread with `NetService.Enqueue`; read state from `NetService.View`, `LanHosts` and `SteamLobbies`. |
-| Support a new game build | `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` (`tools/test-install.ps1` checks they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
+| Support a new game build | The procedure is in [GAME-UPDATES.md](GAME-UPDATES.md); `tools/re/check-game.py --deep` gives the new exe's facts. `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs`, `PlayerSync.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` and the `SUPPORTED_...` values in `scripts/common.sh` (`tools/test-install.ps1`, `test-install.sh` and `tools/re/test_check_game.py` check they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
 | Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Add("description", ...)` in `NetTests.Main`, the only entry point (a filter argument runs a subset; see [TESTING.md](TESTING.md)). Code that reads network bytes also gets cases in `tests/FuzzTests.cs`. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
 | Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. Make the same change in `scripts/install.sh`, `uninstall.sh` and `common.sh` and cover it in `tools/test-install.sh`; keep `install.json` readable by both. |
 | Change the release | `tools/release/make-package.ps1`, `check-version.ps1`, `INSTALL.txt`, `.github/workflows/release.yml` and `.github/release.yml`; cover it in `tools/test-release.ps1`, and update [RELEASING.md](RELEASING.md). |
