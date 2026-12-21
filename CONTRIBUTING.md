@@ -61,6 +61,9 @@ where to make common changes.
 * Verify bytes before patching anything (`CodePatch` does this). On an unknown game build, MirageNet must stay passive.
 * Experimental behaviour stays behind a Mirage Link toggle or a setting, off by default.
 * Add tests to `tests/` for anything that can be tested without the game. `build.cmd -Test` must pass.
+* Formatting follows [.editorconfig](.editorconfig): UTF-8, spaces (4; 2 in YAML, XML configs and Markdown), CRLF in
+  `.cs`, `.ps1`, `.cmd` and `.config` files and LF in `.sh`, `.py` and `.yml` files (as `.gitattributes` sets), lines
+  of about 120 characters.
 * Player-facing text belongs in the player docs too: a new message or log line in
   [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), a change to what is sent, stored or logged in
   [docs/PRIVACY.md](docs/PRIVACY.md), and a new limit in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).

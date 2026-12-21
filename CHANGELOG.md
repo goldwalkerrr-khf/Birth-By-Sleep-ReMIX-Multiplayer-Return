@@ -73,6 +73,7 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 - Player guides: troubleshooting from the messages MirageNet shows (`docs/TROUBLESHOOTING.md`), known issues and
   limits (`docs/KNOWN_ISSUES.md`), updating (`docs/UPGRADING.md`) and privacy (`docs/PRIVACY.md`), listed under
   "Help" in the README.
+- `.editorconfig` with the repository's formatting conventions.
 
 ### Fixed
 

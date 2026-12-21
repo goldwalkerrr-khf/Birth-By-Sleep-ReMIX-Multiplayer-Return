@@ -69,6 +69,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `CHANGELOG.md` | The single source of release notes; `Mod.Version` needs a section in it |
 | `docs/` | Install, settings, testing and releasing guides, what to do after a game update ([GAME-UPDATES.md](GAME-UPDATES.md)), reverse-engineering notes, roadmap, this map |
 | `docs/TROUBLESHOOTING.md`, `KNOWN_ISSUES.md`, `UPGRADING.md`, `PRIVACY.md` | Player guides: messages and log lines with their causes and fixes; current limits; updating MirageNet and settings; what is sent, stored and logged |
+| `.editorconfig` | Editor settings matching the repository's conventions: UTF-8, space indents, line endings as in `.gitattributes` |
 
 ## 2. Diagrams
 
