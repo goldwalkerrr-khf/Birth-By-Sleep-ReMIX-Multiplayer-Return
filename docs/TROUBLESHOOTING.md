@@ -58,7 +58,8 @@ in place of the game status.
 * **Effect:** MirageNet stays out of the game. The window, hosting, joining and chat still work, but nothing in the
   game is shared, so there is no multiplayer.
 * **Fix:** MirageNet needs a new version with addresses for that build. Don't use `install.cmd -Force` to get around
-  it: that only installs a MirageNet that stays out of the game. See [UPGRADING.md](UPGRADING.md#after-a-game-update).
+  it: that only installs a MirageNet that stays out of the game. [GAME-UPDATES.md](GAME-UPDATES.md) shows how to
+  check your build and report a new one; [UPGRADING.md](UPGRADING.md#after-a-game-update) covers updating afterwards.
 
 On a supported build, `Lobby networking unavailable (continuing without it)` means the lobby repairs couldn't be
 applied; the *Online Mirage Arena lobby* box is then greyed. Please report it with the log.

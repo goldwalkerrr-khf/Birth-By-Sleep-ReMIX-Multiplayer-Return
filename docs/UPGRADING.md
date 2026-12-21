@@ -77,5 +77,5 @@ Steam updates the game:
 * Multiplayer needs a MirageNet release made for the new build, and every player needs both the game update and that
   release.
 
-[GAME-UPDATES.md](GAME-UPDATES.md) will describe this in detail: how to tell whether an update changed the exe, and
-what happens until a matching release is out. It is written separately and arrives in its own change.
+[GAME-UPDATES.md](GAME-UPDATES.md) describes this in detail: what happens after an update, how to check your game
+build with `tools/re/check-game.py` and report a new one, and how a maintainer supports it.

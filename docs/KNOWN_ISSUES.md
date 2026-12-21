@@ -32,7 +32,8 @@ the messages MirageNet shows.
 * **Only one game build is supported:** the Steam release of July 2024 (Steam buildid 15194255, Birth by Sleep exe
   `0x669E3897`). Other stores' releases, such as the Epic Games Store version, aren't supported.
 * **A game update stops MirageNet** until a MirageNet release with addresses for the new build is out. MirageNet then
-  logs "Unsupported build" and stays out of the game ([UPGRADING.md](UPGRADING.md#after-a-game-update)).
+  logs "Unsupported build" and stays out of the game. [GAME-UPDATES.md](GAME-UPDATES.md) explains what happens, how to
+  check your build and how to report a new one.
 
 ## Linux and Steam Deck
 
@@ -53,9 +54,9 @@ the messages MirageNet shows.
   by the host, and a guest gives up joining after 20 seconds.
 * **Wrong passwords:** five wrong passwords within a minute lock the sender's IP address out for a minute. Players
   sharing one router or public IP address share that count.
-* **LAN and direct IP are unencrypted and show IP addresses:** the host and guests see each other's IP addresses, and
-  the password and chat travel as plain text ([PRIVACY.md](PRIVACY.md#your-ip-address)). Steam play doesn't have
-  these issues.
+* **LAN and direct-IP traffic is unencrypted (being studied), and shows IP addresses:** the host and guests see each
+  other's IP addresses, and the password and chat travel as plain text ([PRIVACY.md](PRIVACY.md#your-ip-address)).
+  Steam play doesn't have these issues.
 * **IPv4 only**, and internet play over direct IP needs the host to forward its UDP port (default 47821). Steam
   hosting needs no forwarding.
 * **LAN scans** reach only the local network segment, and only hosts using the same `LanPort` as you.
