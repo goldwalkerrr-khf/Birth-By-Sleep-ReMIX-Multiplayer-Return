@@ -41,6 +41,7 @@ internal static class NetTests
         Run("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
         Run("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
         Run("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
+        Run("Logs keep player names, chat and Steam IDs out (3-player loopback session)", LogPrivacy);
         Run("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
         Run("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
         Run("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
@@ -752,6 +753,91 @@ internal static class NetTests
         Check(!s.Contains("203.0.113.45"), "public IP not masked: " + s);
         Check(s.Contains("x.x.x.x:47821"), "masked form missing: " + s);
         Check(s.Contains("192.168.1.20") && s.Contains("127.0.0.1") && s.Contains("10.0.0.7"), "private addresses should stay: " + s);
+    }
+
+    private static void LogPrivacy()
+    {
+        // Distinctive values that must never reach a log line.
+        const string hostName = "Zephyrine", guestName1 = "Quillonbe", guestName2 = "Marrowind", intruderName = "Oxtavarne";
+        const string sessionName = "Velvetcairn Arena", chatWord = "xylofrondic", guestChatWord = "brambleqvist";
+        const ulong steamId = 76561198099887766UL, steamLobby = 109775241234567890UL;
+        var lines = new List<string>();
+        Action<string> capture = line => { lock (lines) lines.Add(line); };
+        bool verbose = MirageNet.Core.Log.Verbose;
+        MirageNet.Core.Log.Verbose = true;
+        MirageNet.Core.Log.LineWritten += capture;
+        try
+        {
+            int port = FreshPort();
+            var hostTransport = new UdpTransport(port) { AcceptIncoming = true };
+            var host = new Peer
+            {
+                Session = Session.CreateHost(hostTransport, new LocalPlayerInfo { Name = hostName, Character = 2, Password = "pw" }, sessionName, 3),
+            };
+            host.Attach();
+            Peer g1 = MakeGuest(port, guestName1, "pw");
+            Peer g2 = MakeGuest(port, guestName2, "pw");
+            Action[] all = { host.Poll, g1.Poll, g2.Poll };
+            PumpUntil(() => g1.Session.State == SessionState.Joined && g2.Session.State == SessionState.Joined &&
+                            CountMembers(g1.Session) == 3 && CountMembers(g2.Session) == 3, 5000, all);
+
+            // A rejected join with its own name (wrong password) goes through the reject path.
+            Peer intruder = MakeGuest(port, intruderName, "wrong");
+            PumpUntil(() => intruder.ClosedReason != null, 5000, host.Poll, intruder.Poll);
+
+            host.Session.SendChat("host says " + chatWord);
+            g1.Session.SendChat("guest says " + guestChatWord);
+            PumpUntil(() => g2.Chat.Contains(guestName1 + ":guest says " + guestChatWord) &&
+                            g2.Chat.Contains(hostName + ":host says " + chatWord), 3000, all);
+            g1.Session.UpdateSelf(1, true);
+            g1.Session.SendEvent(Session.ToAll, Encoding.UTF8.GetBytes(chatWord));
+            // A truncated chat message: the host logs it as malformed, naming the sender's connection.
+            g1.Session.Transport.Send(1, Channels.Control, Delivery.Reliable, new byte[] { 5 }, 0, 1);
+            PumpFor(150, all);
+
+            g2.Session.Leave("bye");
+            PumpUntil(() => CountMembers(host.Session) == 2, 4000, host.Poll, g1.Poll);
+            host.Session.Leave("host quit");
+            PumpUntil(() => g1.ClosedReason != null, 4000, g1.Poll);
+
+            // Steam paths that run without Steam: a lobby join while Steam is off, and how a Steam peer is described.
+            MirageNet.Net.NetService.JoinSteam(steamLobby);
+            var steam = new SteamTransport();
+            int peer = -1;
+            if (!System.IO.File.Exists(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "steam_api64.dll")))
+            {
+                // Without the Steam DLL the native accept call throws after the peer is recorded.
+                try { peer = steam.AddPeer(steamId); }
+                catch (DllNotFoundException) { peer = 1; }
+                catch (EntryPointNotFoundException) { peer = 1; }
+            }
+            string described = steam.Describe(peer);
+            MirageNet.Core.Log.Info("test: steam connection is " + described);
+            Check(peer < 0 || described != "steam ?", "the Steam peer was not recorded");
+            Check(!described.Contains(steamId.ToString()), "SteamTransport.Describe shows the SteamID: " + described);
+        }
+        finally
+        {
+            MirageNet.Core.Log.LineWritten -= capture;
+            MirageNet.Core.Log.Verbose = verbose;
+        }
+
+        string[] secrets =
+        {
+            hostName, guestName1, guestName2, intruderName, "Velvetcairn", chatWord, guestChatWord,
+            steamId.ToString(), steamId.ToString("x"), steamLobby.ToString(), steamLobby.ToString("x"),
+        };
+        string allText = string.Join("\n", lines.ToArray());
+        Check(allText.Contains("joined") && allText.Contains("left") && allText.Contains("Rejecting") && allText.Contains("malformed"),
+              "the log capture missed the session's lines (" + lines.Count + " captured)");
+        foreach (string line in lines)
+        {
+            foreach (string secret in secrets)
+            {
+                if (line.IndexOf(secret, StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw new Exception("log line contains \"" + secret + "\": " + line);
+            }
+        }
     }
 
     private static void Discovery()
