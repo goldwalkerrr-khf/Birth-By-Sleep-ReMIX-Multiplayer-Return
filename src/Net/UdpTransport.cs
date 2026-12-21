@@ -4,6 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+
+// The test hooks below are internal so that other code loaded in the game cannot set them; the test program sees them.
+[assembly: InternalsVisibleTo("MirageNet.Tests")]
 
 namespace MirageNet.Net
 {
@@ -43,13 +47,13 @@ namespace MirageNet.Net
         private const int SIO_UDP_CONNRESET = -1744830452;
 
         /// <summary>Test hook: fraction of outgoing datagrams to drop (0 in production).</summary>
-        public static double TestDropRate;
+        internal static double TestDropRate;
 
         /// <summary>
         /// Test hook: seed for the simulated loss (null in production: unseeded). Transports created after it is set
         /// get seed, seed + 1, ... in creation order, so a test's loss pattern can be replayed.
         /// </summary>
-        public static int? TestDropSeed
+        internal static int? TestDropSeed
         {
             get { return _testDropSeed; }
             set { _testDropSeed = value; _seededTransports = 0; }
@@ -59,10 +63,10 @@ namespace MirageNet.Net
         private static int _seededTransports;
 
         /// <summary>Test hook: replaces the clock in milliseconds (null in production), so timing can be scripted.</summary>
-        public static Func<long> TestClock;
+        internal static Func<long> TestClock;
 
         /// <summary>Test hook: returns true to drop an outgoing datagram (buffer, length); null in production.</summary>
-        public static Func<byte[], int, bool> TestDropFilter;
+        internal static Func<byte[], int, bool> TestDropFilter;
 
         private enum ConnState { Connecting, Connected }
 
