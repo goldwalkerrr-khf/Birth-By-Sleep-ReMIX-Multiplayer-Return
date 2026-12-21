@@ -4,6 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+
+// The test hooks below are internal so that other code loaded in the game cannot set them; the test program sees them.
+[assembly: InternalsVisibleTo("MirageNet.Tests")]
 
 namespace MirageNet.Net
 {
@@ -43,13 +47,13 @@ namespace MirageNet.Net
         private const int SIO_UDP_CONNRESET = -1744830452;
 
         /// <summary>Test hook: fraction of outgoing datagrams to drop (0 in production).</summary>
-        public static double TestDropRate;
+        internal static double TestDropRate;
 
         /// <summary>
         /// Test hook: seed for the simulated loss (null in production: unseeded). Transports created after it is set
         /// get seed, seed + 1, ... in creation order, so a test's loss pattern can be replayed.
         /// </summary>
-        public static int? TestDropSeed
+        internal static int? TestDropSeed
         {
             get { return _testDropSeed; }
             set { _testDropSeed = value; _seededTransports = 0; }
@@ -59,10 +63,10 @@ namespace MirageNet.Net
         private static int _seededTransports;
 
         /// <summary>Test hook: replaces the clock in milliseconds (null in production), so timing can be scripted.</summary>
-        public static Func<long> TestClock;
+        internal static Func<long> TestClock;
 
         /// <summary>Test hook: returns true to drop an outgoing datagram (buffer, length); null in production.</summary>
-        public static Func<byte[], int, bool> TestDropFilter;
+        internal static Func<byte[], int, bool> TestDropFilter;
 
         private enum ConnState { Connecting, Connected }
 
@@ -221,6 +225,7 @@ namespace MirageNet.Net
 
             if (count > MaxMessageBytes) throw new ArgumentException("reliable message too large");
             Sender s = c.Senders[channel];
+            ushort oldest = OldestUnacked(s);
             int pos = 0;
             do
             {
@@ -233,7 +238,7 @@ namespace MirageNet.Net
                 };
                 Buffer.BlockCopy(data, offset + pos, seg.Payload, 0, n);
                 pos += n;
-                if (s.InFlight.Count < Window && s.Backlog.Count == 0)
+                if (s.Backlog.Count == 0 && (ushort)(seg.Seq - oldest) < Window)
                 {
                     s.InFlight[seg.Seq] = seg;
                     Transmit(c, channel, seg);
@@ -420,7 +425,8 @@ namespace MirageNet.Net
                         if (now - seg.LastSentMs >= wait) Transmit(c, ch, seg);
                     }
                 }
-                while (s.Backlog.Count > 0 && s.InFlight.Count < Window)
+                ushort oldest = OldestUnacked(s);
+                while (s.Backlog.Count > 0 && (ushort)(s.Backlog.Peek().Seq - oldest) < Window)
                 {
                     Segment seg = s.Backlog.Dequeue();
                     s.InFlight[seg.Seq] = seg;
@@ -428,6 +434,25 @@ namespace MirageNet.Net
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// The lowest sequence number not yet acknowledged. The receiver has everything before it, so its window starts
+        /// there or later: sending only below oldest + Window keeps every segment inside it. Counting segments in flight
+        /// instead let selective ACKs push sends past the window, where the receiver dropped them and each wasted try
+        /// still counted toward the give-up.
+        /// </summary>
+        private static ushort OldestUnacked(Sender s)
+        {
+            if (s.InFlight.Count == 0) return s.Backlog.Count > 0 ? s.Backlog.Peek().Seq : s.NextSeq;
+            bool found = false;
+            ushort oldest = 0;
+            foreach (ushort seq in s.InFlight.Keys)
+            {
+                if (!found || (short)(seq - oldest) < 0) oldest = seq;
+                found = true;
+            }
+            return oldest;
         }
 
         private void FlushAcks(Conn c)

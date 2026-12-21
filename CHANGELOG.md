@@ -80,6 +80,8 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 - The session packet-loss test waits for reliable chat to catch up (up to 6 s) instead of a fixed 2.5 s (#19).
 - A reliable UDP connection no longer drops under heavy loss when its retransmit timeout is high: the wait between
   resends is capped at 1 s. The UDP loss test now fails at once on a disconnect.
+- The reliable UDP sender no longer sends sequence numbers past the receiver's window while an earlier segment is
+  missing; the receiver dropped them, and those tries still counted toward the give-up.
 
 ### Changed
 
