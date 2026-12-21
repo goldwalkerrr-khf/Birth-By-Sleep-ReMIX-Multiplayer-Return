@@ -471,6 +471,13 @@ namespace MirageNet.Net
             Lobby.Failed += why => Ui("Steam: " + why);
             Lobby.ListReady += list =>
             {
+                foreach (LobbyInfo l in list)
+                {
+                    if (l.Id == Lobby.LobbyId) continue; // our own lobby
+                    l.Name = Shown(l.Name);
+                    l.HostName = Shown(l.HostName);
+                    l.Mode = Shown(l.Mode);
+                }
                 SteamLobbies = list;
                 Ui("Steam: found " + list.Count + " public lobby(ies).");
             };
@@ -489,7 +496,7 @@ namespace MirageNet.Net
                 StartSession(s);
                 _steamTransport.AddPeer(owner);
                 SteamApi.SetRichPresence("status", "In a Mirage Arena session");
-                Ui("Entered the lobby; contacting host " + SteamApi.FriendName(owner) + " ...", "Entered the lobby; contacting the host ...");
+                Ui("Entered the lobby; contacting host " + Shown(SteamApi.FriendName(owner)) + " ...", "Entered the lobby; contacting the host ...");
             };
         }
 
@@ -530,7 +537,7 @@ namespace MirageNet.Net
             s.StateReceived += OnStateReceived;
             s.SystemMessage += Show; // the session logs its own name-free version
             s.ChatReceived += (slot, name, text) => Show(name + ": " + text); // chat is never logged
-            s.ModeChanged += (mode, p) => Ui("Host selected mode " + mode + " " + p);
+            s.ModeChanged += (mode, p) => Ui("Host selected mode " + mode + " " + (s.Role == SessionRole.Host ? p : Shown(p)));
             s.Closed += reason => { };
         }
 
@@ -566,6 +573,9 @@ namespace MirageNet.Net
                     Mode = r.Str(),
                 };
                 info.EndPoint = new IPEndPoint(from.Address, r.U16());
+                info.Name = Shown(info.Name);
+                info.HostName = Shown(info.HostName);
+                info.Mode = Shown(info.Mode);
                 info.Compatible = proto == Session.ProtocolVersion && build == GameBuild.Fingerprint;
                 foreach (LanHostInfo existing in ScanResults)
                 {
@@ -634,6 +644,18 @@ namespace MirageNet.Net
                     : "Connecting via " + v.TransportName + "...";
             }
             View = v;
+        }
+
+        /// <summary>
+        /// Text from other players (lobby and session names, host names) as this player sees it: through the word
+        /// filter unless [General] FilterText=false. Text equal to our own name or hosted session name is ours (our
+        /// own session in a LAN scan) and is never changed. Names and chat inside a session are filtered by Session.
+        /// </summary>
+        private static string Shown(string text)
+        {
+            if (!Local.FilterText || text == Local.Name) return text;
+            if (_session != null && _session.Role == SessionRole.Host && text == _session.SessionName) return text;
+            return WordFilter.Clean(text);
         }
 
         private static void Ui(string line) { Ui(line, line); }

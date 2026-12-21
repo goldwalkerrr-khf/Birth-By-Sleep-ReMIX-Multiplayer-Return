@@ -28,6 +28,7 @@ internal static class NetTests
         Run("UDP: connections that never send HELLO are dropped and free the cap", SessionHandshakeDeadline);
         Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
         Run("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
+        Run("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
         Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
         Run("LAN discovery datagrams over loopback", Discovery);
         Run("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
@@ -49,6 +50,10 @@ internal static class NetTests
         Run("Packed buffers: malformed input is rejected", SlotCodecTests.RejectsBadInput);
         Run("Steam lobby: leaving cancels a pending create or join", SteamLobbyTests.LeaveCancelsPendingCalls);
         Run("Steam lobby: refreshing the list keeps a pending create or join", SteamLobbyTests.RefreshKeepsPendingCalls);
+        Run("Word filter: links", WordFilterTests.Links);
+        Run("Word filter: leetspeak and spaced letters", WordFilterTests.Disguised);
+        Run("Word filter: innocent words that contain listed ones pass (Scunthorpe)", WordFilterTests.Scunthorpe);
+        Run("Word filter: empty and very long input", WordFilterTests.EmptyAndLong);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
@@ -246,10 +251,15 @@ internal static class NetTests
 
     private static Peer MakeGuest(int port, string name, string password)
     {
+        return MakeGuest(port, name, password, true);
+    }
+
+    private static Peer MakeGuest(int port, string name, string password, bool filterText)
+    {
         var transport = new UdpTransport(0);
         var p = new Peer
         {
-            Session = Session.CreateGuest(transport, new LocalPlayerInfo { Name = name, Character = 3, Password = password }, -1),
+            Session = Session.CreateGuest(transport, new LocalPlayerInfo { Name = name, Character = 3, Password = password, FilterText = filterText }, -1),
         };
         p.Attach();
         p.Session.SetHostConnection(transport.Connect(new IPEndPoint(IPAddress.Loopback, port)));
@@ -469,6 +479,42 @@ internal static class NetTests
         Check(real.Session.State == SessionState.Joined, "a real guest could not join: " + real.ClosedReason);
         host.Session.Leave("done");
         foreach (RawClient c in squatters) c.Transport.Dispose();
+    }
+
+    private static void SessionWordFilter()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Aqua", 4, "");
+        Peer ven = MakeGuest(port, "Ven", "");
+        Peer rude = MakeGuest(port, "PornKing", "");
+        Peer off = MakeGuest(port, "Terra", "", false);   // [General] FilterText=false
+        Action[] all = { host.Poll, ven.Poll, rude.Poll, off.Poll };
+        PumpUntil(() => CountMembers(host.Session) == 4 && CountMembers(ven.Session) == 4 &&
+                        CountMembers(rude.Session) == 4 && CountMembers(off.Session) == 4, 5000, all);
+
+        // A listed name is masked by the host for everyone, but its owner still sees it as typed.
+        byte rudeSlot = rude.Session.LocalSlot;
+        Check(host.Session.Members[rudeSlot].Name == "***", "host shows the name as " + host.Session.Members[rudeSlot].Name);
+        Check(ven.Session.Members[rudeSlot].Name == "***", "another guest shows the name as " + ven.Session.Members[rudeSlot].Name);
+        Check(rude.Session.Members[rudeSlot].Name == "PornKing", "its owner shows the name as " + rude.Session.Members[rudeSlot].Name);
+
+        // A guest's chat line: filtered where others see it, unchanged on the sender's screen and for a player who
+        // turned the filter off.
+        ven.Session.SendChat("this is p0rn");
+        PumpUntil(() => rude.Chat.Count > 0 && host.Chat.Count > 0 && ven.Chat.Count > 0 && off.Chat.Count > 0, 3000, all);
+        Check(rude.Chat[0] == "Ven:***", "another guest got " + rude.Chat[0]);
+        Check(host.Chat[0] == "Ven:***", "the host got " + host.Chat[0]);
+        Check(ven.Chat[0] == "Ven:this is p0rn", "the sender saw " + ven.Chat[0]);
+        Check(off.Chat[0] == "Ven:this is p0rn", "the player with the filter off got " + off.Chat[0]);
+
+        // The host's own line, and a clean line from the masked player.
+        host.Session.SendChat("see example.com");
+        rude.Session.SendChat("good game");
+        PumpUntil(() => ven.Chat.Count >= 3 && host.Chat.Count >= 3 && rude.Chat.Count >= 3, 3000, all);
+        Check(ven.Chat.Contains("Aqua:***") && host.Chat.Contains("Aqua:see example.com"), "host line: " + string.Join(" | ", ven.Chat) + " / " + string.Join(" | ", host.Chat));
+        Check(ven.Chat.Contains("***:good game") && rude.Chat.Contains("PornKing:good game"), "masked player's line: " + string.Join(" | ", ven.Chat) + " / " + string.Join(" | ", rude.Chat));
+        host.Session.Leave("done");
+        PumpFor(100, ven.Poll, rude.Poll, off.Poll);
     }
 
     private static void SessionTimeout()
