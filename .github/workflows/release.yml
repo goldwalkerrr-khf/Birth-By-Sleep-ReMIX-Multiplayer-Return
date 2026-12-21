@@ -1,0 +1,44 @@
+name: release
+
+# On a pushed v* tag: check, build and test, then attach MirageNet-<tag>.zip to a DRAFT release.
+# Nothing is published automatically; a maintainer reviews the draft and publishes it by hand.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  draft-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repository safety check (no game files, no personal data)
+        shell: powershell
+        run: .\tools\check-repo.ps1
+
+      - name: Build and run the test-suite
+        shell: powershell
+        run: .\scripts\build.ps1 -Test
+
+      - name: Install round-trip test (fake game folder, no game files)
+        shell: powershell
+        run: .\tools\test-install.ps1
+
+      - name: Make the release ZIP
+        shell: powershell
+        run: .\tools\release\make-package.ps1 -Tag $env:GITHUB_REF_NAME -OutDir "$env:RUNNER_TEMP\dist"
+
+      - name: Create a draft release with the ZIP
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dist = "$env:RUNNER_TEMP\dist"
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag "$dist\MirageNet-$tag.zip" --repo $env:GITHUB_REPOSITORY --draft --verify-tag --title "MirageNet $tag" --notes-file "$dist\release-notes.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

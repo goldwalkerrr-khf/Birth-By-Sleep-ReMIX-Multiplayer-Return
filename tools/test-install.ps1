@@ -86,12 +86,15 @@ function Snapshot([string]$Dir) {
 
 function Read-Manifest([string]$Game) { return (Get-Content -LiteralPath (Join-Path $Game 'MirageNet/install.json') -Raw | ConvertFrom-Json) }
 
-# A release-style package: the two files at the root, the scripts in scripts\, no sources.
+# The release ZIP, made by tools\release\make-package.ps1 and extracted: the two files at the root, the scripts in
+# scripts\, no sources.
+$testTag = 'v0.0.0-test'
+$dist = Join-Path $WorkDir 'dist'
+$null = & (Join-Path (Join-Path $PSScriptRoot 'release') 'make-package.ps1') -Tag $testTag -OutDir $dist *>&1
+$zipPath = Join-Path $dist "MirageNet-$testTag.zip"
 $package = Join-Path $WorkDir 'package'
-New-Item -ItemType Directory (Join-Path $package 'scripts') | Out-Null
-foreach ($f in @('common.ps1', 'install.ps1', 'uninstall.ps1')) { Copy-Item -LiteralPath (Join-Path $scripts $f) (Join-Path (Join-Path $package 'scripts') $f) }
-Copy-Item -LiteralPath $builtDll (Join-Path $package 'MirageNet.dll')
-Copy-Item -LiteralPath $loaderConfig (Join-Path $package $configName)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $package)
 $install = Join-Path (Join-Path $package 'scripts') 'install.ps1'
 $uninstall = Join-Path (Join-Path $package 'scripts') 'uninstall.ps1'
 $dllHash = Get-Sha256 $builtDll
@@ -105,6 +108,24 @@ Case 'the installer checks the same exe build as src/Game/Addresses.cs' {
     $g = New-Game
     $b = Get-ExeBuild (Join-Path $g $exeName)
     Check 'the fake exe reads as the supported build' ($b -and $b.Supported) ''
+}
+
+Case 'the release ZIP holds the two files, the scripts and correct checksums' {
+    Add-Type -AssemblyName System.IO.Compression
+    $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try { $entries = @($z.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $z.Dispose() }
+    $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
+        'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd') | Sort-Object
+    Check 'entries' (($entries -join '|') -eq ($expected -join '|')) ($entries -join ', ')
+    Check 'the DLL is the built one' ((Get-Sha256 (Join-Path $package 'MirageNet.dll')) -eq $dllHash) ''
+    $sums = @(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt') | Where-Object { $_ })
+    Check 'SHA256SUMS.txt lists every other file' ($sums.Count -eq $expected.Count - 1) "($($sums.Count))"
+    foreach ($line in $sums) {
+        $hash, $file = $line -split '  ', 2
+        Check "checksum of $file" ((Get-Sha256 (Join-Path $package $file)) -eq $hash) ''
+    }
+    Check 'VERSION.txt holds the tag' ((Get-Content -LiteralPath (Join-Path $package 'VERSION.txt') -TotalCount 1) -eq $testTag.Substring(1)) ''
+    Check 'release notes written' ((Get-Content -LiteralPath (Join-Path $dist 'release-notes.md') -Raw) -match [regex]::Escape((Get-Sha256 $zipPath))) ''
 }
 
 Case 'install from a release package, and its install record' {
@@ -123,7 +144,7 @@ Case 'install from a release package, and its install record' {
     Check 'record has the config hash' (@($files | Where-Object { $_.path -eq $configName -and $_.sha256 -eq $configHash }).Count -eq 1) ''
     $id = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($builtDll).ProductVersion
     Check 'record has the build id' ($m.buildId -and $m.buildId -eq $id) "(record '$($m.buildId)', DLL '$id')"
-    Check 'record says release package' ($m.installedFrom -eq 'release package') ''
+    Check 'record says release package' ($m.installedFrom -eq 'release package' -and $m.version -eq $testTag.Substring(1)) "('$($m.installedFrom)', '$($m.version)')"
     Check 'record has no backup' ($null -eq $m.configBackup) ''
     $json = Get-Content -LiteralPath (Join-Path $g 'MirageNet/install.json') -Raw
     Check 'record has the install time' ($json -match '"installedAt":\s*"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"') $json
