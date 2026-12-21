@@ -42,6 +42,8 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 * The **Steam** version of KINGDOM HEARTS HD 1.5+2.5 ReMIX with the Birth by Sleep exe build `0x669E3897`
   (July 2024, Steam buildid 15194255). On any other build MirageNet logs "unsupported build" and stays passive.
 * Windows 10/11 with .NET Framework 4.8 (built into Windows). Nothing else to install.
+* Linux and Steam Deck (Proton): **experimental**, untested so far; there are bash install scripts (see
+  [docs/INSTALL.md](docs/INSTALL.md#linux-and-steam-deck-experimental)), and reports are welcome.
 * Every player needs the same MirageNet build (the same source code); the handshake refuses mismatches.
 
 ## Install / uninstall
@@ -54,8 +56,10 @@ Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md):
   finds the game through your Steam libraries, checks the exe build, backs up a config that belongs to something
   else, and adds `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
 
-`uninstall.cmd` removes MirageNet's files and restores a backed-up config. Both accept `-WhatIf` for a dry run. No
-game file is modified, so Steam's "Verify integrity" won't flag anything.
+`uninstall.cmd` removes MirageNet's files and restores a backed-up config. Double-clicked, both show a short menu
+(install, uninstall, check only), find the game, show the plan and ask before changing anything; with any option,
+such as `-WhatIf` for a dry run, they ask nothing. No game file is modified, so Steam's "Verify integrity" won't
+flag anything. On Linux and the Steam Deck (experimental): `bash scripts/install.sh` and `bash scripts/uninstall.sh`.
 
 ## Using it
 
@@ -79,9 +83,9 @@ game file is modified, so Steam's "Verify integrity" won't flag anything.
 .\build.cmd -Test   # compiles with Windows' own C# compiler, then runs the test-suite (no game needed)
 ```
 
-[docs/TESTING.md](docs/TESTING.md) covers the test-suite, the install round-trip test
-(`tools/test-install.ps1`) and CI. GitHub Actions runs both on every push and pull request, together with
-`tools/check-repo.ps1`, which blocks game files and personal data.
+[docs/TESTING.md](docs/TESTING.md) covers the test-suite, the install round-trip tests (`tools/test-install.ps1`
+and, for the Linux scripts, `tools/test-install.sh`) and CI. GitHub Actions runs them on every push and pull
+request, together with `tools/check-repo.ps1`, which blocks game files and personal data.
 
 ## Contributing
 
@@ -100,10 +104,11 @@ src/Game/               addresses for the supported build, frame hook, game stat
 src/Net/                wire format, UDP transport, Steam API + transport + lobbies, session, network service
 src/UI/LinkWindow.cs    the Mirage Link window
 tests/                  standalone test-suite
-scripts/                build, install, uninstall and test-copy scripts (the .cmd files at the root run them)
+scripts/                build, install, uninstall and test-copy scripts (the .cmd files at the root run them),
+                        and the experimental Linux install.sh and uninstall.sh
 loader/                 the .exe.config that makes the game load MirageNet.dll
 tools/release/          release ZIP packaging, its INSTALL.txt, and the version check against CHANGELOG.md
-tools/test-install.ps1  install round-trip test on a fake game folder
+tools/test-install.ps1  install round-trip test on a fake game folder (tools/test-install.sh: the same for Linux)
 tools/test-release.ps1  test for the version check and the release ZIP
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original)
 tools/check-repo.ps1    pre-push check: no game files, no personal data

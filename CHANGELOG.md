@@ -47,6 +47,12 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 - `install.cmd` and `uninstall.cmd`: the installer checks the exe build, backs up another mod's config, writes an
   install record and supports `-WhatIf`; the uninstaller removes only what it can identify as MirageNet's (#11).
 - A release ZIP for installs without building, made by CI on `v*` tags as a draft release (#11).
+- A guided mode: double-clicking `install.cmd` or `uninstall.cmd` shows a menu (install, uninstall, check only),
+  finds the game in every Steam library (a choice if there are several, a pasted folder if none), shows the plan and
+  asks before changing anything. With any option, in CI or with redirected input or output, they ask nothing.
+- Experimental Linux and Steam Deck scripts, `scripts/install.sh` and `scripts/uninstall.sh` (bash), with the same
+  checks and install record as the Windows scripts, so either uninstaller can remove the other's install. MirageNet
+  under Proton is untested so far; reports are welcome.
 - Name and character changes made in the Mirage Link window are saved to `MirageNet.ini`, rewriting only the
   changed lines so comments are kept; settings added in a later version are added to older files with their
   comments (#16).
@@ -62,6 +68,8 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 ### Fixed
 
 - `install.cmd` always builds before copying the DLL, so a stale build is never installed (#2).
+- `uninstall.cmd` restores a config backup that the installer named with a `-2` suffix (made when the first name was
+  taken) instead of refusing it.
 - The session password applies to LAN and direct IP only; Steam lobbies no longer ask for it (#4).
 - An oversized state message from a guest is dropped instead of stalling the host (#5).
 - Leaving cancels a Steam lobby create or join still in progress, and refreshing the lobby list no longer loses

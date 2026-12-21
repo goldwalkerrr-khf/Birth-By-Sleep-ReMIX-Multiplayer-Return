@@ -38,7 +38,7 @@ function Case([string]$Name, [scriptblock]$Body) {
 # Runs one of the scripts in this session and returns its output (all streams) and the error it stopped with, if any.
 function Run([string]$Script, [hashtable]$Params) {
     $r = New-Object PSObject -Property @{ Output = ''; Error = $null }
-    try { $r.Output = (& $Script @Params *>&1 | Out-String) }
+    try { $r.Output = (& $Script @Params *>&1 | Out-String -Width 4096) }
     catch { $r.Error = $_.Exception.Message }
     return $r
 }
@@ -86,6 +86,40 @@ function Snapshot([string]$Dir) {
 
 function Read-Manifest([string]$Game) { return (Get-Content -LiteralPath (Join-Path $Game 'MirageNet/install.json') -Raw | ConvertFrom-Json) }
 
+# A fake Steam install: <name>\Steam (the Steam root, also a library) and the libraries <name>\LibA and <name>\LibB,
+# all three listed in Steam\steamapps\libraryfolders.vdf the way Steam writes it (backslashes doubled, a nested
+# "apps" block). The game folder, with a fake exe, is created in the libraries named in -GameIn ('Steam', 'LibA',
+# 'LibB'). Returns the Steam root and the game folders, in library order.
+function New-FakeSteam([string]$Name, [string[]]$GameIn, [switch]$NoVdf) {
+    $base = Join-Path $WorkDir $Name
+    $libs = [ordered]@{}
+    foreach ($l in @('Steam', 'LibA', 'LibB')) {
+        $libs[$l] = Join-Path $base $l
+        New-Item -ItemType Directory -Force (Join-Path $libs[$l] 'steamapps') | Out-Null
+    }
+    $games = New-Object System.Collections.Generic.List[string]
+    foreach ($l in $libs.Keys) {
+        if ($GameIn -contains $l) {
+            $g = Join-Path (Join-Path (Join-Path $libs[$l] 'steamapps') 'common') $script:GameFolderName
+            New-Item -ItemType Directory -Force $g | Out-Null
+            New-FakeExe (Join-Path $g $exeName) $goodStamp $goodSize
+            $games.Add((Resolve-Path -LiteralPath $g).Path)
+        }
+    }
+    if (-not $NoVdf) {
+        $vdf = "`"libraryfolders`"`n{`n"
+        $i = 0
+        foreach ($l in $libs.Keys) {
+            $vdf += "`t`"$i`"`n`t{`n`t`t`"path`"`t`t`"$($libs[$l].Replace('\', '\\'))`"`n`t`t`"label`"`t`t`"path`"`n"
+            $vdf += "`t`t`"apps`"`n`t`t{`n`t`t`t`"2552430`"`t`t`"123456`"`n`t`t}`n`t}`n"
+            $i++
+        }
+        $vdf += "}`n"
+        [System.IO.File]::WriteAllText((Join-Path (Join-Path $libs['Steam'] 'steamapps') 'libraryfolders.vdf'), $vdf)
+    }
+    return New-Object PSObject -Property @{ Root = $libs['Steam']; Games = $games.ToArray() }
+}
+
 # The release ZIP, made by tools\release\make-package.ps1 and extracted: the two files at the root, the scripts in
 # scripts\, no sources.
 $testTag = 'v0.0.0-test'
@@ -115,7 +149,8 @@ Case 'the release ZIP holds the two files, the scripts and correct checksums' {
     $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try { $entries = @($z.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $z.Dispose() }
     $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
-        'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd') | Sort-Object
+        'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd',
+        'scripts/common.sh', 'scripts/install.sh', 'scripts/uninstall.sh') | Sort-Object
     Check 'entries' (($entries -join '|') -eq ($expected -join '|')) ($entries -join ', ')
     Check 'the DLL is the built one' ((Get-Sha256 (Join-Path $package 'MirageNet.dll')) -eq $dllHash) ''
     $sums = @(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt') | Where-Object { $_ })
@@ -123,6 +158,11 @@ Case 'the release ZIP holds the two files, the scripts and correct checksums' {
     foreach ($line in $sums) {
         $hash, $file = $line -split '  ', 2
         Check "checksum of $file" ((Get-Sha256 (Join-Path $package $file)) -eq $hash) ''
+    }
+    foreach ($sh in @('common.sh', 'install.sh', 'uninstall.sh')) {
+        $text = [System.IO.File]::ReadAllText((Join-Path (Join-Path $package 'scripts') $sh))
+        $source = [System.IO.File]::ReadAllText((Join-Path $scripts $sh)).Replace("`r", '')
+        Check "scripts/$sh has LF line endings and matches the repository" (-not $text.Contains("`r") -and $text -eq $source) ''
     }
     Check 'VERSION.txt holds the tag' ((Get-Content -LiteralPath (Join-Path $package 'VERSION.txt') -TotalCount 1) -eq $testTag.Substring(1)) ''
     Check 'release notes written' ((Get-Content -LiteralPath (Join-Path $dist 'release-notes.md') -Raw) -match [regex]::Escape((Get-Sha256 $zipPath))) ''
@@ -287,6 +327,200 @@ Case 'settings and logs are kept unless -Purge' {
     Check '-Purge succeeds' (-not $u2.Error) $u2.Error
     Check '-Purge removes MirageNet\' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet'))) ''
     Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
+}
+
+Case 'only backup names the installer makes are accepted from an install record' {
+    $stamp = '20240101-000000'
+    foreach ($n in @("$configName.bak-$stamp", "$configName.bak-$stamp-2", "$configName.bak-$stamp-15")) {
+        Check "accepts '$n'" (Test-BackupName $n) ''
+    }
+    foreach ($n in @('', "../$configName.bak-$stamp", "sub/$configName.bak-$stamp", "sub\$configName.bak-$stamp",
+            "/tmp/$configName.bak-$stamp", "C:\$configName.bak-$stamp", "$configName.bak-2024", "$configName.bak-$stamp-",
+            "$configName.bak-$stamp/../x", "other.exe.config.bak-$stamp", "$configName.bak-$stamp.txt")) {
+        Check "refuses '$n'" (-not (Test-BackupName $n)) ''
+    }
+    # A second backup in the same second gets a "-2" suffix; uninstall must still restore it.
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
+    $before = Snapshot $g
+    $null = Run $install @{ GameDir = $g }
+    $bak = @(Get-ChildItem -LiteralPath $g -Filter '*.bak-*')[0]
+    $renamed = "$configName.bak-$stamp-2"
+    Rename-Item -LiteralPath $bak.FullName $renamed
+    $manifestFile = Join-Path $g 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.configBackup = $renamed
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'a "-2" backup is restored' (-not $u.Error -and $u.Output -match 'Restored:') "$($u.Error) $($u.Output)"
+    Check 'folder is back as before' ((Snapshot $g) -eq $before) (Snapshot $g)
+}
+
+Case 'Steam library folders are read from libraryfolders.vdf' {
+    $text = "`"libraryfolders`"`n{`n`t`"0`"`n`t{`n`t`t`"path`"`t`t`"C:\\Program Files (x86)\\Steam`"`n" +
+        "`t`t`"label`"`t`t`"path`"`n`t`t`"apps`"`n`t`t{`n`t`t`t`"2552430`"`t`t`"123`"`n`t`t}`n`t}`n" +
+        "`t`"1`" { `"path`" `"D:\\Games\\My \`"Steam\`" Library`" `"contentid`" `"9`" }`n}`n"
+    $p = @(Get-SteamLibraryPaths $text)
+    Check 'two libraries' ($p.Count -eq 2) ($p -join ' | ')
+    Check 'the first library, backslashes undoubled' ($p[0] -eq 'C:\Program Files (x86)\Steam') "'$($p[0])'"
+    Check 'the second library, quotes unescaped' ($p.Count -eq 2 -and $p[1] -eq 'D:\Games\My "Steam" Library') "'$($p[1])'"
+    $old = "`"LibraryFolders`"`n{`n`t`"TimeNextStatsReport`"`t`t`"1700000000`"`n`t`"ContentStatsID`"`t`t`"-1`"`n`t`"1`"`t`t`"E:\\SteamLibrary`"`n}`n"
+    $p = @(Get-SteamLibraryPaths $old)
+    Check 'the old format (numbered keys)' ($p.Count -eq 1 -and $p[0] -eq 'E:\SteamLibrary') ($p -join ' | ')
+    Check 'empty text: no libraries' (@(Get-SteamLibraryPaths '').Count -eq 0) ''
+    Check 'not a vdf: no libraries' (@(Get-SteamLibraryPaths 'path = C:\Steam').Count -eq 0) ''
+}
+
+Case 'the game is found in every library of a fake Steam root' {
+    $s = New-FakeSteam 'steam-two' @('LibA', 'LibB')
+    $c = @(Get-GameCandidates -SteamRoot $s.Root)
+    Check 'both libraries, in vdf order' (($c -join '|') -eq ($s.Games -join '|')) ($c -join ' | ')
+    $s1 = New-FakeSteam 'steam-root-only' @('Steam') -NoVdf
+    $c = @(Get-GameCandidates -SteamRoot $s1.Root)
+    Check 'without libraryfolders.vdf: the Steam root itself' (($c -join '|') -eq ($s1.Games -join '|')) ($c -join ' | ')
+    $s2 = New-FakeSteam 'steam-dup' @('Steam', 'LibB')
+    $c = @(Get-GameCandidates -SteamRoot $s2.Root)
+    Check 'the Steam root, also listed in the vdf, counts once' (($c -join '|') -eq ($s2.Games -join '|')) ($c -join ' | ')
+    $s0 = New-FakeSteam 'steam-none' @()
+    Check 'no game: no candidates' (@(Get-GameCandidates -SteamRoot $s0.Root).Count -eq 0) ''
+    Check 'a missing Steam root: no candidates' (@(Get-GameCandidates -SteamRoot (Join-Path $WorkDir 'no-steam')).Count -eq 0) ''
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $all = @(Get-GameDirCandidates -RepoRoot $null)
+        Check 'MIRAGENET_STEAM_ROOT is searched' (($all -join '|') -eq ($s.Games -join '|')) ($all -join ' | ')
+        $f = Find-GameDir -Explicit $null -RepoRoot $null
+        Check 'Find-GameDir takes the first one' ($f -eq $s.Games[0]) $f
+        $env:MIRAGENET_STEAM_ROOT = $s0.Root
+        $e = $null
+        try { $null = Find-GameDir -Explicit $null -RepoRoot $null } catch { $e = $_.Exception.Message }
+        Check 'Find-GameDir without a game says how to pass it' ($e -match '-GameDir') $e
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+# Runs the guided mode with scripted answers (as if typed); $null (no more answers) works like closing the console.
+function Guided([string[]]$Answers) {
+    $script:answers = New-Object System.Collections.Queue
+    foreach ($a in $Answers) { $script:answers.Enqueue($a) }
+    $script:prompts = New-Object System.Collections.Generic.List[string]
+    $ask = {
+        param([string]$Prompt)
+        $script:prompts.Add($Prompt)
+        if ($script:answers.Count -gt 0) { return $script:answers.Dequeue() }
+        return $null
+    }
+    $r = New-Object PSObject -Property @{ Output = ''; Error = $null; Prompts = @() }
+    try { $r.Output = (Invoke-Guided -ScriptsDir (Join-Path $package 'scripts') -RepoRoot $package -Ask $ask *>&1 | Out-String -Width 4096) }
+    catch { $r.Error = $_.Exception.Message }
+    $r.Prompts = $script:prompts.ToArray()
+    return $r
+}
+# Console output may be wrapped at the window width (Windows PowerShell does), splitting a long path across
+# lines; compare with all white space removed.
+function OutputHas([string]$Output, [string]$Text) { return ($Output -replace '\s', '').Contains(($Text -replace '\s', '')) }
+function YesNoAsked($R) { return @($R.Prompts | Where-Object { $_ -match 'y/N' }).Count }
+
+Case 'guided mode: menu, game choice, plan, then y/N' {
+    $s = New-FakeSteam 'guided' @('LibA', 'LibB')
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $before = Snapshot $s.Games[1]
+        $r = Guided @('1', '2', 'n')
+        Check 'no error' (-not $r.Error) $r.Error
+        Check 'menu shown' ($r.Output -match 'Install' -and $r.Output -match 'Uninstall' -and $r.Output -match 'Check only' -and $r.Output -match 'Quit') $r.Output
+        Check 'both games listed' ((OutputHas $r.Output $s.Games[0]) -and (OutputHas $r.Output $s.Games[1])) $r.Output
+        Check 'the plan is shown' ($r.Output -match 'What if: add MirageNet.dll') $r.Output
+        Check 'asked y/N once' ((YesNoAsked $r) -eq 1) ($r.Prompts -join ' | ')
+        Check '"n" changes nothing' ((Snapshot $s.Games[1]) -eq $before) ''
+        $r = Guided @('1', '2', '')
+        Check 'Enter (the default) changes nothing' ((Snapshot $s.Games[1]) -eq $before) $r.Output
+        $r = Guided @('1', '2', 'y')
+        Check '"y" installs into the chosen game' ((Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll')) -and
+            -not (Test-Path -LiteralPath (Join-Path $s.Games[0] 'MirageNet.dll'))) $r.Output
+        Check 'the summary is shown' ($r.Output -match 'MirageNet installed into') $r.Output
+        $installed = Snapshot $s.Games[1]
+        $r = Guided @('3', '2')
+        Check 'check only names the exe build' ($r.Output -match 'supported build') $r.Output
+        Check 'check only reports the install' ($r.Output -match 'MirageNet is installed') $r.Output
+        Check 'check only asks no y/N' ((YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+        Check 'check only changes nothing' ((Snapshot $s.Games[1]) -eq $installed) ''
+        $r = Guided @('2', '2', 'y')
+        Check 'uninstall shows its plan' ($r.Output -match 'What if: remove MirageNet.dll') $r.Output
+        Check 'uninstall removes it' (-not $r.Error -and -not (Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll'))) $r.Output
+        $r = Guided @('q')
+        Check 'Q quits after one question' (-not $r.Error -and $r.Prompts.Count -eq 1) ($r.Prompts -join ' | ')
+        $r = Guided @()
+        Check 'no input (closed console) quits' (-not $r.Error -and $r.Prompts.Count -eq 1) ($r.Prompts -join ' | ')
+        $r = Guided @('7', 'q')
+        Check 'an unknown choice asks again' ($r.Prompts.Count -eq 2) ($r.Prompts -join ' | ')
+        $r = Guided @('1', '9', 'q')
+        Check 'an unknown game number asks again, then quits' ($r.Prompts.Count -eq 3 -and (YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+Case 'guided mode: no game found asks for the folder' {
+    $s = New-FakeSteam 'guided-none' @()
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $g = New-Game
+        $r = Guided @('1', (Join-Path $WorkDir 'no-game-here-either'), ('"' + $g + '"'), 'y')
+        Check 'says the game was not found' ($r.Output -match 'not found') $r.Output
+        Check 'refuses a folder without the exe' ($r.Output -match 'does not hold') $r.Output
+        Check 'installs into the folder given (quotes removed)' (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll')) $r.Output
+        $r = Guided @('1', '')
+        Check 'Enter quits' (-not $r.Error -and (YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+Case 'guided mode: an unsupported build stops before the y/N question' {
+    $s = New-FakeSteam 'guided-bad' @('LibA')
+    $exe = Join-Path $s.Games[0] $exeName
+    New-FakeExe $exe ($goodStamp + 1) $goodSize
+    $before = Snapshot $s.Games[0]
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $r = Guided @('1', 'y')
+        Check 'one game: no choice asked' (-not ($r.Prompts -match 'Which')) ($r.Prompts -join ' | ')
+        Check 'says why' ($r.Output -match 'not the build MirageNet supports') $r.Output
+        Check 'no y/N asked' ((YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+        Check 'nothing changed' ((Snapshot $s.Games[0]) -eq $before) ''
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+Case 'no arguments without an interactive console: no menu and no prompt' {
+    Check 'any argument turns the guided mode off' (-not (Use-GuidedMode 1)) ''
+    $g = New-Game
+    $stdin = Join-Path $WorkDir 'stdin-empty.txt'
+    [System.IO.File]::WriteAllText($stdin, '')
+    $stdout = Join-Path $WorkDir 'child-out.txt'
+    $stderr = Join-Path $WorkDir 'child-err.txt'
+    if ($PSVersionTable.PSEdition -eq 'Core') { $shell = Join-Path $PSHOME 'pwsh'; if ($env:OS -eq 'Windows_NT') { $shell += '.exe' } }
+    else { $shell = Join-Path $PSHOME 'powershell.exe' }
+    # CI's own markers are cleared for the child, so only the redirected console keeps the prompts away.
+    $saved = @{}
+    foreach ($v in @('CI', 'GITHUB_ACTIONS', 'TF_BUILD', 'MIRAGENET_STEAM_ROOT')) {
+        $saved[$v] = [Environment]::GetEnvironmentVariable($v)
+        [Environment]::SetEnvironmentVariable($v, $null)
+    }
+    $env:MIRAGENET_GAME_DIR = $g
+    $done = $false
+    try {
+        $p = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $install + '"')) `
+            -RedirectStandardInput $stdin -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -PassThru
+        $done = $p.WaitForExit(120000)
+        if (-not $done) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    }
+    finally {
+        Remove-Item Env:MIRAGENET_GAME_DIR -ErrorAction SilentlyContinue
+        foreach ($v in $saved.Keys) { [Environment]::SetEnvironmentVariable($v, $saved[$v]) }
+    }
+    $out = [System.IO.File]::ReadAllText($stdout) + [System.IO.File]::ReadAllText($stderr)
+    Check 'finishes without waiting for input' $done $out
+    Check 'no menu' ($out -notmatch 'Check only') $out
+    Check 'installs as before (MIRAGENET_GAME_DIR)' (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll')) $out
 }
 
 if (-not $SkipBuildCases) {

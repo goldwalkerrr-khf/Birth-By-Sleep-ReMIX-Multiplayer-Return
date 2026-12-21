@@ -37,3 +37,25 @@ jobs:
       - name: Release tools test (version check, stable ZIP)
         shell: powershell
         run: .\tools\test-release.ps1
+
+  linux-install-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Linux install round-trip test (fake game folders and Steam roots, no game files)
+        run: bash tools/test-install.sh
+
+      - name: shellcheck the Linux install scripts
+        run: |
+          if command -v shellcheck > /dev/null; then
+            shellcheck --version | head -n 2
+            shellcheck -x scripts/install.sh scripts/uninstall.sh
+          else
+            echo 'shellcheck is not on this runner image; skipped.'
+          fi

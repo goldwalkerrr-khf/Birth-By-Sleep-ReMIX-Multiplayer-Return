@@ -48,17 +48,20 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
 | `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
-| `tools/test-install.ps1` | Install and uninstall round trip against fake game folders |
+| `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |
+| `tools/test-install.sh` | The same for the Linux scripts (fake `HOME` and Steam roots), plus install records shared with the PowerShell scripts |
 | `tools/test-release.ps1` | Test for the version check and the stable release ZIP, on temporary copies |
 | `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` goes into the ZIP |
 | `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
 | `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README) |
 | `scripts/build.ps1` | Builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
-| `scripts/common.ps1` | Shared installer helpers and the supported-build constants |
-| `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder (see diagram e) |
+| `scripts/common.ps1` | Shared installer helpers, the supported-build constants, Steam library discovery (`Get-SteamLibraryPaths`, `Get-GameCandidates`) and the guided mode (`Invoke-Guided`) |
+| `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder; with no options in an interactive console, the guided mode (see diagram e) |
+| `scripts/common.sh` | Bash versions of the `common.ps1` helpers: the same constants, backup-name rule, `install.json` reader and writer helpers, discovery and guided mode |
+| `scripts/install.sh`, `uninstall.sh` | Experimental Linux and Steam Deck installer and uninstaller (bash and coreutils; never builds), same checks and record as the PowerShell scripts |
 | `scripts/launch-instance2.ps1` | Starts a second, sandboxed copy of the game for two-player tests |
 | `build.cmd`, `install.cmd`, `uninstall.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
-| `.github/workflows/build.yml` | On push and pull request: check-repo, version check, build and test, install round trip, release tools test (Windows) |
+| `.github/workflows/build.yml` | On push and pull request: check-repo, version check, build and test, install round trip, release tools test (Windows); the Linux install round trip and shellcheck (`linux-install-test`, ubuntu) |
 | `.github/workflows/release.yml` | On a `v*` tag: version check against the tag, the same checks, then an attested draft release with the ZIP (see diagram e) |
 | `.github/release.yml` | Categories for GitHub's generated release notes, protocol changes first |
 | `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates, SHA pins) |
@@ -219,8 +222,13 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    icmd["install.cmd"] --> ips["scripts/install.ps1"]
+    icmd["install.cmd"] --> argq{"no options, in an interactive console?"}
+    argq -- "no" --> ips["scripts/install.ps1"]
+    argq -- "yes" --> guided["guided mode: menu, game found in the Steam libraries, plan, y/N"]
+    guided -- "y" --> ips
     ips --> find["find the game, check the exe build, game not running"]
+    ish["scripts/install.sh, Linux and Steam Deck, experimental"] --> lfind["same checks; never builds: the ZIP's files or bin/"]
+    lfind --> backup
     find --> srcq{"src folder present?"}
     srcq -- "yes" --> build["scripts/build.ps1"]
     srcq -- "no, release ZIP" --> backup
@@ -230,6 +238,8 @@ flowchart TD
     ucmd["uninstall.cmd"] --> ups["scripts/uninstall.ps1"]
     rec -. "read by" .-> ups
     ups --> rm["remove files that are MirageNet's, restore the backup"]
+    ush["scripts/uninstall.sh"] --> rm
+    rec -. "read by" .-> ush
     tag["push a v* tag"] --> rbuild["release.yml build job, Windows, read-only token"]
     rbuild --> vcheck["check-version: tag is v + Mod.Version, CHANGELOG.md has its section"]
     changelog["CHANGELOG.md"] -. "section becomes the notes" .-> vcheck
@@ -247,8 +257,16 @@ flowchart TD
 - `uninstall.ps1` removes `MirageNet.dll` only when its SHA-256 matches `install.json` (or, without a record, when it
   is an assembly named MirageNet) and the config only when it names `MirageNet.Loader`. It keeps the `MirageNet`
   folder (settings, logs, research dumps) unless `-Purge`.
+- Double-clicked (no options, an interactive console), `install.cmd` and `uninstall.cmd` run the guided mode: a menu
+  (install, uninstall, check only), the game found through the Steam registry key and every library in
+  `libraryfolders.vdf`, the `-WhatIf` plan, then a y/N question. Any option, CI or redirected input or output means
+  no questions.
+- `scripts/install.sh` and `uninstall.sh` (experimental) do the same on Linux and the Steam Deck. They search the native
+  and Flatpak Steam roots, never build, and write and read the same `install.json`, so either platform's uninstaller
+  can undo the other's install.
 - The release ZIP (`tools/release/make-package.ps1`) holds the DLL, the config, `install.cmd`, `uninstall.cmd`,
-  `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`, sorted
+  `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, the Linux `scripts/common.sh`, `install.sh` and
+  `uninstall.sh` (LF line endings), `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`, sorted
   and all dated with the tag commit's time. The build job has a read-only token; only the `draft-release` job, which
   runs no repository code, can write: it attests the ZIP (`gh attestation verify` checks it) and creates a draft
   that a maintainer publishes by hand. The steps are in [RELEASING.md](RELEASING.md).
@@ -265,7 +283,7 @@ flowchart TD
 | Add a UI control | `LinkWindow`. Send actions to the network thread with `NetService.Enqueue`; read state from `NetService.View`, `LanHosts` and `SteamLobbies`. |
 | Support a new game build | `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` (`tools/test-install.ps1` checks they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
 | Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Add("description", ...)` in `NetTests.Main`, the only entry point (a filter argument runs a subset; see [TESTING.md](TESTING.md)). Code that reads network bytes also gets cases in `tests/FuzzTests.cs`. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
-| Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. |
+| Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. Make the same change in `scripts/install.sh`, `uninstall.sh` and `common.sh` and cover it in `tools/test-install.sh`; keep `install.json` readable by both. |
 | Change the release | `tools/release/make-package.ps1`, `check-version.ps1`, `INSTALL.txt`, `.github/workflows/release.yml` and `.github/release.yml`; cover it in `tools/test-release.ps1`, and update [RELEASING.md](RELEASING.md). |
 | Make a release | A `CHANGELOG.md` line under `[Unreleased]` with each change players notice; to release, follow [RELEASING.md](RELEASING.md). |
 

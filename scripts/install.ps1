@@ -4,7 +4,9 @@
 #   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config
 #   MirageNet\install.json   (what was installed, with SHA-256 hashes, and any config backup)
 # A config that belongs to something else is backed up first; uninstall.cmd removes MirageNet and restores it.
-#   install.cmd                       build from the sources, then install (finds the game through Steam)
+#   install.cmd                       double-clicked (no arguments, in a console window): the guided mode, a menu
+#                                     (install, uninstall, check only), the game found through Steam, the plan, y/N
+#   install.cmd <any option>          no questions: build from the sources, then install (finds the game through Steam)
 #   install.cmd -GameDir "<folder>"   install into that game folder
 #   install.cmd -WhatIf               list every change without making any
 #   install.cmd -Force                install even if the exe isn't the supported Steam build (the mod stays passive)
@@ -15,6 +17,9 @@ param([string]$GameDir, [switch]$Force, [switch]$WhatIf)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot   # the repository (or release package) root; this script lives in scripts\
 . (Join-Path $PSScriptRoot 'common.ps1')
+# No arguments in a console where someone can answer: the guided mode, which runs this script again with -GameDir.
+# Any argument, CI or redirected input or output: no questions, exactly as before.
+if (Use-GuidedMode ($PSBoundParameters.Count + $args.Count)) { Invoke-Guided -ScriptsDir $PSScriptRoot -RepoRoot $root; return }
 $exeName = $script:GameExeName
 $configName = "$exeName.config"
 

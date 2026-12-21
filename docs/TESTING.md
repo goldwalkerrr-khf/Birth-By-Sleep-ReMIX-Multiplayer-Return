@@ -97,7 +97,7 @@ exe that is only a synthetic PE header with the supported (or a wrong) timestamp
 used. It checks:
 
 * the installer's supported build equals `src/Game/Addresses.cs`;
-* the ZIP's contents and `SHA256SUMS.txt`;
+* the ZIP's contents and `SHA256SUMS.txt` (and that the Linux scripts in it keep LF line endings);
 * install from the ZIP and the install record (`MirageNet\install.json`: files and hashes, build id, version, time);
 * reinstall over itself, then an uninstall that leaves only the exe;
 * a foreign config backed up at install and restored by uninstall;
@@ -106,6 +106,14 @@ used. It checks:
 * uninstall keeps a `MirageNet.dll` that doesn't match the record, and handles a manual install (no record) and
   `-RestoreBackup`;
 * settings and logs kept, and `-Purge`;
+* only backup names the installer makes (with an optional `-2` suffix) are accepted from an install record;
+* the Steam library list read from `libraryfolders.vdf` text (escapes, the old format), and the game found in every
+  library of a fake Steam root (`MIRAGENET_STEAM_ROOT`) with two extra libraries, each folder once;
+* the guided mode with scripted answers: the menu, choosing between two games, the plan, `y`/`n`/Enter, check only,
+  uninstall, quit, closed input, a pasted folder when Steam has none, and an unsupported build stopping before the
+  question;
+* with no arguments and redirected input and output (CI markers cleared), `install.ps1` shows no menu, waits for
+  nothing and installs as before;
 * install from the sources builds first, and a failed build leaves the game folder untouched;
 * on Windows, install and uninstall refuse while a process named like the game runs.
 
@@ -130,11 +138,37 @@ in a temporary folder (with a dummy DLL). It checks:
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
+## The Linux install round-trip test (no game needed)
+
+```bash
+bash tools/test-install.sh
+```
+
+`tools/test-install.sh` tests `scripts/install.sh` and `scripts/uninstall.sh` (experimental, for Linux and the Steam
+Deck) the same way, with bash and coreutils only. It needs no build: it makes its own package with a dummy
+`MirageNet.dll`, fake game folders with the dummy exe, and fake Steam roots, and runs every script with a fake `HOME`,
+so the real `~/.steam` is never read. It checks the same cases as the PowerShell test (record, reinstall, backups and
+their names, `--what-if`, wrong builds and `--force`, kept files, no record and `--restore-backup`, `--purge`), plus:
+
+* the game found in the native and Flatpak Steam roots and every library in their `libraryfolders.vdf` (one of them
+  named like an SD card, one missing), each once, and `--steam-root` / `MIRAGENET_STEAM_ROOT`;
+* refusal while a process has the game exe as an argument (also as a Windows path in another case, as under Proton),
+  but not when a command line only mentions it or when it is the process that started the script;
+* a record written the way Windows PowerShell 5.1 writes it is read by `uninstall.sh`, and a damaged record is
+  reported and ignored; with `pwsh` on the PATH, `install.ps1` then `uninstall.sh`, and `install.sh` then
+  `uninstall.ps1`, each leave the folder as before;
+* the guided mode with scripted answers, as in the PowerShell test; with no arguments and no terminal there is no
+  menu; with util-linux's `script`, a terminal gets the menu and a terminal with an option doesn't.
+
+`--work-dir <new folder>` chooses the work folder and `--keep` keeps it. Exit code 0 means every check passed.
+
 ## CI
 
-`.github/workflows/build.yml` runs on every push and pull request (windows-latest): `tools/check-repo.ps1` (no game
+`.github/workflows/build.yml` runs on every push and pull request. On windows-latest: `tools/check-repo.ps1` (no game
 files, no personal data), `tools/release/check-version.ps1` (`Mod.Version` needs a `CHANGELOG.md` section),
-`scripts\build.ps1 -Test`, `tools/test-install.ps1`, then `tools/test-release.ps1`.
+`scripts\build.ps1 -Test`, `tools/test-install.ps1` (which there also covers the registry-free discovery, the guided
+mode and the no-prompt case under Windows PowerShell 5.1), then `tools/test-release.ps1`. On ubuntu-latest:
+`tools/test-install.sh`, then `shellcheck` on the Linux scripts when the runner has it.
 
 `.github/workflows/release.yml` runs on a pushed `v*` tag: the version check with the tag, the same steps, then
 `tools/release/make-package.ps1`, a build provenance attestation of the ZIP and a **draft** GitHub release with
