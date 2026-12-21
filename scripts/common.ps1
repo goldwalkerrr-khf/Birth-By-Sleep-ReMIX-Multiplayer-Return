@@ -178,3 +178,119 @@ function Read-InstallManifest {
     try { return (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json) }
     catch { Write-Warning ("Ignoring an unreadable install record: " + $Path); return $null }
 }
+
+# True when a script should run the guided mode: started without any argument, in a console where someone can answer.
+function Use-GuidedMode {
+    param([int]$ArgCount)
+    return ($ArgCount -eq 0 -and (Test-InteractiveConsole))
+}
+
+# False in CI, under -NonInteractive, when input or output is redirected, or outside a console window, so nothing there
+# ever waits for an answer.
+function Test-InteractiveConsole {
+    if ($env:CI -or $env:GITHUB_ACTIONS -or $env:TF_BUILD) { return $false }
+    if (-not [Environment]::UserInteractive) { return $false }
+    if ($Host.Name -ne 'ConsoleHost') { return $false }
+    foreach ($a in [Environment]::GetCommandLineArgs()) { if ($a -match '^[-/]noni') { return $false } }
+    try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false } } catch { return $false }
+    return $true
+}
+
+# The guided mode (install.cmd or uninstall.cmd double-clicked): a menu, the game folder found through Steam (a choice
+# if there are several, a typed folder if there are none), the plan (the -WhatIf output), then a y/N question before
+# anything changes. $Ask reads one answer (Read-Host); $null, meaning no more input, quits.
+function Invoke-Guided {
+    param([string]$ScriptsDir, [string]$RepoRoot, [scriptblock]$Ask = { param([string]$Prompt) Read-Host $Prompt })
+    $install = Join-Path $ScriptsDir 'install.ps1'
+    $uninstall = Join-Path $ScriptsDir 'uninstall.ps1'
+    Write-Host 'MirageNet (Birth by Sleep multiplayer)'
+    Write-Host ''
+    Write-Host '  1  Install or update'
+    Write-Host '  2  Uninstall'
+    Write-Host '  3  Check only (changes nothing)'
+    Write-Host '  Q  Quit'
+    $choice = $null
+    for ($try = 0; -not $choice; $try++) {
+        if ($try -ge 5) { return }
+        $a = & $Ask 'Choose 1, 2, 3 or Q'
+        if ($null -eq $a) { return }
+        $a = $a.Trim().ToUpperInvariant()
+        if ($a -eq 'Q') { return }
+        if (@('1', '2', '3') -contains $a) { $choice = $a } else { Write-Host 'Please type 1, 2, 3 or Q.' }
+    }
+
+    $dir = Select-GameDir -RepoRoot $RepoRoot -Ask $Ask
+    if (-not $dir) { Write-Host 'Nothing was changed.'; return }
+    Write-Host ''
+
+    if ($choice -eq '3') {
+        Show-GameCheck $dir
+        Write-Host ''
+        Write-Host 'What installing would do:'
+        try { & $install -GameDir $dir -WhatIf } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+        return
+    }
+    $run = $install
+    $verb = 'Install'
+    if ($choice -eq '2') { $run = $uninstall; $verb = 'Uninstall' }
+    Write-Host 'The plan:'
+    try { & $run -GameDir $dir -WhatIf }
+    catch {
+        Write-Host $_.Exception.Message -ForegroundColor Red
+        Write-Host 'Nothing was changed.'
+        return
+    }
+    Write-Host ''
+    $a = & $Ask ($verb + ' now? [y/N]')
+    if ($null -eq $a -or @('Y', 'YES') -notcontains $a.Trim().ToUpperInvariant()) { Write-Host 'Nothing was changed.'; return }
+    Write-Host ''
+    try { & $run -GameDir $dir } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
+}
+
+# The game folder for the guided mode: the one found, a choice among several, or one typed in. $null to quit.
+function Select-GameDir {
+    param([string]$RepoRoot, [scriptblock]$Ask)
+    $c = @(Get-GameDirCandidates -RepoRoot $RepoRoot)
+    if ($c.Count -eq 1) {
+        Write-Host ('Game folder: ' + $c[0])
+        return $c[0]
+    }
+    if ($c.Count -gt 1) {
+        Write-Host 'The game is in more than one place:'
+        for ($i = 0; $i -lt $c.Count; $i++) { Write-Host ('  {0}  {1}' -f ($i + 1), $c[$i]) }
+        for ($try = 0; $try -lt 5; $try++) {
+            $a = & $Ask ('Which one? (1-' + $c.Count + ', or Enter to quit)')
+            if ($null -eq $a -or $a.Trim() -eq '' -or $a.Trim() -eq 'q') { return $null }
+            $n = 0
+            if ([int]::TryParse($a.Trim(), [ref]$n) -and $n -ge 1 -and $n -le $c.Count) { return $c[$n - 1] }
+            Write-Host ('Please type a number from 1 to ' + $c.Count + '.')
+        }
+        return $null
+    }
+    Write-Host 'The game was not found in your Steam libraries.'
+    Write-Host 'In Steam: right-click the game > Manage > Browse local files shows its folder.'
+    for ($try = 0; $try -lt 5; $try++) {
+        $a = & $Ask ('Paste the game folder (the one holding ' + $script:GameExeName + '), or press Enter to quit')
+        if ($null -eq $a) { return $null }
+        $a = $a.Trim().Trim('"').Trim()
+        if (-not $a) { return $null }
+        $ok = $false
+        try { $ok = Test-Path -LiteralPath ([System.IO.Path]::Combine($a, $script:GameExeName)) -PathType Leaf } catch { }
+        if ($ok) { return (Resolve-Path -LiteralPath $a).Path }
+        Write-Host ('That folder does not hold ' + $script:GameExeName + '.')
+    }
+    return $null
+}
+
+# "Check only": the exe build and whether MirageNet is installed.
+function Show-GameCheck {
+    param([string]$Dir)
+    $b = Get-ExeBuild (Join-Path $Dir $script:GameExeName)
+    if ($b -and $b.Supported) { Write-Host ('Game exe: the supported build (' + $b.Text + ').') }
+    elseif ($b) { Write-Host ('Game exe: not the supported build (' + $b.Text + '); MirageNet supports ' + $script:SupportedBuildText + '.') }
+    else { Write-Host 'Game exe: not a readable Windows executable.' }
+    $m = Read-InstallManifest (Join-Path (Join-Path $Dir 'MirageNet') 'install.json')
+    if ($m) { Write-Host ('MirageNet is installed (version ' + $m.version + ', build ' + $m.buildId + ').') }
+    elseif (Test-Path -LiteralPath (Join-Path $Dir 'MirageNet.dll')) { Write-Host 'MirageNet.dll is there, but without an install record (installed by hand?).' }
+    else { Write-Host 'MirageNet is not installed.' }
+}

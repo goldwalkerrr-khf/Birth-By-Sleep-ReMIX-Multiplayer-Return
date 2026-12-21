@@ -392,6 +392,128 @@ Case 'the game is found in every library of a fake Steam root' {
     finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
 }
 
+# Runs the guided mode with scripted answers (as if typed); $null (no more answers) works like closing the console.
+function Guided([string[]]$Answers) {
+    $script:answers = New-Object System.Collections.Queue
+    foreach ($a in $Answers) { $script:answers.Enqueue($a) }
+    $script:prompts = New-Object System.Collections.Generic.List[string]
+    $ask = {
+        param([string]$Prompt)
+        $script:prompts.Add($Prompt)
+        if ($script:answers.Count -gt 0) { return $script:answers.Dequeue() }
+        return $null
+    }
+    $r = New-Object PSObject -Property @{ Output = ''; Error = $null; Prompts = @() }
+    try { $r.Output = (Invoke-Guided -ScriptsDir (Join-Path $package 'scripts') -RepoRoot $package -Ask $ask *>&1 | Out-String) }
+    catch { $r.Error = $_.Exception.Message }
+    $r.Prompts = $script:prompts.ToArray()
+    return $r
+}
+function YesNoAsked($R) { return @($R.Prompts | Where-Object { $_ -match 'y/N' }).Count }
+
+Case 'guided mode: menu, game choice, plan, then y/N' {
+    $s = New-FakeSteam 'guided' @('LibA', 'LibB')
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $before = Snapshot $s.Games[1]
+        $r = Guided @('1', '2', 'n')
+        Check 'no error' (-not $r.Error) $r.Error
+        Check 'menu shown' ($r.Output -match 'Install' -and $r.Output -match 'Uninstall' -and $r.Output -match 'Check only' -and $r.Output -match 'Quit') $r.Output
+        Check 'both games listed' ($r.Output.Contains($s.Games[0]) -and $r.Output.Contains($s.Games[1])) $r.Output
+        Check 'the plan is shown' ($r.Output -match 'What if: add MirageNet.dll') $r.Output
+        Check 'asked y/N once' ((YesNoAsked $r) -eq 1) ($r.Prompts -join ' | ')
+        Check '"n" changes nothing' ((Snapshot $s.Games[1]) -eq $before) ''
+        $r = Guided @('1', '2', '')
+        Check 'Enter (the default) changes nothing' ((Snapshot $s.Games[1]) -eq $before) $r.Output
+        $r = Guided @('1', '2', 'y')
+        Check '"y" installs into the chosen game' ((Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll')) -and
+            -not (Test-Path -LiteralPath (Join-Path $s.Games[0] 'MirageNet.dll'))) $r.Output
+        Check 'the summary is shown' ($r.Output -match 'MirageNet installed into') $r.Output
+        $installed = Snapshot $s.Games[1]
+        $r = Guided @('3', '2')
+        Check 'check only names the exe build' ($r.Output -match 'supported build') $r.Output
+        Check 'check only reports the install' ($r.Output -match 'MirageNet is installed') $r.Output
+        Check 'check only asks no y/N' ((YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+        Check 'check only changes nothing' ((Snapshot $s.Games[1]) -eq $installed) ''
+        $r = Guided @('2', '2', 'y')
+        Check 'uninstall shows its plan' ($r.Output -match 'What if: remove MirageNet.dll') $r.Output
+        Check 'uninstall removes it' (-not $r.Error -and -not (Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll'))) $r.Output
+        $r = Guided @('q')
+        Check 'Q quits after one question' (-not $r.Error -and $r.Prompts.Count -eq 1) ($r.Prompts -join ' | ')
+        $r = Guided @()
+        Check 'no input (closed console) quits' (-not $r.Error -and $r.Prompts.Count -eq 1) ($r.Prompts -join ' | ')
+        $r = Guided @('7', 'q')
+        Check 'an unknown choice asks again' ($r.Prompts.Count -eq 2) ($r.Prompts -join ' | ')
+        $r = Guided @('1', '9', 'q')
+        Check 'an unknown game number asks again, then quits' ($r.Prompts.Count -eq 3 -and (YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+Case 'guided mode: no game found asks for the folder' {
+    $s = New-FakeSteam 'guided-none' @()
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $g = New-Game
+        $r = Guided @('1', (Join-Path $WorkDir 'no-game-here-either'), ('"' + $g + '"'), 'y')
+        Check 'says the game was not found' ($r.Output -match 'not found') $r.Output
+        Check 'refuses a folder without the exe' ($r.Output -match 'does not hold') $r.Output
+        Check 'installs into the folder given (quotes removed)' (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll')) $r.Output
+        $r = Guided @('1', '')
+        Check 'Enter quits' (-not $r.Error -and (YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+Case 'guided mode: an unsupported build stops before the y/N question' {
+    $s = New-FakeSteam 'guided-bad' @('LibA')
+    $exe = Join-Path $s.Games[0] $exeName
+    New-FakeExe $exe ($goodStamp + 1) $goodSize
+    $before = Snapshot $s.Games[0]
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $r = Guided @('1', 'y')
+        Check 'one game: no choice asked' (-not ($r.Prompts -match 'Which')) ($r.Prompts -join ' | ')
+        Check 'says why' ($r.Output -match 'not the build MirageNet supports') $r.Output
+        Check 'no y/N asked' ((YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
+        Check 'nothing changed' ((Snapshot $s.Games[0]) -eq $before) ''
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
+}
+
+Case 'no arguments without an interactive console: no menu and no prompt' {
+    Check 'any argument turns the guided mode off' (-not (Use-GuidedMode 1)) ''
+    $g = New-Game
+    $stdin = Join-Path $WorkDir 'stdin-empty.txt'
+    [System.IO.File]::WriteAllText($stdin, '')
+    $stdout = Join-Path $WorkDir 'child-out.txt'
+    $stderr = Join-Path $WorkDir 'child-err.txt'
+    if ($PSVersionTable.PSEdition -eq 'Core') { $shell = Join-Path $PSHOME 'pwsh'; if ($env:OS -eq 'Windows_NT') { $shell += '.exe' } }
+    else { $shell = Join-Path $PSHOME 'powershell.exe' }
+    # CI's own markers are cleared for the child, so only the redirected console keeps the prompts away.
+    $saved = @{}
+    foreach ($v in @('CI', 'GITHUB_ACTIONS', 'TF_BUILD', 'MIRAGENET_STEAM_ROOT')) {
+        $saved[$v] = [Environment]::GetEnvironmentVariable($v)
+        [Environment]::SetEnvironmentVariable($v, $null)
+    }
+    $env:MIRAGENET_GAME_DIR = $g
+    $done = $false
+    try {
+        $p = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $install + '"')) `
+            -RedirectStandardInput $stdin -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -PassThru
+        $done = $p.WaitForExit(120000)
+        if (-not $done) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    }
+    finally {
+        Remove-Item Env:MIRAGENET_GAME_DIR -ErrorAction SilentlyContinue
+        foreach ($v in $saved.Keys) { [Environment]::SetEnvironmentVariable($v, $saved[$v]) }
+    }
+    $out = [System.IO.File]::ReadAllText($stdout) + [System.IO.File]::ReadAllText($stderr)
+    Check 'finishes without waiting for input' $done $out
+    Check 'no menu' ($out -notmatch 'Check only') $out
+    Check 'installs as before (MIRAGENET_GAME_DIR)' (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll')) $out
+}
+
 if (-not $SkipBuildCases) {
     Case 'install from the sources builds first' {
         $g = New-Game

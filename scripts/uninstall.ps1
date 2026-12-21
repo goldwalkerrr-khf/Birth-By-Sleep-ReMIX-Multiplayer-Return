@@ -1,6 +1,8 @@
 # Removes MirageNet from the game folder, using the install record (MirageNet\install.json) that install.cmd writes.
-#   uninstall.cmd                   remove MirageNet's two files, put back a config backed up at install time, and keep
-#                                   MirageNet\ (settings, logs, research dumps)
+#   uninstall.cmd                   double-clicked (no arguments, in a console window): the guided mode, as for
+#                                   install.cmd (a menu, the game found through Steam, the plan, then y/N)
+#   uninstall.cmd -GameDir "<dir>"  no questions: remove MirageNet's two files, put back a config backed up at
+#                                   install time, and keep MirageNet\ (settings, logs, research dumps)
 #   uninstall.cmd -Purge            also remove MirageNet\
 #   uninstall.cmd -WhatIf           list every change without making any
 #   uninstall.cmd -RestoreBackup    without an install record (a manual install): also restore the newest
@@ -11,6 +13,8 @@ param([string]$GameDir, [switch]$Purge, [switch]$RestoreBackup, [switch]$WhatIf)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot   # the repository (or release package) root; this script lives in scripts\
 . (Join-Path $PSScriptRoot 'common.ps1')
+# No arguments in a console where someone can answer: the guided mode (see install.ps1). Otherwise no questions.
+if (Use-GuidedMode ($PSBoundParameters.Count + $args.Count)) { Invoke-Guided -ScriptsDir $PSScriptRoot -RepoRoot $root; return }
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $configName = "$($script:GameExeName).config"
 Assert-GameNotRunning 'uninstalling'
