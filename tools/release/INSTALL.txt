@@ -1,0 +1,65 @@
+MirageNet - Birth by Sleep multiplayer for KINGDOM HEARTS HD 1.5+2.5 ReMIX (PC)
+===============================================================================
+
+This ZIP holds a ready-built MirageNet. Nothing needs to be compiled.
+
+  MirageNet.dll                                         the mod
+  KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config    tells the game to load the mod
+  install.cmd, uninstall.cmd, scripts\                  optional installer and uninstaller
+  VERSION.txt, SHA256SUMS.txt                           the release tag; SHA-256 of every file in the ZIP
+
+MirageNet is an unofficial fan project, not affiliated with Square Enix or Disney. It needs your own Steam copy of
+the game and changes no game file.
+
+
+1. Check that you have the supported game build
+-----------------------------------------------
+MirageNet works only with the Steam release of July 2024 (Steam buildid 15194255), whose Birth by Sleep exe has the
+PE timestamp 0x669E3897. Other releases, such as the Epic Games Store version, are not supported: there MirageNet
+stays passive and logs "unsupported build".
+
+To check: the game folder is usually
+  C:\Program Files (x86)\Steam\steamapps\common\KINGDOM HEARTS -HD 1.5+2.5 ReMIX-
+(Steam: right-click the game > Manage > Browse local files). install.cmd checks the exe for you and refuses an
+unsupported build. To check by hand, open PowerShell in the game folder (Shift+right-click in the folder > Open
+PowerShell window here) and paste these two lines; they print 669E3897 for the supported build:
+  $f = [IO.File]::OpenRead("$PWD\KINGDOM HEARTS Birth by Sleep FINAL MIX.exe"); $b = New-Object byte[] 4096
+  [void]$f.Read($b, 0, 4096); $f.Close(); $p = [BitConverter]::ToInt32($b, 0x3C); '{0:X8}' -f [BitConverter]::ToUInt32($b, $p + 8)
+
+
+2. Install
+----------
+Close the game first. Then either:
+
+  a) Double-click install.cmd. It finds the game through your Steam libraries, checks the exe, backs up an
+     existing "...exe.config" that belongs to something else, copies the two files and writes a record of what it
+     did to MirageNet\install.json in the game folder. If the game isn't found:
+       install.cmd -GameDir "<game folder>"
+     install.cmd -WhatIf lists every change without making any.
+
+  b) Or copy the two files by hand into the game folder, next to
+     "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe":
+       MirageNet.dll
+       KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config
+     If a file with that .config name is already there, rename it first (for example to "...exe.config.bak").
+
+Start the game from Steam as usual. Ctrl+F12 shows or hides the Mirage Link window.
+Settings and logs go to the MirageNet folder inside the game folder.
+
+If Windows blocked the download, right-click the ZIP > Properties > Unblock before extracting it.
+
+
+3. Remove
+---------
+  a) Double-click uninstall.cmd. It removes MirageNet's two files, puts back a config it backed up, and keeps the
+     MirageNet folder (settings, logs) unless you run uninstall.cmd -Purge. It says what it removed and kept.
+  b) Or by hand: delete MirageNet.dll and "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config" from the game
+     folder. If you renamed or backed up an earlier config (a "...exe.config.bak..." file), rename it back.
+     Delete the MirageNet folder too if you don't want to keep your settings and logs.
+
+
+4. Playing together
+-------------------
+Every player needs the same MirageNet build; the connection is refused otherwise. The build id is a hash of the
+source code, so this ZIP and a copy built from the sources of the same release tag have the same build id and can
+play together. The build id is in the first line of MirageNet\logs\MirageNet.log.

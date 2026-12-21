@@ -1,0 +1,66 @@
+name: release
+
+# On a pushed v* tag: check, build and test, then attach MirageNet-<tag>.zip to a DRAFT release.
+# Nothing is published automatically; a maintainer reviews the draft and publishes it by hand.
+# The build job runs the repository's code with a read-only token; only the small release job, which runs no
+# repository code, can write (to create the draft).
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repository safety check (no game files, no personal data)
+        shell: powershell
+        run: .\tools\check-repo.ps1
+
+      - name: Build and run the test-suite
+        shell: powershell
+        run: .\scripts\build.ps1 -Test
+
+      - name: Install round-trip test (fake game folder, no game files)
+        shell: powershell
+        run: .\tools\test-install.ps1
+
+      - name: Make the release ZIP
+        shell: powershell
+        run: .\tools\release\make-package.ps1 -Tag $env:GITHUB_REF_NAME -OutDir "$env:RUNNER_TEMP\dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            ${{ runner.temp }}/dist/MirageNet-${{ github.ref_name }}.zip
+            ${{ runner.temp }}/dist/release-notes.md
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+
+      - name: Create a draft release with the ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" "dist/MirageNet-$TAG.zip" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "MirageNet $TAG" --notes-file dist/release-notes.md

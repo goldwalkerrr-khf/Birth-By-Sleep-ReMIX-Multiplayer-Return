@@ -46,16 +46,16 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 
 ## Install / uninstall
 
-Clone or download this repository anywhere, then double-click:
+Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md):
 
-* `install.cmd`: builds MirageNet from the current sources, finds the game through your Steam libraries, and adds two files next to
-  the game exe (`MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config`).
-* `uninstall.cmd`: removes those two files.
+* **From a release ZIP:** download `MirageNet-<version>.zip` from the Releases page and follow `INSTALL.txt` inside
+  it: copy two files next to the game exe, or double-click `install.cmd`. Nothing to build.
+* **From the sources:** clone or download this repository, then double-click `install.cmd`. It builds MirageNet,
+  finds the game through your Steam libraries, checks the exe build, backs up a config that belongs to something
+  else, and adds `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
 
-If the game isn't found, run `install.cmd -GameDir "<game folder>"` or set `MIRAGENET_GAME_DIR`. The `.cmd` files run
-the matching `.ps1` with PowerShell's execution policy bypassed for that one run, because Windows blocks `.ps1`
-scripts by default; your system setting is not changed. Nothing in the game's own files is modified, so Steam's
-"Verify integrity" won't flag anything.
+`uninstall.cmd` removes MirageNet's files and restores a backed-up config. Both accept `-WhatIf` for a dry run. No
+game file is modified, so Steam's "Verify integrity" won't flag anything.
 
 ## Using it
 
@@ -67,27 +67,8 @@ scripts by default; your system setting is not changed. Nothing in the game's ow
 * **Direct IP:** the host clicks *Host on LAN*; others enter `IP:port` (default UDP **47821**). Over the internet the
   host must forward that UDP port.
 * Settings: `<game>\MirageNet\MirageNet.ini`. Logs: `<game>\MirageNet\logs\`.
-
-### Testing with two copies on one PC
-
-`launch-instance2.cmd` starts a second, sandboxed copy of the game:
-
-* Its saves and settings live in `<game>\MirageNet\instance2\Documents`, seeded once from your save. Your real save
-  folder is never written, and if the redirect fails, the copy closes itself.
-* Its Mirage Link window toggles with **Ctrl+F11**, and its Steam features are off.
-* Connect the two copies over LAN: *Host on LAN* in one, *Direct IP* `127.0.0.1:47821` in the other.
-
-### Experimental: online Mirage Arena lobby
-
-In the Mirage Arena lobby, *Online Mirage Arena lobby* starts the original game's lobby presence mode. *Ghost
-self-test* mirrors your character into a spare lobby slot, three steps to the side, which tests the game side with a
-single copy: with *PSP movement sync* on, the ghost copies your movements. Using a transporter takes the lobby
-offline for a moment, as in the original game; MirageNet brings it back online where you arrive. Untick the first two
-before starting a match. If something misbehaves, untick *PSP movement sync* and include the log in your report.
-
-**Two players (or two copies on one PC):** connect the two games first (see above), go to the Mirage Arena lobby in
-both, then tick *Online Mirage Arena lobby* in both, with *Ghost self-test* off. Each game should show the other
-player moving around the lobby. Both must run the same MirageNet build; a mismatch is refused when connecting.
+* Testing with two game copies on one PC (`launch-instance2.cmd`) and the experimental online Mirage Arena lobby are
+  described in [docs/TESTING.md](docs/TESTING.md).
 
 ## Building and testing
 
@@ -95,9 +76,8 @@ player moving around the lobby. Both must run the same MirageNet build; a mismat
 .\build.cmd -Test   # compiles with Windows' own C# compiler, then runs the test-suite (no game needed)
 ```
 
-The test-suite covers the wire format, reliable delivery under 20% packet loss (including 200 KB fragmented
-messages), 3-player sessions with relay, rejections and timeouts, LAN discovery, and the native hook and code-patch
-machinery executed for real. GitHub Actions runs it on every push and pull request, together with
+[docs/TESTING.md](docs/TESTING.md) covers the test-suite, the install round-trip test
+(`tools/test-install.ps1`) and CI. GitHub Actions runs both on every push and pull request, together with
 `tools/check-repo.ps1`, which blocks game files and personal data.
 
 ## Contributing
@@ -114,10 +94,13 @@ src/Game/               addresses for the supported build, frame hook, game stat
 src/Net/                wire format, UDP transport, Steam API + transport + lobbies, session, network service
 src/UI/LinkWindow.cs    the Mirage Link window
 tests/                  standalone test-suite
-scripts/                shared PowerShell helpers (game folder detection)
+scripts/                build, install, uninstall and test-copy scripts (the .cmd files at the root run them)
+loader/                 the .exe.config that makes the game load MirageNet.dll
+tools/release/          release ZIP packaging and its INSTALL.txt
+tools/test-install.ps1  install round-trip test on a fake game folder
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original)
 tools/check-repo.ps1    pre-push check: no game files, no personal data
-docs/                   reverse-engineering notes and roadmap
+docs/                   install and testing guides, reverse-engineering notes, roadmap
 ```
 
 ## License

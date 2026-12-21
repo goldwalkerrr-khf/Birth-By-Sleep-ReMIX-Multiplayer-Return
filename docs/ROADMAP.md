@@ -37,7 +37,7 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   LAN and over Steam with no desync in 10 consecutive runs.
 
 ### Phase 3 progress
-* ✅ Two copies of the game run on one PC; the second copy is sandboxed (`launch-instance2.ps1`, saves in
+* ✅ Two copies of the game run on one PC; the second copy is sandboxed (`launch-instance2.cmd`, saves in
   `MirageNet\instance2`).
 * ✅ Lobby online flow mapped on PC and PSP (RE-NOTES §9). The gutted lobby code is patched, with the patches verified
   in-game.

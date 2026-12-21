@@ -7,11 +7,11 @@
 param([int]$Instance = 2, [string]$GameDir)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $root 'scripts\common.ps1')
+$root = Split-Path -Parent $PSScriptRoot   # the repository root (this script lives in scripts\)
+. (Join-Path $PSScriptRoot 'common.ps1')
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $exe = Join-Path $GameDir $script:GameExeName
-if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'MirageNet.dll'))) { throw 'MirageNet is not installed; run install.ps1 first.' }
+if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'MirageNet.dll'))) { throw 'MirageNet is not installed; run install.cmd first.' }
 if ($Instance -lt 2 -or $Instance -gt 6) { throw 'Instance must be 2..6' }
 
 $env:SteamAppId = '2552430'

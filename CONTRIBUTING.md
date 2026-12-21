@@ -68,7 +68,7 @@ Include:
 ## Pull requests
 
 * Branch from `main`, keep each pull request to one change, and fill in the pull request checklist.
-* The `build` workflow runs `tools\check-repo.ps1` and `build.ps1 -Test` on Windows; it must pass before a merge.
+* The `build` workflow runs `tools\check-repo.ps1`, `scripts\build.ps1 -Test` and `tools\test-install.ps1` on Windows; it must pass before a merge.
   Reviews are requested automatically from the code owners in `.github/CODEOWNERS`.
 * Commit with your private GitHub e-mail address (Rule 2) or the shared `MirageNet contributors
   <noreply@miragenet.invalid>` identity the history uses.
