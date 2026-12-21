@@ -53,6 +53,10 @@ $env:MIRAGENET_TEST_SEED = 4242; bin\MirageNet.Tests.exe "packet loss"
 The seed fixes which datagrams are dropped, but not the timing, so a failure caused by a slow or busy machine may not
 repeat exactly.
 
+For an exact replay, a test can script both: `UdpTransport.TestClock` replaces the transport's clock and
+`UdpTransport.TestDropFilter` drops chosen outgoing datagrams (both unset outside tests). "UDP: a segment lost 5 times
+while the retransmit timeout is at its maximum still arrives" uses them to lose one segment five times in a row.
+
 ### Fuzz tests
 
 `tests/FuzzTests.cs` feeds random, truncated and corrupted bytes, 5000 cases each, to everything that reads network

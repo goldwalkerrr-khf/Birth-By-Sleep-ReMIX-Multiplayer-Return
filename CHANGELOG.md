@@ -75,6 +75,8 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 - Leaving cancels a Steam lobby create or join still in progress, and refreshing the lobby list no longer loses
   them (#6).
 - The session packet-loss test waits for reliable chat to catch up (up to 6 s) instead of a fixed 2.5 s (#19).
+- A reliable UDP connection no longer drops under heavy loss when its retransmit timeout is high: the wait between
+  resends is capped at 1 s. The UDP loss test now fails at once on a disconnect.
 
 ### Changed
 
