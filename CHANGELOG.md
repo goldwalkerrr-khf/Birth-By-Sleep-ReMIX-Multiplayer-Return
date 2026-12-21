@@ -64,6 +64,9 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
   handlers and slot decoder, seeded simulated packet loss (`MIRAGENET_TEST_SEED` replays a failure), and a test
   runner name filter with `--list` (#19).
 - Contributors list, code of conduct, security policy, and issue and pull request templates (#9, #12).
+- `tools/re/check-game.py` says whether a Birth by Sleep exe is the supported build, and what differs if not
+  (Python 3, read-only, prints no full path unless asked); `docs/GAME-UPDATES.md` explains what happens when Steam
+  updates the game, how to report a new build and how a maintainer supports it.
 
 ### Fixed
 

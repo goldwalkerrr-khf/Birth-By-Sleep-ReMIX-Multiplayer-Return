@@ -64,6 +64,8 @@ where to make common changes.
 
 * `tools/re/`: Python + capstone scripts for the PC executable (see `tools/re/README.md`).
 * `tools/re/psp/`: the same for the PSP original, plus Ghidra helper scripts.
+* `tools/re/check-game.py`: whether an exe is the supported build (Python 3 only). After a game update, follow
+  [docs/GAME-UPDATES.md](docs/GAME-UPDATES.md) to support the new build.
 * MirageNet's research mode logs which multiplayer classes run and records their objects; it is off by default,
   `[Research] Enabled=true` in `MirageNet.ini` turns it on. See `src/Game/Research.cs`.
 * Record findings in `docs/RE-NOTES.md`, and update `docs/ROADMAP.md` when a milestone moves.
