@@ -23,6 +23,7 @@ internal static class NetTests
         Run("Session: wrong password and full session are rejected", SessionRejects);
         Run("Session: a different MirageNet build is rejected", SessionBuildMismatch);
         Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
+        Run("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
         Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
         Run("LAN discovery datagrams over loopback", Discovery);
         Run("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
@@ -340,6 +341,79 @@ internal static class NetTests
         // The guest stops polling (crash / frozen game): the host must notice on its own.
         PumpUntil(() => CountMembers(host.Session) == 1, 6000, host.Poll);
         host.Session.Leave("done");
+    }
+
+    /// <summary>
+    /// Sends one unreliable datagram straight from a transport's socket, bypassing its size check, the way a
+    /// modified client could. Uses reflection to reach the connection id and the unreliable sequence counter.
+    /// </summary>
+    private static void SendRawUnreliable(UdpTransport t, int connection, byte channel, byte[] msg)
+    {
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var socket = (System.Net.Sockets.Socket)typeof(UdpTransport).GetField("_socket", flags).GetValue(t);
+        var byHandle = (System.Collections.IDictionary)typeof(UdpTransport).GetField("_byHandle", flags).GetValue(t);
+        object conn = byHandle[connection];
+        var pub = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+        uint connId = (uint)conn.GetType().GetField("ConnId", pub).GetValue(conn);
+        var remote = (IPEndPoint)conn.GetType().GetField("Remote", pub).GetValue(conn);
+        var seqs = (ushort[])conn.GetType().GetField("UnreliableSendSeq", pub).GetValue(conn);
+        ushort seq = ++seqs[channel];
+        var w = new WireWriter(msg.Length + 16);
+        w.U8((byte)'M').U8((byte)'N').U8(UdpTransport.ProtocolVersion).U8(3).U32(connId);
+        w.U8(channel).U8(0).U16(seq).Raw(msg, 0, msg.Length);
+        socket.SendTo(w.Buffer, 0, w.Length, System.Net.Sockets.SocketFlags.None, remote);
+    }
+
+    private static void SessionOversizedState()
+    {
+        Session.SilenceTimeoutMs = 1500;
+        Session.HeartbeatIntervalMs = 200;
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "");
+        Peer g1 = MakeGuest(port, "Big", "");
+        Peer g2 = MakeGuest(port, "Small", "");
+        // Like the network thread: a throwing poll is logged and the loop goes on. Count those throws.
+        int hostErrors = 0;
+        string firstError = null;
+        Action hostPoll = () =>
+        {
+            try { host.Poll(); }
+            catch (Exception ex) { hostErrors++; if (firstError == null) firstError = ex.GetType().Name + ": " + ex.Message; }
+        };
+        Action[] all = { hostPoll, g1.Poll, g2.Poll };
+        PumpUntil(() => g1.Session.State == SessionState.Joined && g2.Session.State == SessionState.Joined &&
+                        CountMembers(host.Session) == 3, 5000, all);
+        byte slot1 = g1.Session.LocalSlot;
+        var g1t = (UdpTransport)g1.Session.Transport;
+        int g1HostConn = -1;
+        for (int c = 1; c < 8 && g1HostConn < 0; c++) if (g1t.Describe(c) != "udp ?") g1HostConn = c;
+        Check(g1HostConn > 0, "guest connection to the host not found");
+
+        // A state message the host cannot relay unreliably: once as a raw large datagram, once on the reliable path.
+        foreach (int size in new[] { 1600, 2000 })
+        {
+            var big = new byte[size];
+            big[0] = 20; big[1] = slot1; big[2] = Session.PresencePayloadType;
+            for (int i = 3; i < size; i++) big[i] = (byte)'x';
+            SendRawUnreliable(g1t, g1HostConn, Channels.State, big);
+            g1t.Send(g1HostConn, Channels.State, Delivery.Reliable, big, 0, big.Length);
+            PumpFor(300, all);
+        }
+
+        // The host must keep working: chat and state still flow both ways, heartbeats keep everyone in.
+        g1.Session.SendChat("still here");
+        g1.Session.BroadcastState(Encoding.UTF8.GetBytes("pos-after"));
+        host.Session.BroadcastState(Encoding.UTF8.GetBytes("host-after"));
+        PumpUntil(() => g2.Chat.Contains("Big:still here") && g2.States.Contains(slot1 + ":pos-after") &&
+                        g1.States.Contains("0:host-after") && g2.States.Contains("0:host-after"), 3000, all);
+        PumpFor(2500, all);
+        Check(hostErrors == 0, "host poll threw " + hostErrors + " time(s), first: " + firstError);
+        Check(host.Session.State == SessionState.Joined && g1.Session.State == SessionState.Joined &&
+              g2.Session.State == SessionState.Joined && CountMembers(host.Session) == 3, "a player was dropped");
+        foreach (string s in g2.States) Check(s.Length < 1000, "the oversized state was relayed");
+        foreach (string s in host.States) Check(s.Length < 1000, "the host accepted the oversized state");
+        host.Session.Leave("done");
+        PumpFor(100, g1.Poll, g2.Poll);
     }
 
     private static void SessionUnderLoss()

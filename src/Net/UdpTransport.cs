@@ -645,7 +645,16 @@ namespace MirageNet.Net
         private void RaiseReceived(Conn c, byte channel, byte[] data, int offset, int count)
         {
             var h = Received;
-            if (h != null) h(c.Handle, channel, data, offset, count);
+            if (h == null) return;
+            try
+            {
+                h(c.Handle, channel, data, offset, count);
+            }
+            catch (Exception ex)
+            {
+                // A failing handler must not leave the reliable receiver half-updated or abort the poll.
+                MirageNet.Core.Log.Error("Network message handler failed", ex);
+            }
         }
 
         private void Remove(Conn c, string reason)
