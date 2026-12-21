@@ -53,6 +53,9 @@ namespace MirageNet.Net
         private const byte MState = 20;   // channel 1, unreliable
         private const byte MEvent = 30;   // channel 2, reliable
 
+        /// <summary>Largest state payload; the host relays state unreliably, so it must fit one datagram.</summary>
+        public const int MaxStatePayload = UdpTransport.MaxUnreliablePayload - 8;
+
         public static int HeartbeatIntervalMs = 1000;
         public static int SilenceTimeoutMs = 12000;
         public static int JoinTimeoutMs = 20000;
@@ -68,6 +71,7 @@ namespace MirageNet.Net
         private long _lastHelloMs = -100000;
         private long _lastRosterMs;
         private bool _rosterDirty;
+        private bool _warnedOversizedState;
 
         public SessionRole Role { get; private set; }
         public SessionState State { get; private set; }
@@ -232,7 +236,7 @@ namespace MirageNet.Net
         /// <summary>Sends this player's game state to everyone (unreliable, latest wins).</summary>
         public void BroadcastState(byte[] payload)
         {
-            if (State != SessionState.Joined || payload.Length > UdpTransport.MaxUnreliablePayload - 8) return;
+            if (State != SessionState.Joined || payload.Length > MaxStatePayload) return;
             Member self = Members[LocalSlot];
             if (self != null && IsPresence(payload))
             {
@@ -358,6 +362,16 @@ namespace MirageNet.Net
                 {
                     r.U8();
                     byte[] payload = r.Rest();
+                    if (payload.Length > MaxStatePayload)
+                    {
+                        // Honest clients never send this much; it could not be relayed unreliably anyway.
+                        if (!_warnedOversizedState)
+                        {
+                            _warnedOversizedState = true;
+                            Log.Warn("Dropped an oversized state message (" + payload.Length + " bytes) from player " + (sender.Slot + 1));
+                        }
+                        break;
+                    }
                     if (IsPresence(payload))
                     {
                         sender.LastState = payload;
@@ -576,7 +590,15 @@ namespace MirageNet.Net
             {
                 Member m = Members[i];
                 if (m == null || m.Connection <= 0 || m.Connection == exceptConn) continue;
-                _transport.Send(m.Connection, channel, delivery, _w.Buffer, 0, _w.Length);
+                try
+                {
+                    _transport.Send(m.Connection, channel, delivery, _w.Buffer, 0, _w.Length);
+                }
+                catch (Exception ex)
+                {
+                    // One failed send must not stop the others (or the rest of the poll).
+                    Log.Warn("Send to player " + (m.Slot + 1) + " failed: " + ex.Message);
+                }
             }
         }
 
