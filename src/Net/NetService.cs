@@ -229,8 +229,9 @@ namespace MirageNet.Net
             }
             _udpHost.UnconnectedReceived += OnHostUnconnected;
             StartSession(Session.CreateHost(_udpHost, Local, sessionName, MaxPlayers));
-            Ui("Hosting \"" + sessionName + "\" on UDP port " + LanPort + ". LAN players can find it with Scan; " +
-               "internet players need this port forwarded, or use Steam hosting instead.");
+            string hint = " on UDP port " + LanPort + ". LAN players can find it with Scan; " +
+                          "internet players need this port forwarded, or use Steam hosting instead.";
+            Ui("Hosting \"" + sessionName + "\"" + hint, "Hosting" + hint);
         }
 
         public static void JoinUdp(string host, int port)
@@ -304,7 +305,7 @@ namespace MirageNet.Net
             if (!SteamApi.IsReady) { Ui("Steam is not available yet"); return; }
             LeaveSession("joining another session");
             Lobby.BeginJoin(lobby);
-            Ui("Joining Steam lobby " + lobby + " ...");
+            Ui("Joining Steam lobby " + lobby + " ...", "Joining a Steam lobby ...");
         }
 
         public static void InviteSteamFriends()
@@ -488,7 +489,7 @@ namespace MirageNet.Net
                 StartSession(s);
                 _steamTransport.AddPeer(owner);
                 SteamApi.SetRichPresence("status", "In a Mirage Arena session");
-                Ui("Entered the lobby; contacting host " + SteamApi.FriendName(owner) + " ...");
+                Ui("Entered the lobby; contacting host " + SteamApi.FriendName(owner) + " ...", "Entered the lobby; contacting the host ...");
             };
         }
 
@@ -527,8 +528,8 @@ namespace MirageNet.Net
             _session = s;
             lock (SlotLock) Remote.Clear();
             s.StateReceived += OnStateReceived;
-            s.SystemMessage += Ui;
-            s.ChatReceived += (slot, name, text) => Ui(name + ": " + text);
+            s.SystemMessage += Show; // the session logs its own name-free version
+            s.ChatReceived += (slot, name, text) => Show(name + ": " + text); // chat is never logged
             s.ModeChanged += (mode, p) => Ui("Host selected mode " + mode + " " + p);
             s.Closed += reason => { };
         }
@@ -635,9 +636,17 @@ namespace MirageNet.Net
             View = v;
         }
 
-        private static void Ui(string line)
+        private static void Ui(string line) { Ui(line, line); }
+
+        /// <summary>For lines with names or ids: players share logs publicly, so only <paramref name="logLine"/> is logged.</summary>
+        private static void Ui(string line, string logLine)
         {
-            Log.Info("UI: " + line);
+            Log.Info("UI: " + logLine);
+            Show(line);
+        }
+
+        private static void Show(string line)
+        {
             UiLines.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
             while (UiLines.Count > 500)
             {

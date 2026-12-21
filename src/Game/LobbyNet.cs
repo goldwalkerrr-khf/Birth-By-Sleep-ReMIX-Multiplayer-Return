@@ -345,8 +345,7 @@ namespace MirageNet.Game
                 }
                 if (same) return;
                 for (int i = 0; i < NetLib.ProfileBytes; i++) name[i] = profile[i];
-                Log.Info("LobbyNet: set nickname of remote player in net slot " + p.NetId + " to '" +
-                         NetLib.ReadCString(profile, NetLib.ProfileBytes) + "'");
+                Log.Info("LobbyNet: set nickname of remote player in net slot " + p.NetId);
             });
         }
 
@@ -368,9 +367,9 @@ namespace MirageNet.Game
                     local = string.Format("local kind={0} number={1} class={2} keyblade={3}", pl[PlayerSync.Kind], pl[PlayerSync.Number],
                         *(ushort*)(pl + 0x33C), *(ushort*)(pl + 0x33E));
                 }
-                Log.Info(string.Format("LobbyNet: ONLINE lobby (state 7), sync {0}. {1}. B0: handle={2} class={3} keyblade={4} pos=({5},{6},{7}) nick='{8}'; frame delta={9}",
+                Log.Info(string.Format("LobbyNet: ONLINE lobby (state 7), sync {0}. {1}. B0: handle={2} class={3} keyblade={4} pos=({5},{6},{7}) nick {8}; frame delta={9}",
                     PlayerSync.Enabled ? "on" : "off", local, *(int*)(b0 + 0x94), b0[0x9B], b0[0x9C], *(short*)(b0 + 0xF0),
-                    *(short*)(b0 + 0xF2), *(short*)(b0 + 0xF4), NetLib.ReadCString(b0 + 0x10, NetLib.ProfileBytes), NetLib.FrameDelta));
+                    *(short*)(b0 + 0xF2), *(short*)(b0 + 0xF4), NickState(NetLib.ReadCString(b0 + 0x10, NetLib.ProfileBytes)), NetLib.FrameDelta));
             }
             if (_frames < _nextDiagnosticFrame) return;
             _nextDiagnosticFrame = _frames + 120;
@@ -382,19 +381,22 @@ namespace MirageNet.Game
                 byte* transform = *(byte**)(pl + 0x80);
                 float x = 0, y = 0, z = 0;
                 if (transform != null) { x = *(float*)(transform + 0x30); y = *(float*)(transform + 0x34); z = *(float*)(transform + 0x38); }
-                sb.AppendFormat("[slot {0} {1} at ({2:0.0},{3:0.0},{4:0.0}) state={5} motion={6} block={7} name='{8}'{9}] ", p.NetId, p.Character,
+                sb.AppendFormat("[slot {0} {1} at ({2:0.0},{3:0.0},{4:0.0}) state={5} motion={6} block={7} name {8}{9}] ", p.NetId, p.Character,
                     x, y, z, *(int*)(pl + 0x304), *(short*)(pl + 0x422), *(IntPtr*)(pl + PlayerSync.StateBlock) != IntPtr.Zero ? "yes" : "no",
-                    NetLib.ReadCString(pl + 0x710, NetLib.ProfileBytes), p.Dying ? " dying" : "");
+                    NickState(NetLib.ReadCString(pl + 0x710, NetLib.ProfileBytes)), p.Dying ? " dying" : "");
             });
             string summary = sb.Length == 0 ? "no remote player objects" : sb.ToString();
             if (summary != _lastRemoteSummary)
             {
                 _lastRemoteSummary = summary;
                 byte* g5 = NetLib.SlotB(GhostSlot);
-                Log.Info(string.Format("LobbyNet: remote players: {0}| slot5 handle={1} class={2} nick='{3}'",
-                    summary, *(int*)(g5 + 0x94), g5[0x9B], NetLib.ReadCString(NetLib.Profile(GhostSlot), NetLib.ProfileBytes)));
+                Log.Info(string.Format("LobbyNet: remote players: {0}| slot5 handle={1} class={2} nick {3}",
+                    summary, *(int*)(g5 + 0x94), g5[0x9B], NickState(NetLib.ReadCString(NetLib.Profile(GhostSlot), NetLib.ProfileBytes))));
             }
         }
+
+        /// <summary>Nicknames stay out of the logs; whether one is there is what diagnosis needs.</summary>
+        private static string NickState(string nick) { return nick.Length == 0 ? "empty" : "set"; }
 
         private static IntPtr CurrentLobby()
         {
@@ -473,8 +475,8 @@ namespace MirageNet.Game
             NetLib.MarkReceived(GhostSlot);
             SlotInUse[GhostSlot] = true;
             if (_frames % 600 == 1)
-                Log.Info(string.Format("LobbyNet ghost: nick='{0}' class={1} handle={2} pos=({3},{4},{5}) state={6} motion={7}",
-                    nick + suffix, b[0x9B], BitConverter.ToInt32(b, 0x94), BitConverter.ToInt16(b, 0xF0), BitConverter.ToInt16(b, 0xF2),
+                Log.Info(string.Format("LobbyNet ghost: nick {0} class={1} handle={2} pos=({3},{4},{5}) state={6} motion={7}",
+                    NickState(nick), b[0x9B], BitConverter.ToInt32(b, 0x94), BitConverter.ToInt16(b, 0xF0), BitConverter.ToInt16(b, 0xF2),
                     BitConverter.ToInt16(b, 0xF4), b[0xC4], BitConverter.ToInt16(b, 0xE4)));
         }
 

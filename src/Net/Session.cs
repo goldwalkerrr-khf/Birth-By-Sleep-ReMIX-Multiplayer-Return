@@ -294,7 +294,7 @@ namespace MirageNet.Net
             if (m == null) return;
             Members[m.Slot] = null;
             _rosterDirty = true;
-            Notify(m.Name + " left (" + reason + ")");
+            Notify(m.Name + " left (" + reason + ")", "player " + (m.Slot + 1) + " left (" + reason + ")");
         }
 
         private void OnReceived(int conn, byte channel, byte[] data, int offset, int count)
@@ -413,7 +413,8 @@ namespace MirageNet.Net
             Members[slot] = new Member { Slot = (byte)slot, Name = name, Character = character, Connection = conn };
             SendWelcome(conn, (byte)slot);
             _rosterDirty = true;
-            Notify(name + " joined (" + _transport.Describe(conn) + ", MirageNet " + modVersion + ")");
+            Notify(name + " joined (" + _transport.Describe(conn) + ", MirageNet " + modVersion + ")",
+                   "player " + (slot + 1) + " joined (" + _transport.Describe(conn) + ", MirageNet " + modVersion + ")");
         }
 
         private void SendWelcome(int conn, byte slot)
@@ -445,7 +446,8 @@ namespace MirageNet.Net
                     if (State != SessionState.Joined)
                     {
                         State = SessionState.Joined;
-                        Notify("Joined \"" + SessionName + "\" as player " + (LocalSlot + 1) + " (host MirageNet " + hostVersion + ")");
+                        Notify("Joined \"" + SessionName + "\" as player " + (LocalSlot + 1) + " (host MirageNet " + hostVersion + ")",
+                               "Joined as player " + (LocalSlot + 1) + " (host MirageNet " + hostVersion + ")");
                     }
                     break;
                 }
@@ -603,9 +605,10 @@ namespace MirageNet.Net
             if (h != null) h(slot, payload);
         }
 
-        private void Notify(string text)
+        /// <summary>Shows <paramref name="text"/> to the user; only <paramref name="logText"/> (no names) is logged.</summary>
+        private void Notify(string text, string logText)
         {
-            Log.Info("Session: " + text);
+            Log.Info("Session: " + logText);
             var h = SystemMessage;
             if (h != null) h(text);
         }
