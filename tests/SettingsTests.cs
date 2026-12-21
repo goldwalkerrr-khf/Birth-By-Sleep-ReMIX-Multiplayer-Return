@@ -245,4 +245,55 @@ internal static class SettingsTests
         Check(Settings.VersionLess("", "0.0.1") && !Settings.VersionLess("", ""), "empty is 0");
         Check(!Settings.VersionLess("garbage", "0.0.0"), "garbage is 0");
     }
+
+    public static void SafeModeDecision()
+    {
+        Check(MirageNet.Mod.SafeModeReason(true, false) == null, "enabled without Shift should run");
+        string shift = MirageNet.Mod.SafeModeReason(true, true);
+        Check(shift != null && shift.Contains("safe mode (Shift held)"), "Shift held should stop MirageNet: " + shift);
+        string off = MirageNet.Mod.SafeModeReason(false, false);
+        Check(off != null && off.Contains("Enabled=false"), "Enabled=false should stop MirageNet: " + off);
+        Check(MirageNet.Mod.SafeModeReason(false, true) != null, "disabled and Shift held should stop MirageNet");
+    }
+
+    public static void ResearchDefaultIsOff()
+    {
+        string path = TempFile("research");
+        try
+        {
+            // A fresh install: research mode off, MirageNet enabled.
+            Settings s = Settings.Load(path, MirageNet.Mod.DefaultSettings, MirageNet.Mod.SettingsVersion, MirageNet.Mod.DefaultChanges);
+            Check(!s.GetBool("Research.Enabled", true), "research mode is on in a fresh install");
+            Check(s.GetBool("General.Enabled", false), "General.Enabled missing from the defaults");
+            Remove(path);
+
+            // An install from before settings_version that never touched the key moves to off and gains Enabled.
+            string old =
+                "[General]\n" +
+                "PlayerName=Someone\n" +
+                "\n" +
+                "[Research]\n" +
+                "; Records which multiplayer code paths run.\n" +
+                "Enabled=true\n";
+            File.WriteAllText(path, old, new UTF8Encoding(false));
+            s = Settings.Load(path, MirageNet.Mod.DefaultSettings, MirageNet.Mod.SettingsVersion, MirageNet.Mod.DefaultChanges);
+            Check(!s.GetBool("Research.Enabled", true), "an untouched research setting was not moved to off");
+            Check(s.GetBool("General.Enabled", false), "General.Enabled not added to an old file");
+            Check(s.GetBool("General.FilterText", false), "General.FilterText not added to an old file");
+            string merged = File.ReadAllText(path, Encoding.UTF8);
+            Check(merged.Contains("PlayerName=Someone\n") && merged.Contains("\nEnabled=true\n") && merged.Contains("\nFilterText=true\n") &&
+                  merged.IndexOf("FilterText=true", StringComparison.Ordinal) < merged.IndexOf("[Research]", StringComparison.Ordinal) &&
+                  merged.IndexOf("\nEnabled=true", StringComparison.Ordinal) < merged.IndexOf("[Research]", StringComparison.Ordinal),
+                  "new [General] keys not added to [General]:\n" + merged);
+            Check(s.GetString("General.PlayerName", "") == "Someone", "the player's name changed");
+
+            // Turned on again after the move: stays on.
+            string text = File.ReadAllText(path, Encoding.UTF8);
+            File.WriteAllText(path, text.Replace("[Research]\n; Records which multiplayer code paths run.\nEnabled=false",
+                                                 "[Research]\n; Records which multiplayer code paths run.\nEnabled=true"), new UTF8Encoding(false));
+            s = Settings.Load(path, MirageNet.Mod.DefaultSettings, MirageNet.Mod.SettingsVersion, MirageNet.Mod.DefaultChanges);
+            Check(s.GetBool("Research.Enabled", false), "research mode turned on by the player was moved again");
+        }
+        finally { Remove(path); }
+    }
 }

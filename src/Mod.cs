@@ -55,16 +55,23 @@ namespace MirageNet
         /// The layout of MirageNet.ini, stamped into it as settings_version. Raise it when a default changes and add
         /// a row to DefaultChanges, so installs still on the old default move to the new one.
         /// </summary>
-        public const string SettingsVersion = "1";
+        public const string SettingsVersion = "2";
 
         /// <summary>Defaults changed by a settings version; only values the player never changed are moved.</summary>
-        public static readonly DefaultChange[] DefaultChanges = new DefaultChange[0];
+        public static readonly DefaultChange[] DefaultChanges =
+        {
+            // Research mode writes memory dumps; it is for development runs only.
+            new DefaultChange("2", "Research.Enabled", "true", "false"),
+        };
 
-        private const string DefaultSettings =
+        public const string DefaultSettings =
 @"; MirageNet settings (Birth by Sleep online multiplayer). Edits here take effect at the next game start.
 ; The Mirage Link window saves your name and character here as you change them; your comments are kept.
 
 [General]
+; false = MirageNet stays off: no hooks, no networking, no window. Holding Shift while the game starts
+; does the same for one run (safe mode).
+Enabled=true
 ; Name shown to other players. Empty = your Steam name.
 PlayerName=
 ; Terra, Ventus or Aqua (used for the player list until the game reports your character).
@@ -90,8 +97,9 @@ SteamCallbacks=true
 ShowWindow=true
 
 [Research]
-; Records which multiplayer code paths run (logs + object dumps in MirageNet\research). Harmless; helps development.
-Enabled=true
+; Development only: records which multiplayer code paths run, with logs and memory dumps of game objects in
+; MirageNet\research. Leave it off unless you are helping with reverse engineering.
+Enabled=false
 
 [Debug]
 VerboseLog=false
@@ -106,11 +114,22 @@ VerboseLog=false
             Directory.CreateDirectory(Folder);
             Sandbox.Detect();
             Log.Init(Path.Combine(Folder, "logs"), Sandbox.IsTestInstance ? "MirageNet.instance" + Sandbox.Instance : "MirageNet");
+
+            // Safe mode and the kill switch come before anything is hooked. With Shift held, not even the settings
+            // file is touched, so a broken settings file can't stop the game either.
+            bool shiftHeld = Native.ShiftHeld();
+            if (!shiftHeld) Settings = Settings.Load(Path.Combine(Folder, "MirageNet.ini"), DefaultSettings, SettingsVersion, DefaultChanges);
+            string off = SafeModeReason(Settings == null || Settings.GetBool("General.Enabled", true), shiftHeld);
+            if (off != null)
+            {
+                Log.Info("MirageNet " + BuildId + ": " + off + "; nothing else runs (no hooks, network or window)");
+                return;
+            }
+
             Log.Info("MirageNet " + BuildId + " loading into " + Path.GetFileName(exe) + " (CLR " + Environment.Version + ", " +
                      (Environment.Is64BitProcess ? "x64" : "x86") + ")" +
                      (Sandbox.IsTestInstance ? " as TEST INSTANCE " + Sandbox.Instance : ""));
 
-            Settings = Settings.Load(Path.Combine(Folder, "MirageNet.ini"), DefaultSettings, SettingsVersion, DefaultChanges);
             ApplySettings();
 
             if (Sandbox.IsTestInstance)
@@ -149,7 +168,7 @@ VerboseLog=false
                     CodePatch.RemoveAll();
                     Log.Error("Lobby networking unavailable (continuing without it)", ex);
                 }
-                if (Settings.GetBool("Research.Enabled", true))
+                if (Settings.GetBool("Research.Enabled", false))
                 {
                     string researchRoot = Sandbox.IsTestInstance ? Path.Combine(Folder, "instance" + Sandbox.Instance) : Folder;
                     try { Research.Install(researchRoot); }
@@ -167,6 +186,17 @@ VerboseLog=false
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown();
             Log.Info("MirageNet started");
+        }
+
+        /// <summary>
+        /// Why MirageNet should stay off this run, or null to start normally. Shift held at game start is a one-run
+        /// safe mode; [General] Enabled=false turns it off until changed back.
+        /// </summary>
+        public static string SafeModeReason(bool enabled, bool shiftHeld)
+        {
+            if (shiftHeld) return "safe mode (Shift held)";
+            if (!enabled) return "turned off ([General] Enabled=false in MirageNet.ini)";
+            return null;
         }
 
         private static void ApplySettings()

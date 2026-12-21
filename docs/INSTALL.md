@@ -83,4 +83,8 @@ your settings and logs.
   later) or a config that isn't MirageNet's is never deleted; remove it by hand if you're sure.
 * **Windows blocked the download**: right-click the ZIP > Properties > Unblock, then extract it again.
 * **Nothing happens in game**: check `<game>\MirageNet\logs\MirageNet.log`. Its first line shows the build id,
-  and a "Game build check" line (or an "unsupported executable" warning) follows.
+  and a "Game build check" line (or an "unsupported executable" warning) follows. A "safe mode (Shift held)" or
+  "turned off" line means MirageNet was switched off for that run (see below).
+* **The game misbehaves and you want to rule MirageNet out**: hold **Shift** while the game starts. MirageNet then
+  logs one line and does nothing else for that run (no hooks, networking or window). `Enabled=false` under
+  `[General]` in `MirageNet\MirageNet.ini` does the same on every start, until you set it back to `true`.

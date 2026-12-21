@@ -68,6 +68,8 @@ game file is modified, so Steam's "Verify integrity" won't flag anything.
   host must forward that UDP port.
 * Settings: `<game>\MirageNet\MirageNet.ini` (every key is described in [docs/SETTINGS.md](docs/SETTINGS.md); the
   Mirage Link window saves your name and character there). Logs: `<game>\MirageNet\logs\`.
+* **Safe mode:** hold **Shift** while the game starts and MirageNet stays off for that run (no hooks, networking or
+  window). `Enabled=false` under `[General]` in `MirageNet.ini` turns it off until you change it back.
 * Testing with two game copies on one PC (`launch-instance2.cmd`) and the experimental online Mirage Arena lobby are
   described in [docs/TESTING.md](docs/TESTING.md).
 

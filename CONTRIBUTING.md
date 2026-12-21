@@ -61,8 +61,8 @@ Include:
 
 * `tools/re/`: Python + capstone scripts for the PC executable (see `tools/re/README.md`).
 * `tools/re/psp/`: the same for the PSP original, plus Ghidra helper scripts.
-* MirageNet's research mode logs which multiplayer classes run and records their objects; see
-  `src/Game/Research.cs`.
+* MirageNet's research mode logs which multiplayer classes run and records their objects; it is off by default,
+  `[Research] Enabled=true` in `MirageNet.ini` turns it on. See `src/Game/Research.cs`.
 * Record findings in `docs/RE-NOTES.md`, and update `docs/ROADMAP.md` when a milestone moves.
 
 ## Pull requests

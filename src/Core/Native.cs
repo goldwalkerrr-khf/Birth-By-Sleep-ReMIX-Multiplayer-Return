@@ -34,6 +34,18 @@ namespace MirageNet.Core
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
 
+        public const int VK_SHIFT = 0x10;
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int virtualKey);
+
+        /// <summary>True while either Shift key is down (safe-mode check at game start).</summary>
+        public static bool ShiftHeld()
+        {
+            try { return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0; }
+            catch { return false; }
+        }
+
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte* buffer, UIntPtr size, out UIntPtr read);
 

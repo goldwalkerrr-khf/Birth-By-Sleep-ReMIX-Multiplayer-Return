@@ -12,13 +12,24 @@ When a new MirageNet version adds settings, they are added to your file with the
 section, and nothing you set is changed. When a version changes a default, a setting still at the old default (one you
 never changed) moves to the new one, and the log says which setting moved; a value you chose is kept.
 
+## Safe mode and turning MirageNet off
+
+* **Hold Shift while the game starts** (until the title screen appears is plenty): MirageNet loads, writes one line
+  to its log (`safe mode (Shift held)`) and does nothing else for that run: no game hooks, no networking, no Mirage
+  Link window, and the settings file isn't touched. Use it when the game misbehaves and you want to rule MirageNet out.
+* **`Enabled=false`** in `[General]` does the same on every start, until you set it back to `true`. The log says
+  `turned off ([General] Enabled=false in MirageNet.ini)`.
+
+## Every setting
+
 ```ini
 [General]
+Enabled=true         ; false = MirageNet stays off (no hooks, networking or window); Shift at start = once
 PlayerName=          ; name shown to other players; empty = your Steam name
 Character=Ventus     ; Terra, Ventus or Aqua (for the player list until the game reports your character)
 FilterText=true      ; show other players' names, chat and lobby names as *** when they contain rude words or links
                      ; (your own text is never changed on your screen); false = show everything as sent
-settings_version=1   ; the settings layout the file was last updated for; MirageNet keeps it current, don't edit it
+settings_version=2   ; the settings layout the file was last updated for; MirageNet keeps it current, don't edit it
 
 [Network]
 LanPort=47821        ; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet)
@@ -31,7 +42,8 @@ SteamCallbacks=true  ; receive Steam invites while the game is running
 ShowWindow=true      ; show the Mirage Link window at startup (Ctrl+F12 toggles it at any time)
 
 [Research]
-Enabled=true         ; records which multiplayer code paths run (logs and object dumps in MirageNet\research)
+Enabled=false        ; development only: logs which multiplayer code paths run and writes memory dumps of game
+                     ; objects to MirageNet\research; leave it off unless you help with reverse engineering
 
 [Debug]
 VerboseLog=false     ; more detail in the log
@@ -39,3 +51,12 @@ VerboseLog=false     ; more detail in the log
 
 The comments in the real file sit on the line above each setting; they are shown on the same line here only to keep
 this page short.
+
+## Defaults that changed
+
+| settings_version | Setting | Old default | New default |
+|---|---|---|---|
+| 2 | `[Research] Enabled` | `true` | `false` (memory dumps are for development runs only) |
+
+A file from before the change that still has the old default moves to the new one; a value you set yourself after the
+change is kept.
