@@ -48,7 +48,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 
 Clone or download this repository anywhere, then double-click:
 
-* `install.cmd`: builds MirageNet if needed, finds the game through your Steam libraries, and adds two files next to
+* `install.cmd`: builds MirageNet from the current sources, finds the game through your Steam libraries, and adds two files next to
   the game exe (`MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config`).
 * `uninstall.cmd`: removes those two files.
 
