@@ -12,6 +12,7 @@ Code reviews are requested automatically from the people in [.github/CODEOWNERS]
 
 ## Contributors
 
+* [@goldwalkerrr-khf](https://github.com/goldwalkerrr-khf)
 * [@undecuple](https://github.com/undecuple)
 
 To be listed, add your GitHub handle to the list above in your pull request (or ask in it and a maintainer will).
