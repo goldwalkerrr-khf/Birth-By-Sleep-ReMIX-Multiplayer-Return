@@ -100,6 +100,20 @@ internal static class NetTests
         Add("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);
         Add("Fuzz: session guest handlers through the transport", FuzzTests.SessionGuestFuzz);
         Add("Fuzz: UDP ACK decoder (round trips, random and damaged input)", FuzzTests.AckFuzz);
+        Add("Fuzz: UdpCrypto challenge decoder (both modes)", FuzzTests.ChallengeFuzz);
+        Add("Fuzz: UdpCrypto proof decoder (both modes)", FuzzTests.ProofFuzz);
+        Add("Fuzz: UdpCrypto host proof and record decoders", FuzzTests.RecordFuzz);
+        Add("UdpCrypto: RFC 5054 SRP-6a vectors and the 2048-bit group", UdpCryptoTests.SrpRfc5054Vectors);
+        Add("UdpCrypto: RFC 5869 HKDF-SHA256 vectors", UdpCryptoTests.HkdfRfc5869Vectors);
+        Add("UdpCrypto: RFC 7748 X25519 vector", UdpCryptoTests.X25519Rfc7748Vector);
+        Add("UdpCrypto: AES-256-GCM known answers", UdpCryptoTests.AesGcmKnownAnswers);
+        Add("UdpCrypto: password handshake (right, wrong, missing, downgrade)", UdpCryptoTests.PasswordHandshake);
+        Add("UdpCrypto: no-password handshake is encrypted, not verified", UdpCryptoTests.NoPasswordHandshake);
+        Add("UdpCrypto: proofs and keys are bound to the transcript", UdpCryptoTests.TranscriptBinding);
+        Add("UdpCrypto: replayed, reflected and changed records are dropped", UdpCryptoTests.RecordTamperAndReplay);
+        Add("UdpCrypto: record nonces, packet numbers and the 2^48 limit", UdpCryptoTests.RecordNonces);
+        Add("UdpCrypto: replay window rules", UdpCryptoTests.ReplayWindowRules);
+        Add("UdpCrypto: constant-time compare, OS random, transcript framing", UdpCryptoTests.Helpers);
 
         bool list = false;
         string filter = null;

@@ -12,7 +12,12 @@ discovery, player sync, rejoin and packed lobby buffers, the settings file (savi
 older versions, safe mode), the native hook and code-patch machinery executed for real, and the third-party
 library (`DependencyTests`: `BouncyCastle.Cryptography.dll` is the pinned file next to `MirageNet.dll` and loads
 from there, the fallback resolver answers only its exact name and public key token, and the runtime hash check
-refuses other bytes). Add tests there for anything that can be tested without the game.
+refuses other bytes), and the LAN and direct-IP cryptography (`UdpCryptoTests`: the published vectors for the
+BouncyCastle parts it uses (RFC 5054 SRP-6a, RFC 5869 HKDF-SHA256, RFC 7748 X25519, the GCM specification's AES-256
+cases); the password handshake with a right, wrong and missing password and the refused downgrade to a host without
+one; the no-password handshake marked "not verified"; proofs and keys bound to the transcript; replayed, reflected,
+changed and truncated records dropped; the nonce layout, packet numbers and the 2^48 limit; the replay window
+against a model). Add tests there for anything that can be tested without the game.
 
 ### Running some of the tests
 
@@ -68,7 +73,11 @@ input:
 * `WireReader`: random read sequences over random byte arrays and cut-off valid messages;
 * `SlotCodec.TryDecode`: random bytes and damaged packed buffers (anything that decodes must also re-encode exactly);
 * the session's host and guest message handlers, fed through a fake transport's `Received` event, with random bytes,
-  random bytes after a real message type, and damaged valid messages, on random channels and connections.
+  random bytes after a real message type, and damaged valid messages, on random channels and connections;
+* the crypto decoders (fewer cases where a password handshake costs two 2048-bit exponentiations): the guest's
+  challenge decoder in both modes, the host's proof decoder (a damaged password proof of the right length must
+  count as a wrong password, never as a success), the host proof check and `SecureChannel.Open` (nothing damaged is
+  ever accepted, and the channel still works afterwards).
 
 Only the documented `WireException` may escape, and afterwards each session must still handle an ordinary chat
 message. A guest that the host rejects or closes, or that gets a WELCOME with an invalid slot, may close; the test

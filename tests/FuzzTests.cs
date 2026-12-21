@@ -5,13 +5,16 @@ using MirageNet.Net;
 
 /// <summary>
 /// Deterministic fuzzing of everything that reads bytes from the network: WireReader, the session's host and guest
-/// message handlers (fed through a fake transport's Received event), SlotCodec.TryDecode and the UDP ACK decoder. Every case is built from
+/// message handlers (fed through a fake transport's Received event), SlotCodec.TryDecode, the UDP ACK decoder and the
+/// UdpCrypto decoders (challenge, proof, host proof, records). Every case is built from
 /// its own Random(Seed + case), so a failure names the seed and case and can be replayed alone.
 /// </summary>
 internal static class FuzzTests
 {
     public const int Seed = 20261221;
     private const int WireCases = 5000, SessionCases = 5000, SlotCases = 5000, AckCases = 5000;
+    // Handshake cases with a password cost up to two 2048-bit exponentiations each, so there are fewer of them.
+    private const int SrpCases = 150, X25519Cases = 1500, RecordCases = 5000;
 
     private static void Check(bool condition, string message)
     {
@@ -461,5 +464,126 @@ internal static class FuzzTests
                 throw Failure("ACK", i, data, 0, data.Length, ex);
             }
         }
+    }
+
+    private static readonly byte[] FuzzMsg1 = { (byte)'M', (byte)'N', 2, 1, 0, 0, 0, 0 };
+    private static readonly byte[] FuzzMsg2 = { (byte)'M', (byte)'N', 2, 10, 0, 0, 0, 0 };
+
+    /// <summary>
+    /// The guest's challenge decoder (GuestHandshake.OnChallenge) on damaged and random challenges, for both modes:
+    /// it returns an error or a proof and never throws.
+    /// </summary>
+    public static void ChallengeFuzz()
+    {
+        var hostPw = new HostHandshake(HostCredentials.For("pw"), new byte[UdpCrypto.RandLen]);
+        var hostNone = new HostHandshake(HostCredentials.For(null), new byte[UdpCrypto.RandLen]);
+        for (int i = 0; i < SrpCases + X25519Cases; i++)
+        {
+            var rng = new Random(Seed + 50000 + i);
+            bool srp = i < SrpCases;
+            byte[] valid = srp ? hostPw.ChallengeBody : hostNone.ChallengeBody;
+            byte[] data = rng.Next(3) == 0 ? RandomBytes(rng, 400) : Mutate(rng, valid);
+            if (rng.Next(4) == 0 && data.Length > 0) data[0] = (byte)rng.Next(4);   // other mode bytes too
+            var guest = new GuestHandshake(srp ? "pw" : null);
+            try
+            {
+                byte[] proof;
+                string err = guest.OnChallenge(FuzzMsg1, data, data, 0, data.Length, out proof);
+                Check((err == null) == (proof != null), "error and proof both set or both missing");
+            }
+            catch (Exception ex)
+            {
+                throw Failure("challenge", i, data, 0, data.Length, ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The host's proof decoder (HostHandshake.OnProof) on damaged and random proofs: never Ok, never throws, and a
+    /// damaged password proof of the right length counts as a wrong password.
+    /// </summary>
+    public static void ProofFuzz()
+    {
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool srp = pass == 0;
+            string pw = srp ? "pw" : null;
+            var guest = new GuestHandshake(pw);
+            var host = new HostHandshake(HostCredentials.For(pw), guest.Crand);
+            byte[] msg2 = host.ChallengeBody;
+            byte[] valid;
+            Check(guest.OnChallenge(FuzzMsg1, msg2, msg2, 0, msg2.Length, out valid) == null, "no valid proof to start from");
+            int cases = srp ? SrpCases : X25519Cases;
+            for (int i = 0; i < cases; i++)
+            {
+                var rng = new Random(Seed + 60000 + pass * 10000 + i);
+                byte[] data = rng.Next(3) == 0 ? RandomBytes(rng, 400) : Mutate(rng, valid);
+                if (data.Length == valid.Length && UdpCrypto.FixedTimeEquals(data, valid)) continue;
+                try
+                {
+                    byte[] accept;
+                    SecureChannel ch;
+                    ProofResult r = host.OnProof(FuzzMsg1, msg2, data, 0, data.Length, out accept, out ch);
+                    Check(r != ProofResult.Ok && accept == null && ch == null, "a damaged proof was accepted (" + r + ")");
+                    if (srp && data.Length == valid.Length) Check(r == ProofResult.WrongPassword, "counted as " + r);
+                }
+                catch (Exception ex)
+                {
+                    throw Failure(srp ? "password proof" : "X25519 proof", i, data, 0, data.Length, ex);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The guest's host-proof check (GuestHandshake.OnAccept) and the record decoder (SecureChannel.Open) on damaged
+    /// and random input: nothing damaged is ever accepted, nothing throws, and the channel still works afterwards.
+    /// </summary>
+    public static void RecordFuzz()
+    {
+        var guest = new GuestHandshake("pw");
+        var host = new HostHandshake(HostCredentials.For("pw"), guest.Crand);
+        byte[] msg2 = host.ChallengeBody, proof, accept;
+        guest.OnChallenge(FuzzMsg1, msg2, msg2, 0, msg2.Length, out proof);
+        SecureChannel hostCh, guestCh;
+        Check(host.OnProof(FuzzMsg1, msg2, proof, 0, proof.Length, out accept, out hostCh) == ProofResult.Ok, "handshake");
+        for (int i = 0; i < 2000; i++)
+        {
+            var rng = new Random(Seed + 80000 + i);
+            byte[] data = rng.Next(3) == 0 ? RandomBytes(rng, 64) : Mutate(rng, accept);
+            if (data.Length == accept.Length && UdpCrypto.FixedTimeEquals(data, accept)) continue;
+            try
+            {
+                Check(guest.OnAccept(data, 0, data.Length) == null, "a damaged host proof was accepted");
+            }
+            catch (Exception ex)
+            {
+                throw Failure("host proof", i, data, 0, data.Length, ex);
+            }
+        }
+        guestCh = guest.OnAccept(accept, 0, accept.Length);
+        Check(guestCh != null, "the real host proof after the fuzzing");
+
+        byte[] header = { (byte)'M', (byte)'N', 2, 3, 1, 0, 0, 0 };
+        for (int i = 0; i < RecordCases; i++)
+        {
+            var rng = new Random(Seed + 90000 + i);
+            byte[] payload = RandomBytes(rng, 200);
+            byte[] valid = guestCh.Seal(header, payload, 0, payload.Length);
+            byte[] data = rng.Next(3) == 0 ? RandomBytes(rng, 260) : Mutate(rng, valid);
+            bool same = data.Length == valid.Length && UdpCrypto.FixedTimeEquals(data, valid);
+            try
+            {
+                byte[] got = hostCh.Open(data, data.Length);
+                if (!same) Check(got == null, "a damaged record was accepted");
+            }
+            catch (Exception ex)
+            {
+                throw Failure("record", i, data, 0, data.Length, ex);
+            }
+        }
+        byte[] last = guestCh.Seal(header, new byte[] { 9 }, 0, 1);
+        byte[] back = hostCh.Open(last, last.Length);
+        Check(back != null && back.Length == 1 && back[0] == 9, "the channel works after the fuzzing");
     }
 }
