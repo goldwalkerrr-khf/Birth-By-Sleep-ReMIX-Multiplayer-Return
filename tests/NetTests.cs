@@ -10,69 +10,114 @@ using MirageNet.Net;
 /// <summary>
 /// Standalone tests for the MirageNet network stack (no game needed). Runs everything over loopback UDP,
 /// including simulated packet loss. Exit code 0 = all passed.
+///   MirageNet.Tests.exe            run every test
+///   MirageNet.Tests.exe Session    run only tests whose name contains "Session" (case ignored)
+///   MirageNet.Tests.exe --list     print the test names (with a filter: the matching ones)
 /// </summary>
 internal static class NetTests
 {
     private static int _failures;
     private static int _passed;
+    private static readonly List<KeyValuePair<string, Action>> Tests = new List<KeyValuePair<string, Action>>();
+    private static readonly List<KeyValuePair<string, long>> Timings = new List<KeyValuePair<string, long>>();
 
-    private static int Main()
+    private static void Add(string name, Action test)
     {
-        Run("Wire format round trip", WireRoundTrip);
-        Run("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
-        Run("UDP unreliable channel drops stale packets", UdpUnreliable);
-        Run("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
-        Run("Session: wrong password and full session are rejected", SessionRejects);
-        Run("Session: a different MirageNet build is rejected", SessionBuildMismatch);
-        Run("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
-        Run("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
-        Run("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
-        Run("UDP: connections that never send HELLO are dropped and free the cap", SessionHandshakeDeadline);
-        Run("Session: a guest closes on a WELCOME with an invalid slot or player count", SessionWelcomeOutOfRange);
-        Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
-        Run("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
-        Run("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
-        Run("Session survives 10% packet loss while 3 players exchange state", () => WithLossSeed(SessionUnderLoss));
-        Run("LAN discovery datagrams over loopback", Discovery);
-        Run("Join check: protocol, game version and MirageNet build each give a reason", JoinCheckReasons);
-        Run("LAN discovery shows a different MirageNet build as not joinable", DiscoveryShowsBuild);
-        Run("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
-        Run("Native: import-slot hook routes through managed code and back", NativeTests.ImportSlotHook);
-        Run("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
-        Run("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
-        Run("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
-        Run("Logs keep player names, chat and Steam IDs out (3-player loopback session)", LogPrivacy);
-        Run("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
-        Run("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
-        Run("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
-        Run("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
-        Run("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
-        Run("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);
-        Run("No rejoin after a failed first join", RejoinTests.ErrorsBeforeOnlineAreNotRejoined);
-        Run("Despawn guard stops a spawn/kill loop and lets real leaves through", RejoinTests.DespawnGuardStopsLoops);
-        Run("Despawn guard: spaced-out despawns always pass", RejoinTests.DespawnGuardAllowsNormalLeaves);
-        Run("Packed buffers: exact round trips (dense, sparse, edges)", SlotCodecTests.RoundTrips);
-        Run("Packed buffers: a lobby buffer is less than half size", SlotCodecTests.LobbyBufferIsSmall);
-        Run("Packed buffers: malformed input is rejected", SlotCodecTests.RejectsBadInput);
-        Run("Steam lobby: leaving cancels a pending create or join", SteamLobbyTests.LeaveCancelsPendingCalls);
-        Run("Steam lobby: refreshing the list keeps a pending create or join", SteamLobbyTests.RefreshKeepsPendingCalls);
-        Run("Word filter: links", WordFilterTests.Links);
-        Run("Word filter: leetspeak and spaced letters", WordFilterTests.Disguised);
-        Run("Word filter: innocent words that contain listed ones pass (Scunthorpe)", WordFilterTests.Scunthorpe);
-        Run("Word filter: empty and very long input", WordFilterTests.EmptyAndLong);
-        Run("Steam lobby: the list marks lobbies of other builds as not joinable", SteamLobbyTests.ListShowsWhichLobbiesCanBeJoined);
-        Run("Settings: save and load round trip (name, character, LAN port, max players)", SettingsTests.RoundTrip);
-        Run("Settings: saving keeps the player's comments and other lines", SettingsTests.SaveKeepsComments);
-        Run("Settings: changes are saved once, after a short delay", SettingsTests.SaveSoonIsDebounced);
-        Run("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
-        Run("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
-        Run("Settings: version compare", SettingsTests.VersionCompare);
-        Run("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
-        Run("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
-        Run("Fuzz: WireReader with random and truncated input", FuzzTests.WireReaderFuzz);
-        Run("Fuzz: SlotCodec.TryDecode with random and corrupted input", FuzzTests.SlotCodecFuzz);
-        Run("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);
-        Run("Fuzz: session guest handlers through the transport", FuzzTests.SessionGuestFuzz);
+        Tests.Add(new KeyValuePair<string, Action>(name, test));
+    }
+
+    private static int Main(string[] args)
+    {
+        Add("Wire format round trip", WireRoundTrip);
+        Add("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
+        Add("UDP unreliable channel drops stale packets", UdpUnreliable);
+        Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
+        Add("Session: wrong password and full session are rejected", SessionRejects);
+        Add("Session: a different MirageNet build is rejected", SessionBuildMismatch);
+        Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
+        Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
+        Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
+        Add("UDP: connections that never send HELLO are dropped and free the cap", SessionHandshakeDeadline);
+        Add("Session: a guest closes on a WELCOME with an invalid slot or player count", SessionWelcomeOutOfRange);
+        Add("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
+        Add("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
+        Add("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
+        Add("Session survives 10% packet loss while 3 players exchange state", () => WithLossSeed(SessionUnderLoss));
+        Add("LAN discovery datagrams over loopback", Discovery);
+        Add("Join check: protocol, game version and MirageNet build each give a reason", JoinCheckReasons);
+        Add("LAN discovery shows a different MirageNet build as not joinable", DiscoveryShowsBuild);
+        Add("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
+        Add("Native: import-slot hook routes through managed code and back", NativeTests.ImportSlotHook);
+        Add("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
+        Add("Native: verified code patch with a cave, refusal on wrong bytes, and restore", NativeTests.CodePatchRoundTrip);
+        Add("Logs mask public IP addresses but keep LAN/loopback", LogRedaction);
+        Add("Logs keep player names, chat and Steam IDs out (3-player loopback session)", LogPrivacy);
+        Add("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
+        Add("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
+        Add("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
+        Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
+        Add("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
+        Add("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);
+        Add("No rejoin after a failed first join", RejoinTests.ErrorsBeforeOnlineAreNotRejoined);
+        Add("Despawn guard stops a spawn/kill loop and lets real leaves through", RejoinTests.DespawnGuardStopsLoops);
+        Add("Despawn guard: spaced-out despawns always pass", RejoinTests.DespawnGuardAllowsNormalLeaves);
+        Add("Packed buffers: exact round trips (dense, sparse, edges)", SlotCodecTests.RoundTrips);
+        Add("Packed buffers: a lobby buffer is less than half size", SlotCodecTests.LobbyBufferIsSmall);
+        Add("Packed buffers: malformed input is rejected", SlotCodecTests.RejectsBadInput);
+        Add("Steam lobby: leaving cancels a pending create or join", SteamLobbyTests.LeaveCancelsPendingCalls);
+        Add("Steam lobby: refreshing the list keeps a pending create or join", SteamLobbyTests.RefreshKeepsPendingCalls);
+        Add("Word filter: links", WordFilterTests.Links);
+        Add("Word filter: leetspeak and spaced letters", WordFilterTests.Disguised);
+        Add("Word filter: innocent words that contain listed ones pass (Scunthorpe)", WordFilterTests.Scunthorpe);
+        Add("Word filter: empty and very long input", WordFilterTests.EmptyAndLong);
+        Add("Steam lobby: the list marks lobbies of other builds as not joinable", SteamLobbyTests.ListShowsWhichLobbiesCanBeJoined);
+        Add("Settings: save and load round trip (name, character, LAN port, max players)", SettingsTests.RoundTrip);
+        Add("Settings: saving keeps the player's comments and other lines", SettingsTests.SaveKeepsComments);
+        Add("Settings: changes are saved once, after a short delay", SettingsTests.SaveSoonIsDebounced);
+        Add("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
+        Add("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
+        Add("Settings: version compare", SettingsTests.VersionCompare);
+        Add("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
+        Add("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
+        Add("Fuzz: WireReader with random and truncated input", FuzzTests.WireReaderFuzz);
+        Add("Fuzz: SlotCodec.TryDecode with random and corrupted input", FuzzTests.SlotCodecFuzz);
+        Add("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);
+        Add("Fuzz: session guest handlers through the transport", FuzzTests.SessionGuestFuzz);
+
+        bool list = false;
+        string filter = null;
+        foreach (string arg in args)
+        {
+            if (arg == "--list") list = true;
+            else if (arg.StartsWith("--") || filter != null)
+            {
+                Console.WriteLine("usage: MirageNet.Tests.exe [--list] [name filter]");
+                return 1;
+            }
+            else filter = arg;
+        }
+        var selected = new List<KeyValuePair<string, Action>>();
+        foreach (KeyValuePair<string, Action> t in Tests)
+        {
+            if (filter == null || t.Key.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0) selected.Add(t);
+        }
+        if (list)
+        {
+            foreach (KeyValuePair<string, Action> t in selected) Console.WriteLine(t.Key);
+            return 0;
+        }
+        if (selected.Count == 0)
+        {
+            Console.WriteLine("No test name contains \"" + filter + "\" (--list shows the names).");
+            return 1;
+        }
+
+        foreach (KeyValuePair<string, Action> t in selected) Run(t.Key, t.Value);
+        Console.WriteLine();
+        Timings.Sort((a, b) => b.Value.CompareTo(a.Value));
+        Console.WriteLine("Slowest tests:");
+        for (int i = 0; i < Timings.Count && i < 5; i++)
+            Console.WriteLine(string.Format("  {0,7} ms  {1}", Timings[i].Value, Timings[i].Key));
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
@@ -98,6 +143,7 @@ internal static class NetTests
         }
         finally
         {
+            Timings.Add(new KeyValuePair<string, long>(name, sw.ElapsedMilliseconds));
             UdpTransport.TestDropRate = 0;
             UdpTransport.TestDropSeed = null;
             Session.SilenceTimeoutMs = 12000;
