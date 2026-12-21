@@ -5,13 +5,13 @@ using MirageNet.Net;
 
 /// <summary>
 /// Deterministic fuzzing of everything that reads bytes from the network: WireReader, the session's host and guest
-/// message handlers (fed through a fake transport's Received event) and SlotCodec.TryDecode. Every case is built from
+/// message handlers (fed through a fake transport's Received event), SlotCodec.TryDecode and the UDP ACK decoder. Every case is built from
 /// its own Random(Seed + case), so a failure names the seed and case and can be replayed alone.
 /// </summary>
 internal static class FuzzTests
 {
     public const int Seed = 20261221;
-    private const int WireCases = 5000, SessionCases = 5000, SlotCases = 5000;
+    private const int WireCases = 5000, SessionCases = 5000, SlotCases = 5000, AckCases = 5000;
 
     private static void Check(bool condition, string message)
     {
@@ -389,5 +389,77 @@ internal static class FuzzTests
         guest.SendChat("reply");
         Check(chats.Contains("after fuzz"), "the guest no longer handles chat after the fuzz run");
         Check(restarts > 0, "no case exercised a reject or close");
+    }
+
+    // ------------------------------------------------------------------ UDP ACK
+
+    /// <summary>
+    /// Each case writes an ACK for a random set of held sequence numbers (some past the window) and checks the round
+    /// trip, including that the first three fields read alone (as a build without the bitmap reads them) are intact.
+    /// Then random or damaged bytes go through the decoder: only WireException may escape, and a decoded ACK never
+    /// claims anything outside the window.
+    /// </summary>
+    public static void AckFuzz()
+    {
+        const int window = 512; // UdpTransport's receive window
+        var ack = new UdpTransport.Ack();
+        var scratch = new byte[UdpTransport.Ack.MaxExtraBytes];
+        for (int i = 0; i < AckCases; i++)
+        {
+            var rng = new Random(Seed + i);
+            ushort next = (ushort)rng.Next(65536);
+            var held = new HashSet<ushort>();
+            int n = rng.Next(4) == 0 ? rng.Next(4) : rng.Next(600);
+            int spread = rng.Next(2) == 0 ? 40 : 560;
+            for (int k = 0; k < n; k++) held.Add((ushort)(next + 1 + rng.Next(spread)));
+            var w = new WireWriter(16);
+            byte channel = (byte)rng.Next(3);
+            UdpTransport.Ack.Write(w, channel, next, held, scratch);
+            byte[] valid = w.ToArray();
+            try
+            {
+                Check(valid.Length <= 7 + 1 + UdpTransport.Ack.MaxExtraBytes, "ACK of " + valid.Length + " bytes");
+                UdpTransport.Ack.Read(new WireReader(valid, 0, valid.Length), ack);
+                Check(ack.Channel == channel && ack.Next == next, "channel or next changed in the round trip");
+                for (int d = 1; d < window; d++)
+                {
+                    if (ack.Holds(d) != held.Contains((ushort)(next + d))) Check(false, "round trip differs at next + " + d);
+                }
+                var old = new WireReader(valid, 0, valid.Length);
+                Check(old.U8() == channel && old.U16() == next && old.U32() == ack.Mask, "the first three fields changed");
+                UdpTransport.Ack.Read(new WireReader(valid, 0, 7), ack);
+                Check(ack.ExtraLength == 0, "an ACK without the bitmap read as having one");
+            }
+            catch (Exception ex)
+            {
+                throw Failure("ACK round-trip", i, valid, 0, valid.Length, ex);
+            }
+
+            byte[] data = rng.Next(2) == 0 ? Mutate(rng, valid) : RandomBytes(rng, 80);
+            try
+            {
+                UdpTransport.Ack.Read(new WireReader(data, 0, data.Length), ack);
+            }
+            catch (WireException)
+            {
+                continue;
+            }
+            catch (Exception ex)
+            {
+                throw Failure("ACK", i, data, 0, data.Length, ex);
+            }
+            try
+            {
+                Check(ack.ExtraLength >= 0 && ack.ExtraLength <= UdpTransport.Ack.MaxExtraBytes, "bitmap length " + ack.ExtraLength);
+                for (int d = -70000; d < 70000; d += d < -16 || d > window + 16 ? 997 : 1)
+                {
+                    if ((d < 1 || d >= window) && ack.Holds(d)) Check(false, "claims next + " + d + ", outside the window");
+                }
+            }
+            catch (Exception ex)
+            {
+                throw Failure("ACK", i, data, 0, data.Length, ex);
+            }
+        }
     }
 }

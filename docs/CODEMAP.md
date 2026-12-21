@@ -212,6 +212,10 @@ flowchart TD
 - Channels (`Channels` in `Transport.cs`): `Control` 0 (reliable), `State` 1 (unreliable), `Events` 2 (reliable).
 - `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes,
   reliable messages up to 1 MB split into 1100-byte fragments, unreliable payloads up to `MaxUnreliablePayload`.
+  Reliable channels use a 512-sequence window. An ACK (`UdpTransport.Ack`) carries the next expected sequence number,
+  a 32-bit mask and, when the receiver holds more, a bitmap of up to 60 bytes for the rest of the window; builds
+  without the bitmap read only the first part. Resends back off but wait at most 1 s, and reliable data that is not
+  acknowledged within 15 s drops the connection.
   The host's socket also answers LAN discovery as unconnected datagrams (`UnconnectedReceived`).
 - `SteamTransport`: no transport handshake; the host accepts senders that are members of its lobby (`AcceptFrom`).
 - A LAN reply (`LanDiscovery.Reply`) and a Steam lobby's data (`mn_proto`, `mn_build`, `mn_mod`, set in

@@ -81,6 +81,70 @@ namespace MirageNet.Net
             public int SendCount;
         }
 
+        /// <summary>
+        /// An ACK: channel u8, next u16 (the receiver's next expected sequence number), mask u32 (bit i: it holds
+        /// next + 1 + i), then, only when it holds something further ahead, a length u8 (1-60) and that many bitmap
+        /// bytes (bit j of byte k: it holds next + 33 + 8k + j), so one ACK covers the whole window. Builds from before
+        /// the bitmap read the first three fields and ignore the rest, and their ACKs read here as having no bitmap.
+        /// </summary>
+        internal sealed class Ack
+        {
+            public const int MaxExtraBytes = (Window - 33 + 7) / 8;
+
+            public byte Channel;
+            public ushort Next;
+            public uint Mask;
+            public int ExtraLength;
+            public readonly byte[] Extra = new byte[MaxExtraBytes];
+
+            /// <summary>True when the receiver holds next + distance; false outside 1 .. Window - 1.</summary>
+            public bool Holds(int distance)
+            {
+                if (distance >= 1 && distance <= 32) return (Mask & (1u << (distance - 1))) != 0;
+                int bit = distance - 33;
+                if (bit < 0 || distance >= Window || bit >= ExtraLength * 8) return false;
+                return (Extra[bit >> 3] & (1 << (bit & 7))) != 0;
+            }
+
+            /// <summary>Decodes an ACK; throws WireException when it is cut short or its bitmap is too long.</summary>
+            public static void Read(WireReader r, Ack ack)
+            {
+                ack.Channel = r.U8();
+                ack.Next = r.U16();
+                ack.Mask = r.U32();
+                ack.ExtraLength = 0;
+                if (r.Remaining == 0) return; // an older build's ACK
+                int n = r.U8();
+                if (n < 1 || n > MaxExtraBytes) throw new WireException("ACK bitmap length " + n);
+                for (int i = 0; i < n; i++) ack.Extra[i] = r.U8();
+                ack.ExtraLength = n;
+            }
+
+            /// <summary>Encodes an ACK for the sequence numbers held after next; scratch needs MaxExtraBytes.</summary>
+            public static void Write(WireWriter w, byte channel, ushort next, IEnumerable<ushort> held, byte[] scratch)
+            {
+                uint mask = 0;
+                int extra = 0;
+                Array.Clear(scratch, 0, MaxExtraBytes);
+                foreach (ushort seq in held)
+                {
+                    int d = (ushort)(seq - next);
+                    if (d >= 1 && d <= 32)
+                    {
+                        mask |= 1u << (d - 1);
+                    }
+                    else if (d > 32 && d < Window)
+                    {
+                        int bit = d - 33;
+                        scratch[bit >> 3] |= (byte)(1 << (bit & 7));
+                        extra = Math.Max(extra, (bit >> 3) + 1);
+                    }
+                }
+                w.U8(channel).U16(next).U32(mask);
+                if (extra > 0) w.U8((byte)extra).Raw(scratch, 0, extra);
+            }
+        }
+
         private sealed class Sender
         {
             public ushort NextSeq;
@@ -133,6 +197,8 @@ namespace MirageNet.Net
         private readonly Random _dropRandom;
         private readonly byte[] _recvBuffer = new byte[2048];
         private readonly WireWriter _out = new WireWriter(MaxDatagram);
+        private readonly Ack _ack = new Ack();
+        private readonly byte[] _ackScratch = new byte[Ack.MaxExtraBytes];
         private readonly Dictionary<uint, Conn> _byConnId = new Dictionary<uint, Conn>();
         private readonly Dictionary<int, Conn> _byHandle = new Dictionary<int, Conn>();
         private int _nextHandle = 1;
@@ -478,13 +544,8 @@ namespace MirageNet.Net
                 Receiver r = c.Receivers[ch];
                 if (!r.AckPending) continue;
                 r.AckPending = false;
-                uint mask = 0;
-                for (int i = 0; i < 32; i++)
-                {
-                    if (r.OutOfOrder.ContainsKey((ushort)(r.Expected + 1 + i))) mask |= 1u << i;
-                }
                 BeginPacket(TAck, c.ConnId);
-                _out.U8(ch).U16(r.Expected).U32(mask);
+                Ack.Write(_out, ch, r.Expected, r.OutOfOrder.Keys, _ackScratch);
                 Flush(c.Remote);
             }
         }
@@ -709,9 +770,9 @@ namespace MirageNet.Net
 
         private void HandleAck(Conn c, WireReader r)
         {
-            byte channel = r.U8();
-            ushort next = r.U16();
-            uint mask = r.U32();
+            Ack.Read(r, _ack);
+            byte channel = _ack.Channel;
+            ushort next = _ack.Next;
             if (channel >= Channels.Count) return;
             Sender s = c.Senders[channel];
             if (s.InFlight.Count == 0) return;
@@ -720,7 +781,7 @@ namespace MirageNet.Net
             foreach (Segment seg in s.InFlight.Values)
             {
                 int d = (short)(seg.Seq - next);
-                bool isAcked = d < 0 || d >= 1 && d <= 32 && (mask & (1u << (d - 1))) != 0;
+                bool isAcked = d < 0 || _ack.Holds(d);
                 if (!isAcked) continue;
                 acked.Add(seg.Seq);
                 if (seg.SendCount == 1) AddRttSample(c, now - seg.FirstSentMs); // Karn's rule
