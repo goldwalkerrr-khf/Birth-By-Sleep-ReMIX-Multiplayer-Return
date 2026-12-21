@@ -130,6 +130,9 @@ namespace MirageNet.Net
 
         private long Now { get { return _clock.ElapsedMilliseconds; } }
 
+        /// <summary>The password is for LAN / direct-IP only: it is never sent or required over Steam.</summary>
+        private string SessionPassword { get { return _transport is SteamTransport ? "" : _local.Password ?? ""; } }
+
         public int PlayerCount
         {
             get
@@ -400,7 +403,7 @@ namespace MirageNet.Net
             if (proto != ProtocolVersion) { Reject(conn, "MirageNet protocol mismatch (host " + ProtocolVersion + ", you " + proto + "). Install the same MirageNet version."); return; }
             if (build != GameBuild.Fingerprint) { Reject(conn, "different game build. Both players need the same game version and MirageNet version."); return; }
             if (modVersion != _local.BuildId) { Reject(conn, "different MirageNet build (host " + _local.BuildId + ", you " + modVersion + "). Both players need to install the same code."); return; }
-            if (!string.IsNullOrEmpty(_local.Password) && password != _local.Password) { Reject(conn, "wrong session password"); return; }
+            if (SessionPassword.Length > 0 && password != SessionPassword) { Reject(conn, "wrong session password"); return; }
 
             int slot = -1;
             for (int i = 1; i < MaxPlayers; i++)
@@ -531,7 +534,7 @@ namespace MirageNet.Net
         {
             _lastHelloMs = Now;
             Begin(MHello).U16(ProtocolVersion).U32(GameBuild.Fingerprint).Str(_local.BuildId)
-                .Str(Trim(_local.Name, 32)).U8(_local.Character).Str(_local.Password ?? "");
+                .Str(Trim(_local.Name, 32)).U8(_local.Character).Str(SessionPassword);
             SendControl(_hostConnection);
         }
 
