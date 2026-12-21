@@ -60,6 +60,12 @@ internal static class NetTests
         Run("Word filter: innocent words that contain listed ones pass (Scunthorpe)", WordFilterTests.Scunthorpe);
         Run("Word filter: empty and very long input", WordFilterTests.EmptyAndLong);
         Run("Steam lobby: the list marks lobbies of other builds as not joinable", SteamLobbyTests.ListShowsWhichLobbiesCanBeJoined);
+        Run("Settings: save and load round trip (name, character, LAN port, max players)", SettingsTests.RoundTrip);
+        Run("Settings: saving keeps the player's comments and other lines", SettingsTests.SaveKeepsComments);
+        Run("Settings: changes are saved once, after a short delay", SettingsTests.SaveSoonIsDebounced);
+        Run("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
+        Run("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
+        Run("Settings: version compare", SettingsTests.VersionCompare);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"

@@ -155,14 +155,21 @@ namespace MirageNet.UI
             _name.Leave += (s, e) =>
             {
                 string n = _name.Text.Trim();
-                if (n.Length > 0) NetService.Enqueue(() => NetService.Local.Name = n);
+                if (n.Length == 0) return;
+                NetService.Enqueue(() => NetService.Local.Name = n);
+                // Only a name the player typed: the Steam name shown by default stays "empty = Steam name" in the file.
+                if (_nameEdited) Mod.SaveSetting("General.PlayerName", n);
             };
             identity.Controls.Add(_name);
             identity.Controls.Add(MakeLabel("Character"));
             _character.DropDownStyle = ComboBoxStyle.DropDownList;
             _character.Items.AddRange(new object[] { "Terra", "Ventus", "Aqua" });
             _character.SelectedIndex = Math.Max(0, NetService.Local.Character - 1);
-            _character.SelectedIndexChanged += (s, e) => PushSelf();
+            _character.SelectedIndexChanged += (s, e) =>
+            {
+                PushSelf();
+                Mod.SaveSetting("General.Character", ((Character)(_character.SelectedIndex + 1)).ToString());
+            };
             identity.Controls.Add(_character);
             _ready.Text = "Ready";
             _ready.AutoSize = true;

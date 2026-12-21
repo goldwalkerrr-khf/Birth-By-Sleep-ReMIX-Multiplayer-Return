@@ -51,8 +51,18 @@ namespace MirageNet
         public static string Folder { get; private set; }
         public static Settings Settings { get; private set; }
 
+        /// <summary>
+        /// The layout of MirageNet.ini, stamped into it as settings_version. Raise it when a default changes and add
+        /// a row to DefaultChanges, so installs still on the old default move to the new one.
+        /// </summary>
+        public const string SettingsVersion = "1";
+
+        /// <summary>Defaults changed by a settings version; only values the player never changed are moved.</summary>
+        public static readonly DefaultChange[] DefaultChanges = new DefaultChange[0];
+
         private const string DefaultSettings =
-@"; MirageNet settings (Birth by Sleep online multiplayer). Edit while the game is closed.
+@"; MirageNet settings (Birth by Sleep online multiplayer). Edits here take effect at the next game start.
+; The Mirage Link window saves your name and character here as you change them; your comments are kept.
 
 [General]
 ; Name shown to other players. Empty = your Steam name.
@@ -100,7 +110,7 @@ VerboseLog=false
                      (Environment.Is64BitProcess ? "x64" : "x86") + ")" +
                      (Sandbox.IsTestInstance ? " as TEST INSTANCE " + Sandbox.Instance : ""));
 
-            Settings = Settings.Load(Path.Combine(Folder, "MirageNet.ini"), DefaultSettings);
+            Settings = Settings.Load(Path.Combine(Folder, "MirageNet.ini"), DefaultSettings, SettingsVersion, DefaultChanges);
             ApplySettings();
 
             if (Sandbox.IsTestInstance)
@@ -173,6 +183,17 @@ VerboseLog=false
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
         }
 
+        /// <summary>
+        /// Saves a change the player made in the Mirage Link window. The write happens later on a background thread,
+        /// combined with any other changes made meanwhile. Test copies share the real MirageNet.ini, so they don't save.
+        /// </summary>
+        public static void SaveSetting(string key, string value)
+        {
+            if (Settings == null || Sandbox.IsTestInstance) return;
+            Settings.Set(key, value);
+            Settings.SaveSoon();
+        }
+
         public static byte ParseCharacter(string s)
         {
             s = (s ?? "").Trim().ToLowerInvariant();
@@ -186,6 +207,7 @@ VerboseLog=false
             try
             {
                 Log.Info("Game is exiting; shutting MirageNet down");
+                if (Settings != null) Settings.Save(); // anything SaveSoon hasn't written yet
                 NetService.Stop();
             }
             catch
