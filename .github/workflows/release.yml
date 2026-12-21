@@ -2,18 +2,22 @@ name: release
 
 # On a pushed v* tag: check, build and test, then attach MirageNet-<tag>.zip to a DRAFT release.
 # Nothing is published automatically; a maintainer reviews the draft and publishes it by hand.
+# The build job runs the repository's code with a read-only token; only the small release job, which runs no
+# repository code, can write (to create the draft).
 
 on:
   push:
     tags:
       - 'v*'
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  draft-release:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -33,12 +37,30 @@ jobs:
         shell: powershell
         run: .\tools\release\make-package.ps1 -Tag $env:GITHUB_REF_NAME -OutDir "$env:RUNNER_TEMP\dist"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            ${{ runner.temp }}/dist/MirageNet-${{ github.ref_name }}.zip
+            ${{ runner.temp }}/dist/release-notes.md
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+
       - name: Create a draft release with the ZIP
-        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          $dist = "$env:RUNNER_TEMP\dist"
-          $tag = $env:GITHUB_REF_NAME
-          gh release create $tag "$dist\MirageNet-$tag.zip" --repo $env:GITHUB_REPOSITORY --draft --verify-tag --title "MirageNet $tag" --notes-file "$dist\release-notes.md"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release create "$TAG" "dist/MirageNet-$TAG.zip" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "MirageNet $TAG" --notes-file dist/release-notes.md
