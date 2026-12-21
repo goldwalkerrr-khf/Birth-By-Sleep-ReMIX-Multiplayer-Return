@@ -122,7 +122,7 @@ namespace MirageNet.Net
         public string Describe(int connection)
         {
             Peer p;
-            return _byHandle.TryGetValue(connection, out p) ? "steam " + p.SteamId : "steam ?";
+            return _byHandle.TryGetValue(connection, out p) ? "steam peer " + p.Handle : "steam ?"; // goes to logs: no SteamID
         }
 
         private void Remove(Peer p, string reason)
@@ -225,7 +225,7 @@ namespace MirageNet.Net
             if (LobbyId != 0)
             {
                 try { SteamApi.LeaveLobby(LobbyId); } catch { }
-                Log.Info("Left Steam lobby " + LobbyId);
+                Log.Info("Left the Steam lobby");
             }
             LobbyId = 0;
             IsOwner = false;
@@ -250,7 +250,7 @@ namespace MirageNet.Net
                     SteamApi.SetLobbyData(LobbyId, KeyName, _createName ?? "Mirage Arena");
                     SteamApi.SetLobbyData(LobbyId, KeyHost, SteamApi.PersonaName());
                     SteamApi.SetLobbyData(LobbyId, KeyMode, _createMode ?? "Lobby");
-                    Log.Info("Created Steam lobby " + LobbyId);
+                    Log.Info("Created a Steam lobby");
                     var h = Created;
                     if (h != null) h(LobbyId);
                     break;
@@ -300,7 +300,7 @@ namespace MirageNet.Net
                         return;
                     }
                     ulong owner = SteamApi.LobbyOwner(lobby);
-                    Log.Info("Entered Steam lobby " + lobby + " owned by " + owner);
+                    Log.Info("Entered a Steam lobby");
                     var h = Entered;
                     if (h != null) h(lobby, owner);
                     break;
