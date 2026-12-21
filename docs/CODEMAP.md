@@ -49,7 +49,8 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders |
-| `tools/release/` | `make-package.ps1` builds the release ZIP; `INSTALL.txt` goes into it |
+| `tools/test-release.ps1` | Test for the version check and the stable release ZIP, on temporary copies |
+| `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` goes into the ZIP |
 | `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
 | `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README) |
 | `scripts/build.ps1` | Builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
@@ -57,10 +58,12 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder (see diagram e) |
 | `scripts/launch-instance2.ps1` | Starts a second, sandboxed copy of the game for two-player tests |
 | `build.cmd`, `install.cmd`, `uninstall.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
-| `.github/workflows/build.yml` | On push and pull request: check-repo, build and test, install round trip (Windows) |
-| `.github/workflows/release.yml` | On a `v*` tag: the same checks, then a draft release with the ZIP |
-| `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates) |
-| `docs/` | Install, settings and testing guides, reverse-engineering notes, roadmap, this map |
+| `.github/workflows/build.yml` | On push and pull request: check-repo, version check, build and test, install round trip, release tools test (Windows) |
+| `.github/workflows/release.yml` | On a `v*` tag: version check against the tag, the same checks, then an attested draft release with the ZIP (see diagram e) |
+| `.github/release.yml` | Categories for GitHub's generated release notes, protocol changes first |
+| `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates, SHA pins) |
+| `CHANGELOG.md` | The single source of release notes; `Mod.Version` needs a section in it |
+| `docs/` | Install, settings, testing and releasing guides, reverse-engineering notes, roadmap, this map |
 
 ## 2. Diagrams
 
@@ -227,9 +230,16 @@ flowchart TD
     ucmd["uninstall.cmd"] --> ups["scripts/uninstall.ps1"]
     rec -. "read by" .-> ups
     ups --> rm["remove files that are MirageNet's, restore the backup"]
-    tag["push a v* tag"] --> rbuild["release.yml build job, Windows"]
-    rbuild --> rsteps["check-repo, build -Test, test-install, make-package"]
-    rsteps --> draft["draft-release job: draft release with the ZIP"]
+    tag["push a v* tag"] --> rbuild["release.yml build job, Windows, read-only token"]
+    rbuild --> vcheck["check-version: tag is v + Mod.Version, CHANGELOG.md has its section"]
+    changelog["CHANGELOG.md"] -. "section becomes the notes" .-> vcheck
+    vcheck --> rsteps["check-repo, build -Test, test-install, test-release"]
+    rsteps --> pkg["make-package: sorted ZIP dated from the tag commit, SHA256SUMS.txt"]
+    pkg --> rjob["draft-release job, runs no repository code"]
+    rjob --> attest["attest the ZIP's build provenance"]
+    attest --> draft["draft release: changelog section, build id and hash, generated list"]
+    relcfg[".github/release.yml"] -. "categories" .-> draft
+    draft --> publish["a maintainer reviews and publishes by hand"]
 ```
 
 - `install.ps1` refuses an unsupported exe unless `-Force` (the mod then stays passive), and `-WhatIf` lists the
@@ -238,9 +248,10 @@ flowchart TD
   is an assembly named MirageNet) and the config only when it names `MirageNet.Loader`. It keeps the `MirageNet`
   folder (settings, logs, research dumps) unless `-Purge`.
 - The release ZIP (`tools/release/make-package.ps1`) holds the DLL, the config, `install.cmd`, `uninstall.cmd`,
-  `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`. The build
-  job has a read-only token; only the `draft-release` job, which runs no repository code, can write, and it creates
-  a draft that a maintainer publishes by hand.
+  `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`, sorted
+  and all dated with the tag commit's time. The build job has a read-only token; only the `draft-release` job, which
+  runs no repository code, can write: it attests the ZIP (`gh attestation verify` checks it) and creates a draft
+  that a maintainer publishes by hand. The steps are in [RELEASING.md](RELEASING.md).
 
 ## 3. Where to change what
 
@@ -255,7 +266,8 @@ flowchart TD
 | Support a new game build | `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` (`tools/test-install.ps1` checks they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
 | Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Add("description", ...)` in `NetTests.Main`, the only entry point (a filter argument runs a subset; see [TESTING.md](TESTING.md)). Code that reads network bytes also gets cases in `tests/FuzzTests.cs`. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
 | Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. |
-| Change the release | `tools/release/make-package.ps1`, `INSTALL.txt` and `.github/workflows/release.yml`. |
+| Change the release | `tools/release/make-package.ps1`, `check-version.ps1`, `INSTALL.txt`, `.github/workflows/release.yml` and `.github/release.yml`; cover it in `tools/test-release.ps1`, and update [RELEASING.md](RELEASING.md). |
+| Make a release | A `CHANGELOG.md` line under `[Unreleased]` with each change players notice; to release, follow [RELEASING.md](RELEASING.md). |
 
 ## 4. Data and privacy boundaries
 

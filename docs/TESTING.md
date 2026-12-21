@@ -133,10 +133,14 @@ Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/
 ## CI
 
 `.github/workflows/build.yml` runs on every push and pull request (windows-latest): `tools/check-repo.ps1` (no game
-files, no personal data), `scripts\build.ps1 -Test`, then `tools/test-install.ps1`.
+files, no personal data), `tools/release/check-version.ps1` (`Mod.Version` needs a `CHANGELOG.md` section),
+`scripts\build.ps1 -Test`, `tools/test-install.ps1`, then `tools/test-release.ps1`.
 
-`.github/workflows/release.yml` runs on a pushed `v*` tag: the same three steps, then `tools/release/make-package.ps1`
-and a **draft** GitHub release with `MirageNet-<tag>.zip` attached. Nothing is published automatically.
+`.github/workflows/release.yml` runs on a pushed `v*` tag: the version check with the tag, the same steps, then
+`tools/release/make-package.ps1`, a build provenance attestation of the ZIP and a **draft** GitHub release with
+`MirageNet-<tag>.zip` attached. Nothing is published automatically; see [RELEASING.md](RELEASING.md).
+
+Both workflows pin their actions by full commit SHA; Dependabot keeps the pins up to date.
 
 ## Research mode (reverse engineering)
 

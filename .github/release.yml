@@ -1,0 +1,36 @@
+# Categories for GitHub's generated release notes. The release workflow (.github/workflows/release.yml) puts the
+# version's CHANGELOG.md section first, then this list of merged pull requests, sorted by label.
+# Protocol changes come first: every player must update together.
+changelog:
+  exclude:
+    labels:
+      - dependencies
+      - github_actions
+    authors:
+      - dependabot[bot]
+      - github-actions[bot]
+  categories:
+    - title: Protocol changes
+      labels:
+        - protocol-change
+    - title: Security
+      labels:
+        - security
+    - title: New features
+      labels:
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+    - title: Installer
+      labels:
+        - installer
+    - title: Accessibility
+      labels:
+        - accessibility
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other changes
+      labels:
+        - "*"

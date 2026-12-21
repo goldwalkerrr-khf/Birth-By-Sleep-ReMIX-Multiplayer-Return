@@ -1,9 +1,11 @@
 name: release
 
-# On a pushed v* tag: check, build and test, then attach MirageNet-<tag>.zip to a DRAFT release.
-# Nothing is published automatically; a maintainer reviews the draft and publishes it by hand.
-# The build job runs the repository's code with a read-only token; only the small release job, which runs no
-# repository code, can write (to create the draft).
+# On a pushed v* tag: check the version, build and test, then attach MirageNet-<tag>.zip to a DRAFT release.
+# Nothing is published automatically; a maintainer reviews the draft and publishes it by hand (docs/RELEASING.md).
+# The build job runs the repository's code with a read-only token. Only the small release job, which runs no
+# repository code, can write: it attests where the ZIP was built and creates the draft. The draft's notes are the
+# version's CHANGELOG.md section, the ZIP's build id and hash, then GitHub's generated list (.github/release.yml).
+# Actions are pinned by full commit SHA; Dependabot (.github/dependabot.yml) keeps the pins and comments current.
 
 on:
   push:
@@ -12,6 +14,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
@@ -19,7 +25,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version check (tag = v + Mod.Version, with a CHANGELOG.md section)
+        shell: powershell
+        run: .\tools\release\check-version.ps1 -Tag $env:GITHUB_REF_NAME -NotesOut "$env:RUNNER_TEMP\dist\changelog.md"
 
       - name: Repository safety check (no game files, no personal data)
         shell: powershell
@@ -33,16 +45,21 @@ jobs:
         shell: powershell
         run: .\tools\test-install.ps1
 
+      - name: Release tools test (version check, stable ZIP)
+        shell: powershell
+        run: .\tools\test-release.ps1
+
       - name: Make the release ZIP
         shell: powershell
         run: .\tools\release\make-package.ps1 -Tag $env:GITHUB_REF_NAME -OutDir "$env:RUNNER_TEMP\dist"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
           path: |
             ${{ runner.temp }}/dist/MirageNet-${{ github.ref_name }}.zip
             ${{ runner.temp }}/dist/release-notes.md
+            ${{ runner.temp }}/dist/changelog.md
           if-no-files-found: error
 
   draft-release:
@@ -51,16 +68,25 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
           path: dist
+
+      - name: Attest the ZIP's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/MirageNet-${{ github.ref_name }}.zip
 
       - name: Create a draft release with the ZIP
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          notes="$RUNNER_TEMP/notes.md"
+          { cat dist/changelog.md; printf '\n'; cat dist/release-notes.md; } > "$notes"
           gh release create "$TAG" "dist/MirageNet-$TAG.zip" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "MirageNet $TAG" --notes-file dist/release-notes.md
+            --title "MirageNet $TAG" --notes-file "$notes" --generate-notes

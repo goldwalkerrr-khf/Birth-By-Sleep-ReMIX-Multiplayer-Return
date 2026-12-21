@@ -1,5 +1,7 @@
 name: build
 
+# Actions are pinned by full commit SHA; Dependabot (.github/dependabot.yml) keeps the pins and comments current.
+
 on:
   push:
   pull_request:
@@ -12,11 +14,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Repository safety check (no game files, no personal data)
         shell: powershell
         run: .\tools\check-repo.ps1
+
+      - name: Version check (Mod.Version needs a CHANGELOG.md section)
+        shell: powershell
+        run: .\tools\release\check-version.ps1
 
       - name: Build and run the test-suite
         shell: powershell
@@ -25,3 +33,7 @@ jobs:
       - name: Install round-trip test (fake game folder, no game files)
         shell: powershell
         run: .\tools\test-install.ps1
+
+      - name: Release tools test (version check, stable ZIP)
+        shell: powershell
+        run: .\tools\test-release.ps1
