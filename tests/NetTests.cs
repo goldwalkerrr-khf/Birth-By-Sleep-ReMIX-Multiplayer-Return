@@ -30,6 +30,7 @@ internal static class NetTests
     {
         Add("Wire format round trip", WireRoundTrip);
         Add("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
+        Add("UDP: a segment lost 5 times while the retransmit timeout is at its maximum still arrives", UdpRetransmitAtMaxRto);
         Add("UDP unreliable channel drops stale packets", UdpUnreliable);
         Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Add("Session: wrong password and full session are rejected", SessionRejects);
@@ -146,6 +147,8 @@ internal static class NetTests
             Timings.Add(new KeyValuePair<string, long>(name, sw.ElapsedMilliseconds));
             UdpTransport.TestDropRate = 0;
             UdpTransport.TestDropSeed = null;
+            UdpTransport.TestClock = null;
+            UdpTransport.TestDropFilter = null;
             Session.SilenceTimeoutMs = 12000;
             Session.HeartbeatIntervalMs = 1000;
         }
@@ -259,6 +262,9 @@ internal static class NetTests
         string error = null;
         host.Received += (c, ch, data, off, len) => Verify(gotAtHost, sizes, data, off, len, ref error);
         guest.Received += (c, ch, data, off, len) => Verify(gotAtGuest, sizes, data, off, len, ref error);
+        // A dropped connection can never finish the transfer: fail with its reason instead of waiting out the timeout.
+        host.Disconnected += (c, why) => { if (error == null) error = "host side disconnected: " + why; };
+        guest.Disconnected += (c, why) => { if (error == null) error = "guest side disconnected: " + why; };
 
         for (int i = 0; i < count; i++)
         {
@@ -270,6 +276,77 @@ internal static class NetTests
         Check(error == null, error);
         host.Dispose();
         guest.Dispose();
+    }
+
+    /// <summary>
+    /// A busy or slow peer pushes the retransmit timeout to its 1 s ceiling; then one segment is lost five times in a
+    /// row. The link works otherwise, so the message must arrive instead of the connection hitting the 15 s give-up.
+    /// Clock and losses are scripted, so the run is deterministic.
+    /// </summary>
+    private static void UdpRetransmitAtMaxRto()
+    {
+        const byte typeData = 3, typePong = 6; // datagram types (byte 3 of UdpTransport's header)
+        const int dataHeader = 12;             // 8-byte header + channel, flags, seq
+        byte[] lost = Encoding.ASCII.GetBytes("the segment that keeps getting lost");
+        int drops = 0;
+        long now = 0;
+        UdpTransport.TestClock = () => now;
+        UdpTransport.TestDropFilter = (buf, len) =>
+        {
+            if (buf[3] == typePong) return true; // no ping samples: keep the timeout where the ACK sample put it
+            if (buf[3] != typeData || len != dataHeader + lost.Length || drops >= 5) return false;
+            for (int i = 0; i < lost.Length; i++) if (buf[dataHeader + i] != lost[i]) return false;
+            drops++;
+            return true;
+        };
+
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        try
+        {
+            int hostConn = -1, guestConn = -1;
+            string closed = null;
+            var got = new List<string>();
+            host.Connected += c => hostConn = c;
+            guest.Connected += c => guestConn = c;
+            host.Disconnected += (c, why) => closed = "host side: " + why;
+            guest.Disconnected += (c, why) => closed = "guest side: " + why;
+            host.Received += (c, ch, data, off, len) => got.Add(Encoding.ASCII.GetString(data, off, len));
+            Action step = () =>
+            {
+                now += 10;
+                host.Poll();
+                System.Threading.Thread.Sleep(1);
+                guest.Poll();
+                System.Threading.Thread.Sleep(1);
+            };
+
+            guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            for (int i = 0; i < 200 && (hostConn < 0 || guestConn < 0); i++) step();
+            Check(hostConn > 0 && guestConn > 0, "setup: no connection");
+
+            // The host answers 1.5 s late (a long frame): the guest's only RTT sample puts its timeout at the ceiling.
+            byte[] first = Encoding.ASCII.GetBytes("first");
+            guest.Send(guestConn, Channels.Events, Delivery.Reliable, first, 0, first.Length);
+            now += 1500;
+            host.Poll();
+            System.Threading.Thread.Sleep(5);
+            guest.Poll();
+            Check(got.Count == 1 && guest.GetRtt(guestConn) >= 1000, "setup: RTT " + guest.GetRtt(guestConn) + " ms, " + got.Count + " received");
+
+            guest.Send(guestConn, Channels.Events, Delivery.Reliable, lost, 0, lost.Length);
+            long sentAt = now;
+            while (got.Count < 2 && closed == null && now - sentAt < 30000) step();
+            Check(closed == null, "connection dropped after " + drops + " losses, " + (now - sentAt) + " ms after the send (" + closed + ")");
+            Check(drops == 5 && got.Count == 2 && got[1] == Encoding.ASCII.GetString(lost),
+                "segment not delivered (" + drops + " losses, " + got.Count + " received)");
+        }
+        finally
+        {
+            host.Dispose();
+            guest.Dispose();
+        }
     }
 
     private static void Verify(List<int> got, int[] sizes, byte[] data, int off, int len, ref string error)

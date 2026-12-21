@@ -38,6 +38,7 @@ namespace MirageNet.Net
         private const int ConnectTimeoutMs = 8000;
         private const int IdleTimeoutMs = 10000;
         private const int ReliableGiveUpMs = 15000;
+        private const int MaxRetransmitMs = 1000;
         private const int PingIntervalMs = 500;
         private const int SIO_UDP_CONNRESET = -1744830452;
 
@@ -56,6 +57,12 @@ namespace MirageNet.Net
 
         private static int? _testDropSeed;
         private static int _seededTransports;
+
+        /// <summary>Test hook: replaces the clock in milliseconds (null in production), so timing can be scripted.</summary>
+        public static Func<long> TestClock;
+
+        /// <summary>Test hook: returns true to drop an outgoing datagram (buffer, length); null in production.</summary>
+        public static Func<byte[], int, bool> TestDropFilter;
 
         private enum ConnState { Connecting, Connected }
 
@@ -167,7 +174,14 @@ namespace MirageNet.Net
             LocalPort = ((IPEndPoint)_socket.LocalEndPoint).Port;
         }
 
-        private long Now { get { return _clock.ElapsedMilliseconds; } }
+        private long Now
+        {
+            get
+            {
+                Func<long> clock = TestClock;
+                return clock != null ? clock() : _clock.ElapsedMilliseconds;
+            }
+        }
 
         // ------------------------------------------------------------------ public API
 
@@ -348,6 +362,8 @@ namespace MirageNet.Net
         private void Flush(EndPoint remote)
         {
             if (TestDropRate > 0 && _dropRandom.NextDouble() < TestDropRate) return;
+            Func<byte[], int, bool> filter = TestDropFilter;
+            if (filter != null && filter(_out.Buffer, _out.Length)) return;
             try
             {
                 _socket.SendTo(_out.Buffer, 0, _out.Length, SocketFlags.None, remote);
@@ -396,8 +412,12 @@ namespace MirageNet.Net
                             Remove(c, "reliable data could not be delivered (connection lost)");
                             return false;
                         }
+                        // Back off on repeated loss, but never wait more than MaxRetransmitMs between tries: at the
+                        // timeout ceiling an 8x backoff left only 4-5 tries before the give-up, so a few losses in a
+                        // row dropped a working connection.
                         int backoff = Math.Min(8, 1 << Math.Min(3, seg.SendCount - 1));
-                        if (now - seg.LastSentMs >= (long)rto * backoff) Transmit(c, ch, seg);
+                        long wait = Math.Min((long)rto * backoff, MaxRetransmitMs);
+                        if (now - seg.LastSentMs >= wait) Transmit(c, ch, seg);
                     }
                 }
                 while (s.Backlog.Count > 0 && s.InFlight.Count < Window)
