@@ -8,6 +8,9 @@
 # Build output
 bin/
 obj/
+# Third-party packages scripts\build.ps1 downloads (pinned by SHA-256; never committed)
+deps/
+*.nupkg
 *.dll
 *.exe
 *.pdb

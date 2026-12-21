@@ -15,8 +15,11 @@ $scripts = Join-Path $repo 'scripts'
 $exeName = $script:GameExeName
 $configName = "$exeName.config"
 $builtDll = Join-Path (Join-Path $repo 'bin') 'MirageNet.dll'
+$bcName = 'BouncyCastle.Cryptography.dll'
+$builtBc = Join-Path (Join-Path $repo 'bin') $bcName
 $loaderConfig = Join-Path (Join-Path $repo 'loader') $configName
 if (-not (Test-Path -LiteralPath $builtDll)) { throw "bin\MirageNet.dll not found; run scripts\build.ps1 first." }
+if (-not (Test-Path -LiteralPath $builtBc)) { throw "bin\$bcName not found; run scripts\build.ps1 first." }
 
 if (-not $WorkDir) { $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ('miragenet-test-install-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 if (Test-Path -LiteralPath $WorkDir) { throw "The work folder $WorkDir already exists; pass a new one." }
@@ -132,6 +135,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $install = Join-Path (Join-Path $package 'scripts') 'install.ps1'
 $uninstall = Join-Path (Join-Path $package 'scripts') 'uninstall.ps1'
 $dllHash = Get-Sha256 $builtDll
+$bcHash = Get-Sha256 $builtBc
+$bcPin = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'src/Core/Dependencies.cs')), 'BouncyCastleDllSha256\s*=\s*"([0-9a-f]{64})"').Groups[1].Value
 $configHash = Get-Sha256 $loaderConfig
 $foreignConfig = "<?xml version=`"1.0`"?>`r`n<configuration><!-- another mod's settings --></configuration>`r`n"
 
@@ -144,15 +149,28 @@ Case 'the installer checks the same exe build as src/Game/Addresses.cs' {
     Check 'the fake exe reads as the supported build' ($b -and $b.Supported) ''
 }
 
-Case 'the release ZIP holds the two files, the scripts and correct checksums' {
+Case 'the installers pin the same BouncyCastle DLL as src/Core/Dependencies.cs' {
+    Check 'pin found in Dependencies.cs' ($bcPin.Length -eq 64) ''
+    Check 'scripts\common.ps1 has the same pin' ($script:BouncyCastleSha256 -eq $bcPin) "('$($script:BouncyCastleSha256)')"
+    $sh = [System.IO.File]::ReadAllText((Join-Path $scripts 'common.sh'))
+    Check 'scripts/common.sh has the same pin' ($sh -match ("(?m)^BOUNCYCASTLE_SHA256='" + $bcPin + "'")) ''
+    Check 'bin\ holds the pinned DLL' ($bcHash -eq $bcPin) ''
+}
+
+Case 'the release ZIP holds the three files, the licence notice, the scripts and correct checksums' {
     Add-Type -AssemblyName System.IO.Compression
     $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try { $entries = @($z.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $z.Dispose() }
-    $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
+    $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', $bcName, 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
         'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd',
         'scripts/common.sh', 'scripts/install.sh', 'scripts/uninstall.sh') | Sort-Object
     Check 'entries' (($entries -join '|') -eq ($expected -join '|')) ($entries -join ', ')
     Check 'the DLL is the built one' ((Get-Sha256 (Join-Path $package 'MirageNet.dll')) -eq $dllHash) ''
+    Check 'BouncyCastle is the pinned DLL' ((Test-Path -LiteralPath (Join-Path $package $bcName)) -and (Get-Sha256 (Join-Path $package $bcName)) -eq $bcPin) ''
+    if (Test-Path -LiteralPath (Join-Path $package 'THIRD-PARTY-NOTICES.txt')) {
+        $notice = [System.IO.File]::ReadAllText((Join-Path $package 'THIRD-PARTY-NOTICES.txt'))
+        Check 'the notice carries BouncyCastle''s MIT licence and its pin' ($notice -match 'Legion of the Bouncy Castle' -and $notice -match 'MIT' -and $notice.Contains($bcPin)) ''
+    }
     $sums = @(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt') | Where-Object { $_ })
     Check 'SHA256SUMS.txt lists every other file' ($sums.Count -eq $expected.Count - 1) "($($sums.Count))"
     foreach ($line in $sums) {
@@ -179,7 +197,9 @@ Case 'install from a release package, and its install record' {
     $m = Read-Manifest $g
     $files = @($m.files)
     Check 'record format' ($m.format -eq 1) ''
-    Check 'record lists two files' ($files.Count -eq 2) "($($files.Count))"
+    Check 'record lists three files' ($files.Count -eq 3) "($($files.Count))"
+    Check 'BouncyCastle installed' ((Test-Path -LiteralPath (Join-Path $g $bcName)) -and (Get-Sha256 (Join-Path $g $bcName)) -eq $bcPin) ''
+    Check 'record has the BouncyCastle hash' (@($files | Where-Object { $_.path -eq $bcName -and $_.sha256 -eq $bcPin }).Count -eq 1) ''
     Check 'record has the DLL hash' (@($files | Where-Object { $_.path -eq 'MirageNet.dll' -and $_.sha256 -eq $dllHash }).Count -eq 1) ''
     Check 'record has the config hash' (@($files | Where-Object { $_.path -eq $configName -and $_.sha256 -eq $configHash }).Count -eq 1) ''
     $id = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($builtDll).ProductVersion
@@ -198,7 +218,7 @@ Case 'reinstall over itself, then uninstall' {
     $r2 = Run $install @{ GameDir = $g }
     Check 'both installs succeed' (-not $r1.Error -and -not $r2.Error) "$($r1.Error) $($r2.Error)"
     Check 'no backup of our own config' (@(Get-ChildItem -LiteralPath $g -Filter '*.bak-*').Count -eq 0) ''
-    Check 'record still lists two files' (@((Read-Manifest $g).files).Count -eq 2) ''
+    Check 'record still lists three files' (@((Read-Manifest $g).files).Count -eq 3) ''
     $u = Run $uninstall @{ GameDir = $g }
     Check 'uninstall succeeds' (-not $u.Error) $u.Error
     Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
@@ -250,13 +270,13 @@ Case '-WhatIf changes nothing' {
     $before = Snapshot $g
     $r = Run $install @{ GameDir = $g; WhatIf = $true }
     Check 'install -WhatIf succeeds' (-not $r.Error) $r.Error
-    Check 'install -WhatIf lists the changes' ($r.Output -match 'What if: back up' -and $r.Output -match 'What if: add MirageNet.dll') $r.Output
+    Check 'install -WhatIf lists the changes' ($r.Output -match 'What if: back up' -and $r.Output -match 'What if: add MirageNet.dll' -and $r.Output -match ('What if: add ' + [regex]::Escape($bcName))) $r.Output
     Check 'install -WhatIf changed nothing' ((Snapshot $g) -eq $before) ''
     $null = Run $install @{ GameDir = $g }
     $installed = Snapshot $g
     $u = Run $uninstall @{ GameDir = $g; WhatIf = $true; Purge = $true }
     Check 'uninstall -WhatIf succeeds' (-not $u.Error) $u.Error
-    Check 'uninstall -WhatIf lists the changes' ($u.Output -match 'What if: remove MirageNet.dll' -and $u.Output -match 'What if: restore') $u.Output
+    Check 'uninstall -WhatIf lists the changes' ($u.Output -match 'What if: remove MirageNet.dll' -and $u.Output -match ('What if: remove ' + [regex]::Escape($bcName)) -and $u.Output -match 'What if: restore') $u.Output
     Check 'uninstall -WhatIf changed nothing' ((Snapshot $g) -eq $installed) ''
 }
 
@@ -292,24 +312,70 @@ Case 'uninstall keeps a MirageNet.dll that does not match the record' {
     Check 'no "as before" claim' ($u.Output -notmatch 'as it was before') $u.Output
 }
 
+Case 'uninstall keeps a BouncyCastle DLL that does not match the record' {
+    $g = New-Game
+    $null = Run $install @{ GameDir = $g }
+    $bc = Join-Path $g $bcName
+    $s = [System.IO.File]::Open($bc, 'Append'); $s.WriteByte(0); $s.Dispose()
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'BouncyCastle kept' (Test-Path -LiteralPath $bc) ''
+    Check 'MirageNet.dll removed' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll'))) ''
+    Check 'summary names the kept DLL' ($u.Output -match ('Kept:\s+' + [regex]::Escape($bcName))) $u.Output
+    Check 'no "as before" claim' ($u.Output -notmatch 'as it was before') $u.Output
+}
+
+Case 'a BouncyCastle DLL that an older install did not record is kept' {
+    $g = New-Game
+    $null = Run $install @{ GameDir = $g }
+    $manifestFile = Join-Path $g 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.files = @(@($m.files) | Where-Object { $_.path -ne $bcName })
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'BouncyCastle kept' (Test-Path -LiteralPath (Join-Path $g $bcName)) ''
+    Check 'summary names it' ($u.Output -match ('Kept:\s+' + [regex]::Escape($bcName))) $u.Output
+}
+
+Case 'a release package without the pinned BouncyCastle DLL is refused before any change' {
+    $broken = Join-Path $WorkDir 'package-no-bc'
+    New-Item -ItemType Directory $broken | Out-Null
+    Copy-Item -LiteralPath (Join-Path $package 'scripts') (Join-Path $broken 'scripts') -Recurse
+    foreach ($f in @('MirageNet.dll', $configName, 'VERSION.txt')) { Copy-Item -LiteralPath (Join-Path $package $f) (Join-Path $broken $f) }
+    $g = New-Game
+    $before = Snapshot $g
+    $r = Run (Join-Path (Join-Path $broken 'scripts') 'install.ps1') @{ GameDir = $g }
+    Check 'install refused' ($r.Error -match [regex]::Escape($bcName)) $r.Error
+    Check 'nothing changed' ((Snapshot $g) -eq $before) ''
+    [System.IO.File]::WriteAllText((Join-Path $broken $bcName), 'not the pinned file')
+    $r2 = Run (Join-Path (Join-Path $broken 'scripts') 'install.ps1') @{ GameDir = $g }
+    Check 'a wrong file is refused too' ($r2.Error -match 'SHA-256') $r2.Error
+    Check 'still nothing changed' ((Snapshot $g) -eq $before) ''
+}
+
 Case 'uninstall without an install record (manual install)' {
     $g = New-Game
     Copy-Item -LiteralPath $builtDll (Join-Path $g 'MirageNet.dll')
+    Copy-Item -LiteralPath $builtBc (Join-Path $g $bcName)
     Copy-Item -LiteralPath $loaderConfig (Join-Path $g $configName)
     [System.IO.File]::WriteAllText((Join-Path $g "$configName.bak-20240101-000000"), $foreignConfig)
     $u = Run $uninstall @{ GameDir = $g }
     Check 'uninstall succeeds' (-not $u.Error) $u.Error
     Check 'MirageNet assembly removed' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll'))) ''
+    Check 'the pinned BouncyCastle DLL removed' (-not (Test-Path -LiteralPath (Join-Path $g $bcName))) ''
     Check 'loader config removed' (-not (Test-Path -LiteralPath (Join-Path $g $configName))) ''
     Check 'backup not restored without -RestoreBackup, and said so' ((Test-Path -LiteralPath (Join-Path $g "$configName.bak-20240101-000000")) -and $u.Output -match '-RestoreBackup') $u.Output
     $u2 = Run $uninstall @{ GameDir = $g; RestoreBackup = $true }
     Check '-RestoreBackup restores it' (-not $u2.Error -and (Test-Path -LiteralPath (Join-Path $g $configName)) -and -not (Test-Path -LiteralPath (Join-Path $g "$configName.bak-20240101-000000"))) $u2.Error
     $g2 = New-Game
     [System.IO.File]::WriteAllText((Join-Path $g2 'MirageNet.dll'), 'some other file')
+    [System.IO.File]::WriteAllText((Join-Path $g2 $bcName), 'another mod''s copy')
     [System.IO.File]::WriteAllText((Join-Path $g2 $configName), $foreignConfig)
     $u3 = Run $uninstall @{ GameDir = $g2 }
     Check 'a DLL that is not MirageNet is kept' (-not $u3.Error -and (Test-Path -LiteralPath (Join-Path $g2 'MirageNet.dll'))) $u3.Error
     Check 'a foreign config is kept' (Test-Path -LiteralPath (Join-Path $g2 $configName)) ''
+    Check 'a BouncyCastle DLL that is not the pinned one is kept' (Test-Path -LiteralPath (Join-Path $g2 $bcName)) ''
 }
 
 Case 'settings and logs are kept unless -Purge' {
@@ -538,7 +604,8 @@ if (-not $SkipBuildCases) {
     Case 'a failed build leaves the game folder untouched' {
         $src = Join-Path $WorkDir 'broken-source'
         New-Item -ItemType Directory $src | Out-Null
-        foreach ($d in @('scripts', 'src', 'loader')) { Copy-Item -LiteralPath (Join-Path $repo $d) (Join-Path $src $d) -Recurse }
+        # deps\ too, so the copied build finds the pinned package and needs no network.
+        foreach ($d in @('scripts', 'src', 'loader', 'deps')) { Copy-Item -LiteralPath (Join-Path $repo $d) (Join-Path $src $d) -Recurse }
         [System.IO.File]::WriteAllText((Join-Path $src 'src/Broken.cs'), "namespace MirageNet { class Broken { int x = } }`r`n")
         $g = New-Game
         $before = Snapshot $g

@@ -60,6 +60,10 @@ function New-Fixture([switch]$Git) {
         $bin = Join-Path $root 'bin'
         New-Item -ItemType Directory $bin | Out-Null
         [System.IO.File]::WriteAllBytes((Join-Path $bin 'MirageNet.dll'), [byte[]](77, 90, 0, 0))
+        # deps\ (the downloaded third-party package) is skipped too.
+        $deps = Join-Path $root 'deps'
+        New-Item -ItemType Directory $deps | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $deps 'example.1.0.0.nupkg'), [byte[]](80, 75, 3, 4, 0, 0))
     }
     return $root
 }
@@ -109,7 +113,16 @@ Case 'git work tree: a planted e-mail address in a dotfile fails' {
     Expect-Fail $root 'e-mail address' '.contact'
 }
 
-Case 'outside git: a clean fixture with dotfiles passes, and bin\ is skipped' {
+Case 'git work tree: a third-party DLL or NuGet package outside the ignored folders fails' {
+    $root = New-Fixture -Git
+    [System.IO.File]::WriteAllBytes((Join-Path $root 'BouncyCastle.Cryptography.dll'), [byte[]](77, 90, 0, 0))
+    Expect-Fail $root "file type '.dll'" 'BouncyCastle.Cryptography.dll'
+    $root2 = New-Fixture -Git
+    Write-Text (Join-Path $root2 'lib/example.1.0.0.nupkg') "not a real package`n"
+    Expect-Fail $root2 "file type '.nupkg'" 'lib/example.1.0.0.nupkg'
+}
+
+Case 'outside git: a clean fixture with dotfiles passes, and bin\ and deps\ are skipped' {
     Expect-Pass (New-Fixture)
 }
 

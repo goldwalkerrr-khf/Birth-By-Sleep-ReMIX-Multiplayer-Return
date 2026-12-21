@@ -1,7 +1,7 @@
 # Removes MirageNet from the game folder, using the install record (MirageNet\install.json) that install.cmd writes.
 #   uninstall.cmd                   double-clicked (no arguments, in a console window): the guided mode, as for
 #                                   install.cmd (a menu, the game found through Steam, the plan, then y/N)
-#   uninstall.cmd -GameDir "<dir>"  no questions: remove MirageNet's two files, put back a config backed up at
+#   uninstall.cmd -GameDir "<dir>"  no questions: remove MirageNet's three files, put back a config backed up at
 #                                   install time, and keep MirageNet\ (settings, logs, research dumps)
 #   uninstall.cmd -Purge            also remove MirageNet\
 #   uninstall.cmd -WhatIf           list every change without making any
@@ -50,6 +50,34 @@ if (Test-Path -LiteralPath $dll) {
     } else {
         Write-Warning "Keeping MirageNet.dll: $why. Delete it by hand if you are sure it is not needed."
         $kept.Add("MirageNet.dll ($why)")
+    }
+}
+
+# BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
+# install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
+# that did not install it, so the file there is someone else's and stays.
+$bcName = $script:BouncyCastleFile
+$bcDll = Join-Path $GameDir $bcName
+if (Test-Path -LiteralPath $bcDll) {
+    $mine = $false
+    $why = ''
+    $have = Get-Sha256 $bcDll
+    if ($manifest) {
+        $entry = @($manifest.files) | Where-Object { $_.path -eq $bcName } | Select-Object -First 1
+        if ($entry -and $entry.sha256 -eq $have) { $mine = $true }
+        elseif ($entry) { $why = "it is not the $bcName recorded at install (different SHA-256)" }
+        else { $why = 'the install record does not list it' }
+    } else {
+        if ($have -eq $script:BouncyCastleSha256) { $mine = $true }
+        else { $why = "it is not the $bcName MirageNet ships (different SHA-256)" }
+    }
+    if ($mine) {
+        Act "remove $bcName"
+        if (-not $WhatIf) { Remove-Item -LiteralPath $bcDll -Force }
+        $removed.Add($bcName)
+    } else {
+        Write-Warning "Keeping ${bcName}: $why. Delete it by hand if you are sure it is not needed."
+        $kept.Add("$bcName ($why)")
     }
 }
 

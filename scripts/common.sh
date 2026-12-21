@@ -14,6 +14,11 @@ SUPPORTED_STAMP=$((0x669E3897))
 SUPPORTED_SIZE=$((0x111BC000))
 SUPPORTED_BUILD_TEXT='the Steam release of July 2024 (Steam buildid 15194255)'
 
+# The one third-party file next to MirageNet.dll: BouncyCastle.Cryptography (MIT), pinned by SHA-256. This must equal
+# Dependencies.BouncyCastleDllSha256 in src/Core/Dependencies.cs; tools/test-install.sh checks that.
+BC_DLL_NAME='BouncyCastle.Cryptography.dll'
+BOUNCYCASTLE_SHA256='4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d'
+
 EXPERIMENTAL_NOTE='Linux, Steam Deck and Proton support is experimental: please report how it went with the "Test result" issue form (https://github.com/goldwalkerrr-khf/MirageNet/issues/new?template=test_result.yml).'
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -217,11 +222,12 @@ json_get() {
 }
 
 # Reads an install record (written by install.sh or install.ps1, either JSON layout). Sets MANIFEST_OK (1 or 0),
-# MANIFEST_BACKUP, MANIFEST_DLL_SHA, MANIFEST_CONFIG_SHA, MANIFEST_VERSION and MANIFEST_BUILD (empty when absent).
+# MANIFEST_BACKUP, MANIFEST_DLL_SHA, MANIFEST_BC_SHA, MANIFEST_CONFIG_SHA, MANIFEST_VERSION and MANIFEST_BUILD (empty
+# when absent).
 # An unreadable record is reported and ignored, as Read-InstallManifest does.
 read_manifest() {
     local f=$1 text files obj path sha re_files re_obj
-    MANIFEST_OK=0 MANIFEST_BACKUP='' MANIFEST_DLL_SHA='' MANIFEST_CONFIG_SHA='' MANIFEST_VERSION='' MANIFEST_BUILD=''
+    MANIFEST_OK=0 MANIFEST_BACKUP='' MANIFEST_DLL_SHA='' MANIFEST_BC_SHA='' MANIFEST_CONFIG_SHA='' MANIFEST_VERSION='' MANIFEST_BUILD=''
     [[ -f $f ]] || return 0
     if ! text=$(< "$f"); then warn "Ignoring an unreadable install record: $f"; return 0; fi
     text=${text#$'\xef\xbb\xbf'}
@@ -243,6 +249,7 @@ read_manifest() {
         json_get "$obj" sha256 || continue
         sha=${JSON_VALUE,,}
         if [[ $path == MirageNet.dll ]]; then MANIFEST_DLL_SHA=$sha; fi
+        if [[ $path == "$BC_DLL_NAME" ]]; then MANIFEST_BC_SHA=$sha; fi
         if [[ $path == "$CONFIG_NAME" ]]; then MANIFEST_CONFIG_SHA=$sha; fi
     done
     return 0

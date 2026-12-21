@@ -1,9 +1,12 @@
 # Installing and removing MirageNet
 
-MirageNet adds two files next to the Birth by Sleep exe in the KINGDOM HEARTS HD 1.5+2.5 ReMIX folder, and a
+MirageNet adds three files next to the Birth by Sleep exe in the KINGDOM HEARTS HD 1.5+2.5 ReMIX folder, and a
 `MirageNet` folder for its settings, logs and install record:
 
 * `MirageNet.dll`, the mod;
+* `BouncyCastle.Cryptography.dll`, the unmodified [Bouncy Castle](https://www.bouncycastle.org/) cryptography
+  library (MIT, see [NOTICE.md](../NOTICE.md)) that the LAN and direct-IP encryption uses. Without it MirageNet still
+  loads and Steam play works, but LAN and direct-IP play stay off and the log says why;
 * `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config`, which tells the game's .NET runtime to load it.
 
 No game file is changed, so Steam's "Verify integrity" doesn't flag anything.
@@ -24,10 +27,11 @@ ZIP. Double-clicked, it starts the guided mode (below); with any option it runs 
    Birth by Sleep exe;
 2. checks the exe build (see above) and refuses while the game is running;
 3. in a clone, builds MirageNet from the sources first (`scripts\build.ps1`), and stops before touching the game
-   folder if the build fails; from a release ZIP it uses the ZIP's `MirageNet.dll` and config as they are;
+   folder if the build fails; from a release ZIP it uses the ZIP's files as they are. Either way it checks that
+   `BouncyCastle.Cryptography.dll` has the pinned SHA-256 (below) and changes nothing if it doesn't;
 4. backs up an existing `...exe.config` that isn't MirageNet's (for example another mod's) to
    `...exe.config.bak-<date>-<time>`;
-5. copies the two files through temporary files, so a failed copy never leaves a half-written file;
+5. copies the three files through temporary files, so a failed copy never leaves a half-written file;
 6. writes `<game>\MirageNet\install.json`: version and build id, each installed file with its SHA-256, the config
    backup if any, and the install time.
 
@@ -67,8 +71,8 @@ replaces the registry lookup (the tests use it with a fake Steam folder).
 ## Manual install from the release ZIP
 
 Each release has `MirageNet-<tag>.zip`, built by CI from the tagged sources. To install without any script, copy
-`MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` from the ZIP into the game folder, next to
-the exe. If a config with that name is already there, rename it first. `INSTALL.txt` in the ZIP has the details and
+`MirageNet.dll`, `BouncyCastle.Cryptography.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` from the
+ZIP into the game folder, next to the exe. If a config with that name is already there, rename it first. `INSTALL.txt` in the ZIP has the details and
 `SHA256SUMS.txt` the hash of every file.
 
 A ZIP and a copy built from the sources of the same tag have the same build id (a hash of the sources), so their
@@ -85,6 +89,9 @@ questions. It refuses while the game is running, then:
 
 * removes `MirageNet.dll` only if it matches the SHA-256 in the install record, or, without a record (a manual
   install), if it is a MirageNet assembly; otherwise it keeps the file and warns;
+* removes `BouncyCastle.Cryptography.dll` only if it matches the SHA-256 in the install record, or, without a record,
+  if it is the exact file MirageNet ships (the pinned SHA-256). A record from a version that didn't install it means
+  the file is someone else's, so it stays;
 * removes the config only if it is MirageNet's (it names `MirageNet.Loader`);
 * puts back the config backup recorded at install. Without a record it doesn't guess: it names the newest
   `...exe.config.bak-*` file, and `-RestoreBackup` restores it;
@@ -93,8 +100,8 @@ questions. It refuses while the game is running, then:
 
 `-WhatIf` and `-GameDir` work as for install.
 
-To uninstall by hand: delete `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` from the game
-folder, rename a `...exe.config.bak...` file back if you had one, and delete the `MirageNet` folder if you don't want
+To uninstall by hand: delete `MirageNet.dll`, `BouncyCastle.Cryptography.dll` (unless another mod uses it) and
+`KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` from the game folder, rename a `...exe.config.bak...` file back if you had one, and delete the `MirageNet` folder if you don't want
 your settings and logs.
 
 ## Linux and Steam Deck (experimental)
@@ -104,8 +111,8 @@ versions of the Windows scripts, for players there. **This is experimental: nobo
 works under Proton.** Please report what happened, good or bad, with the "Test result" issue form.
 
 They need only bash and the standard command-line tools (coreutils); nothing is installed. They never build: run them
-from an extracted release ZIP (they install the ZIP's `MirageNet.dll` and config), or from a clone where
-`bin/MirageNet.dll` has already been built on Windows. ZIP files don't keep the executable bit, so start them with
+from an extracted release ZIP (they install the ZIP's three files), or from a clone where `bin/` has already been
+built on Windows. ZIP files don't keep the executable bit, so start them with
 `bash`. In a terminal, in the extracted folder:
 
 ```
@@ -133,6 +140,27 @@ process whose command line has the exe as an argument, as under Proton), a forei
 the same `MirageNet/install.json`, so `uninstall.cmd` can remove an install made by `install.sh` and the other way
 round. Without an install record, `uninstall.sh` recognises `MirageNet.dll` by the file name in its version
 information (`uninstall.cmd` reads the assembly name).
+
+## Building from the sources: the BouncyCastle download
+
+`MirageNet.dll` is built by `build.cmd` (`scripts\build.ps1`) with the C# compiler that ships with Windows. The
+encryption library is not in the repository. The first build downloads its NuGet package,
+`bouncycastle.cryptography.<version>.nupkg`, from nuget.org into `deps\` (ignored by git), then checks:
+
+1. the package's SHA-256 against `Dependencies.BouncyCastlePackageSha256` in `src\Core\Dependencies.cs`;
+2. the SHA-256 of `lib/net461/BouncyCastle.Cryptography.dll` inside it against `Dependencies.BouncyCastleDllSha256`;
+
+and copies the DLL to `bin\`. A failed download, or either hash not matching, stops the build with an error that
+names the problem ("BouncyCastle download failed", "BouncyCastle package hash mismatch", "BouncyCastle DLL hash
+mismatch"); nothing unchecked is kept or copied.
+
+**Offline builds:** once the package is in `deps\`, later builds use it and need no network. To build on a machine
+without network, download the same `.nupkg` elsewhere (nuget.org, package `BouncyCastle.Cryptography`, the version in
+`Dependencies.cs`) and put it in `deps\` by hand; the build checks it exactly as a download. `build.cmd -DepsOnly`
+does only this step. `MIRAGENET_DEPS_URL` replaces the download address (a mirror); the pinned hashes still apply.
+
+Because the pins live in a source file, they are part of the build id: builds made with a different BouncyCastle
+file have a different build id and refuse to connect to each other.
 
 ## Troubleshooting
 

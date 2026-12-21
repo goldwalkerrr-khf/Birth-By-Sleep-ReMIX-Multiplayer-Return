@@ -4,7 +4,9 @@ MirageNet - Birth by Sleep multiplayer for KINGDOM HEARTS HD 1.5+2.5 ReMIX (PC)
 This ZIP holds a ready-built MirageNet. Nothing needs to be compiled.
 
   MirageNet.dll                                         the mod
+  BouncyCastle.Cryptography.dll                         the encryption library the mod uses (MIT)
   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config    tells the game to load the mod
+  THIRD-PARTY-NOTICES.txt                               the encryption library's licence
   install.cmd, uninstall.cmd, scripts\                  optional installer and uninstaller (Windows)
   scripts/install.sh, scripts/uninstall.sh              the same for Linux and Steam Deck (experimental)
   VERSION.txt, SHA256SUMS.txt                           the release tag; SHA-256 of every file in the ZIP
@@ -35,16 +37,18 @@ Close the game first. Then either:
   a) Double-click install.cmd and choose 1 (Install). It finds the game through your Steam libraries (you pick
      one if there are several, or paste the folder if it isn't found), shows what it will do and asks before
      changing anything. It checks the exe, backs up an existing "...exe.config" that belongs to something else,
-     copies the two files and writes a record of what it did to MirageNet\install.json in the game folder.
+     copies the three files and writes a record of what it did to MirageNet\install.json in the game folder.
      3 (Check only) shows whether the exe is supported and whether MirageNet is installed, and changes nothing.
      From a command prompt, with any option, it asks nothing:
        install.cmd -GameDir "<game folder>"
      install.cmd -WhatIf lists every change without making any.
 
-  b) Or copy the two files by hand into the game folder, next to
+  b) Or copy the three files by hand into the game folder, next to
      "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe":
        MirageNet.dll
+       BouncyCastle.Cryptography.dll
        KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config
+     Without BouncyCastle.Cryptography.dll, LAN and direct-IP play stay off (Steam play still works).
      If a file with that .config name is already there, rename it first (for example to "...exe.config.bak").
 
   c) Linux and Steam Deck (EXPERIMENTAL; nobody has confirmed yet that MirageNet works under Proton). Open a
@@ -64,11 +68,12 @@ If Windows blocked the download, right-click the ZIP > Properties > Unblock befo
 3. Remove
 ---------
   a) Double-click uninstall.cmd and choose 2 (Uninstall); on Linux: bash scripts/uninstall.sh. It removes
-     MirageNet's two files, puts back a config it backed up, and keeps the MirageNet folder (settings, logs)
+     MirageNet's three files, puts back a config it backed up, and keeps the MirageNet folder (settings, logs)
      unless you run uninstall.cmd -Purge (uninstall.sh --purge). It says what it removed and kept. Either
      uninstaller can remove an install made by the other.
-  b) Or by hand: delete MirageNet.dll and "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config" from the game
-     folder. If you renamed or backed up an earlier config (a "...exe.config.bak..." file), rename it back.
+  b) Or by hand: delete MirageNet.dll, BouncyCastle.Cryptography.dll and
+     "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config" from the game folder (keep BouncyCastle.Cryptography.dll
+     if another mod put it there). If you renamed or backed up an earlier config (a "...exe.config.bak..." file), rename it back.
      Delete the MirageNet folder too if you don't want to keep your settings and logs.
 
 

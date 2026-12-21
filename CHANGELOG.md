@@ -31,6 +31,16 @@ must update.
 - Different characters together: in the lobby MirageNet loads the model of another player's character (Ventus,
   Aqua or Terra) when they arrive, with the game's own loader (`[Arena] LoadOtherCharacters`). The arena loads every
   player's character by itself.
+- One third-party library, shipped unmodified next to `MirageNet.dll`: BouncyCastle.Cryptography 2.7.0 (MIT), for
+  the coming encryption of LAN and direct-IP connections. It is never committed: `build.cmd` downloads the NuGet
+  package into `deps\`, checks the package's and the DLL's SHA-256 against pins in `src/Core/Dependencies.cs`, and
+  stops with a named error on a failed download or any mismatch. A package placed in `deps\` by hand allows offline
+  builds. The pins are part of the build id.
+- The installers copy `BouncyCastle.Cryptography.dll` after checking its pinned SHA-256, record its hash in
+  `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file). The
+  release ZIP carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
+- At start, MirageNet logs whether BouncyCastle loaded and is the pinned file; if not, LAN and direct-IP play will
+  be off while Steam play still works.
 
 ### Changed
 

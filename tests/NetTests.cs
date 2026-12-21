@@ -92,6 +92,9 @@ internal static class NetTests
         Add("Settings: version compare", SettingsTests.VersionCompare);
         Add("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
         Add("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
+        Add("Dependencies: BouncyCastle is the pinned file, next to MirageNet.dll", DependencyTests.BouncyCastleIsPinnedAndNextToMirageNet);
+        Add("Dependencies: the resolver answers only BouncyCastle's exact name", DependencyTests.ResolverAnswersOnlyTheExactName);
+        Add("Dependencies: the runtime hash check refuses other bytes", DependencyTests.HashCheckRefusesOtherBytes);
         Add("Fuzz: WireReader with random and truncated input", FuzzTests.WireReaderFuzz);
         Add("Fuzz: SlotCodec.TryDecode with random and corrupted input", FuzzTests.SlotCodecFuzz);
         Add("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);

@@ -23,6 +23,7 @@ namespace MirageNet
             if (Interlocked.Exchange(ref _started, 1) != 0) return;
             try
             {
+                Dependencies.InstallResolver();
                 Mod.Start();
             }
             catch (Exception ex)
@@ -139,6 +140,11 @@ VerboseLog=false
                      (Sandbox.IsTestInstance ? " as TEST INSTANCE " + Sandbox.Instance : ""));
 
             ApplySettings();
+
+            // LAN and direct-IP play need BouncyCastle (the encryption); Steam play does not.
+            string depProblem = Dependencies.CheckBouncyCastle();
+            if (depProblem == null) Log.Info("BouncyCastle.Cryptography " + Dependencies.BouncyCastlePackageVersion + " OK (pinned SHA-256)");
+            else Log.Warn("BouncyCastle check failed (LAN and direct-IP encryption needs it): " + depProblem);
 
             if (Sandbox.IsTestInstance)
             {

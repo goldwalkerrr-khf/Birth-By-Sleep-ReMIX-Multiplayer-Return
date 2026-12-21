@@ -45,6 +45,10 @@ jobs:
         shell: powershell
         run: .\tools\test-install.ps1
 
+      - name: Dependency fetch test (pinned BouncyCastle hashes; no network, unreachable URL)
+        shell: powershell
+        run: .\tools\test-build-deps.ps1
+
       - name: Release tools test (version check, stable ZIP)
         shell: powershell
         run: .\tools\test-release.ps1

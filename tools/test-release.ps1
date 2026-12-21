@@ -1,7 +1,8 @@
 # Test for the release tools, run against temporary copies (no build and no game files needed):
 #   - tools\release\check-version.ps1: Mod.Version needs a CHANGELOG.md section, a tag must be "v" + Mod.Version,
 #     and -NotesOut writes that section;
-#   - tools\release\make-package.ps1: the ZIP is stable (sorted entries, fixed timestamps), packed from a dummy DLL.
+#   - tools\release\make-package.ps1: the ZIP is stable (sorted entries, fixed timestamps), packed from dummy DLLs; it
+#     carries BouncyCastle.Cryptography.dll only when that file has the pinned SHA-256, plus its licence notice.
 #   tools\test-release.ps1                  run every case
 #   tools\test-release.ps1 -WorkDir <dir>   work in <dir>, which must not exist yet (default: a new temp folder)
 #   tools\test-release.ps1 -Keep            keep the work folder for inspection
@@ -142,19 +143,40 @@ Case 'control: the same fake root passes once the section is added' {
 }
 
 # A fake repository for make-package: the repository's root files, scripts\, loader\ and tools\release\, plus a
-# dummy bin\MirageNet.dll (any bytes do; the ZIP only carries it).
-function New-PackageRoot([string]$Name) {
+# dummy bin\MirageNet.dll and a dummy bin\BouncyCastle.Cryptography.dll (any bytes do; the ZIP only carries them).
+# The real BouncyCastle pin in the copied scripts\common.ps1 is replaced by the dummy's SHA-256, unless -KeepPin.
+$bcName = 'BouncyCastle.Cryptography.dll'
+$realPin = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $repo 'src/Core/Dependencies.cs')), 'BouncyCastleDllSha256\s*=\s*"([0-9a-f]{64})"').Groups[1].Value
+function New-PackageRoot([string]$Name, [switch]$KeepPin) {
     $root = Join-Path $WorkDir $Name
     New-Item -ItemType Directory -Force (Join-Path $root 'tools') | Out-Null
     Get-ChildItem -LiteralPath $repo -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName (Join-Path $root $_.Name) }
     foreach ($d in @('scripts', 'loader')) { Copy-Item -LiteralPath (Join-Path $repo $d) (Join-Path $root $d) -Recurse }
     Copy-Item -LiteralPath (Join-Path $repo 'tools/release') (Join-Path $root 'tools/release') -Recurse
     Write-Text (Join-Path $root 'bin/MirageNet.dll') 'not a real DLL'
+    Write-Text (Join-Path $root "bin/$bcName") 'not the real BouncyCastle DLL'
+    if (-not $KeepPin) {
+        $common = Join-Path $root 'scripts/common.ps1'
+        $dummy = (Get-FileHash -LiteralPath (Join-Path $root "bin/$bcName") -Algorithm SHA256).Hash.ToLowerInvariant()
+        [System.IO.File]::WriteAllText($common, [System.IO.File]::ReadAllText($common).Replace($realPin, $dummy))
+    }
     return $root
 }
 function Pack([string]$Root, [string]$Out) {
     $null = & (Join-Path $Root 'tools/release/make-package.ps1') -Tag 'v0.0.0-test' -OutDir $Out *>&1
     return (Join-Path $Out 'MirageNet-v0.0.0-test.zip')
+}
+function Zip-Text([string]$Zip, [string]$Entry) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [System.IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        $e = $z.GetEntry($Entry)
+        if (-not $e) { return $null }
+        $r = New-Object System.IO.StreamReader($e.Open())
+        try { return $r.ReadToEnd() } finally { $r.Dispose() }
+    }
+    finally { $z.Dispose() }
 }
 function Zip-Entries([string]$Zip) {
     Add-Type -AssemblyName System.IO.Compression
@@ -179,6 +201,37 @@ function Invoke-Git([string]$Dir, [string[]]$GitArgs) {
     $ErrorActionPreference = 'Continue'
     $o = (& git -C $Dir @GitArgs 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $o" }
+}
+
+Case 'the release ZIP carries BouncyCastle, its licence notice, and both in SHA256SUMS.txt' {
+    Check 'pin found in Dependencies.cs' ($realPin.Length -eq 64) ''
+    $root = New-PackageRoot 'pkg-bc'
+    $zip = Pack $root (Join-Path $WorkDir 'dist-bc')
+    $names = @(Zip-Entries $zip | ForEach-Object { $_.Name })
+    Check 'BouncyCastle DLL in the ZIP' ($names -contains $bcName) ($names -join ', ')
+    Check 'THIRD-PARTY-NOTICES.txt in the ZIP' ($names -contains 'THIRD-PARTY-NOTICES.txt') ($names -join ', ')
+    $sums = Zip-Text $zip 'SHA256SUMS.txt'
+    Check 'SHA256SUMS.txt lists the DLL' ($sums -match ('(?m)^[0-9a-f]{64}  ' + [regex]::Escape($bcName) + '\r?$')) $sums
+    Check 'SHA256SUMS.txt lists the notice' ($sums -match '(?m)^[0-9a-f]{64}  THIRD-PARTY-NOTICES\.txt\r?$') $sums
+    $notice = Zip-Text $zip 'THIRD-PARTY-NOTICES.txt'
+    Check 'the notice holds BouncyCastle''s MIT licence' ($notice -match 'Legion of the Bouncy Castle' -and $notice -match 'MIT License' -and $notice -match 'WITHOUT WARRANTY') $notice
+    Check 'the notice has Windows line endings' ($notice -and $notice.Contains("`r`n") -and -not ($notice -match '[^\r]\n')) ''
+    $install = Zip-Text $zip 'INSTALL.txt'
+    Check 'INSTALL.txt names the three files for a manual install' ($install -match 'copy the three files' -and $install.Contains($bcName)) ''
+}
+
+Case 'make-package refuses a BouncyCastle DLL that is not the pinned one, or none' {
+    $root = New-PackageRoot 'pkg-badbc' -KeepPin
+    $out = Join-Path $WorkDir 'dist-badbc'
+    $r = Run (Join-Path $root 'tools/release/make-package.ps1') @{ Tag = 'v0.0.0-test'; OutDir = $out }
+    Check 'refused' ($r.Error -match [regex]::Escape($bcName) -and $r.Error -match 'SHA-256') "$($r.Error)"
+    Check 'no ZIP written' (-not (Test-Path -LiteralPath (Join-Path $out 'MirageNet-v0.0.0-test.zip'))) ''
+    $root2 = New-PackageRoot 'pkg-nobc'
+    [System.IO.File]::Move((Join-Path $root2 "bin/$bcName"), (Join-Path $root2 "bin/$bcName.moved"))
+    $out2 = Join-Path $WorkDir 'dist-nobc'
+    $r2 = Run (Join-Path $root2 'tools/release/make-package.ps1') @{ Tag = 'v0.0.0-test'; OutDir = $out2 }
+    Check 'refused without the DLL' ($r2.Error -match [regex]::Escape($bcName)) "$($r2.Error)"
+    Check 'no ZIP written without the DLL' (-not (Test-Path -LiteralPath (Join-Path $out2 'MirageNet-v0.0.0-test.zip'))) ''
 }
 
 $savedEpoch = $env:SOURCE_DATE_EPOCH

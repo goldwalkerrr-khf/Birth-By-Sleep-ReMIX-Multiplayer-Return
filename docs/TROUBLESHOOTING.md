@@ -27,9 +27,10 @@ No Mirage Link window, and **Ctrl+F12** does nothing.
 
 | Log | Cause | Fix |
 |---|---|---|
-| No `MirageNet` folder or no log at all | MirageNet wasn't loaded: its two files aren't next to the exe, or the game was started from a different exe | Run `install.cmd` again, or check that `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` are next to the Birth by Sleep exe ([INSTALL.md](INSTALL.md)) |
+| No `MirageNet` folder or no log at all | MirageNet wasn't loaded: its files aren't next to the exe, or the game was started from a different exe | Run `install.cmd` again, or check that `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` are next to the Birth by Sleep exe ([INSTALL.md](INSTALL.md)) |
 | `...: safe mode (Shift held); nothing else runs (no hooks, network or window)` | Shift was held while the game started (also a stuck key, or a tool that holds Shift) | Start the game without holding Shift |
 | `...: turned off ([General] Enabled=false in MirageNet.ini); nothing else runs ...` | MirageNet is switched off in the settings | Set `Enabled=true` under `[General]` in `MirageNet\MirageNet.ini` |
+| `BouncyCastle check failed (LAN and direct-IP encryption needs it): BouncyCastle.Cryptography.dll is missing ...` or `... is not the file this MirageNet build was made with ...` | `BouncyCastle.Cryptography.dll`, the encryption library, isn't next to `MirageNet.dll`, or it is a different file (another mod's version, a damaged copy) | Run `install.cmd` again, or copy the DLL from the same release ZIP as `MirageNet.dll` ([INSTALL.md](INSTALL.md)). Steam play doesn't need it |
 | `MirageNet failed to start; the game will run without it` | An error while starting | Report it with the "Bug report" form and the log lines around it |
 | `Could not register the Mirage Link hotkey (another program uses it)` | Another program owns Ctrl+F12 (Ctrl+F11 for the test copy) | Close that program, or keep `[UI] ShowWindow=true` so the window opens at start |
 | `Mirage Link window crashed` | An error in the window | Report it with the log; the game itself keeps running |

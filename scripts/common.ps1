@@ -10,6 +10,11 @@ $script:SupportedTimeDateStamp = 0x669E3897
 $script:SupportedSizeOfImage = 0x111BC000
 $script:SupportedBuildText = 'the Steam release of July 2024 (Steam buildid 15194255)'
 
+# The one third-party file next to MirageNet.dll: BouncyCastle.Cryptography (MIT), pinned by SHA-256. This must equal
+# Dependencies.BouncyCastleDllSha256 in src/Core/Dependencies.cs; tools/test-install.ps1 checks that.
+$script:BouncyCastleFile = 'BouncyCastle.Cryptography.dll'
+$script:BouncyCastleSha256 = '4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d'
+
 # Finds the KINGDOM HEARTS HD 1.5+2.5 ReMIX install folder (the one containing the Birth by Sleep exe).
 # An explicit -GameDir must contain the exe. Otherwise the first of Get-GameDirCandidates: the MIRAGENET_GAME_DIR
 # environment variable, the folder two levels above this repository (when it is kept inside the game's STEAM folder),

@@ -12,11 +12,12 @@ Set-Location -LiteralPath $Root
 
 $forbiddenExtensions = @('.iso', '.cso', '.chd', '.pbp', '.elf', '.prx', '.bin', '.dat', '.pkg', '.hed', '.arc', '.at3',
     '.pmf', '.mp4', '.tm2', '.l2d', '.pak', '.asm', '.c', '.h', '.pkl', '.dmp', '.mdmp', '.dll', '.exe', '.pdb', '.gpr',
-    '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.wav', '.ogg', '.zip', '.7z', '.rar')
+    '.nupkg', '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.wav', '.ogg', '.zip', '.7z', '.rar')
 $maxBytes = 1MB
 $allowedEmails = @('noreply@anthropic.com', 'noreply@miragenet.invalid')
 
-# Files that would be committed: tracked + untracked-but-not-ignored. Outside git: everything except bin/ and .git/.
+# Files that would be committed: tracked + untracked-but-not-ignored. Outside git: everything except bin/, deps/ (the
+# third-party package scripts/build.ps1 downloads) and .git/.
 # -Force everywhere: without it, PowerShell on Linux and macOS skips dotfiles (.gitattributes) and Windows hidden files.
 $files = @()
 $inGit = $false
@@ -24,7 +25,7 @@ try { $null = git rev-parse --is-inside-work-tree 2>$null; $inGit = ($LASTEXITCO
 if ($inGit) {
     $files = @(git ls-files --cached --others --exclude-standard) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 } else {
-    $files = Get-ChildItem -Recurse -File -Force | Where-Object { $_.FullName.Substring($Root.Length) -notmatch '(^|[\\/])(bin|\.git)[\\/]' } |
+    $files = Get-ChildItem -Recurse -File -Force | Where-Object { $_.FullName.Substring($Root.Length) -notmatch '(^|[\\/])(bin|deps|\.git)[\\/]' } |
         ForEach-Object { $_.FullName.Substring($Root.Length).TrimStart('\', '/') }
 }
 
