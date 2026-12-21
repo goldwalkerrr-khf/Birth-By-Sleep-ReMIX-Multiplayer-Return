@@ -31,6 +31,7 @@ internal static class NetTests
         Add("Wire format round trip", WireRoundTrip);
         Add("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
         Add("UDP: a segment lost 5 times while the retransmit timeout is at its maximum still arrives", UdpRetransmitAtMaxRto);
+        Add("UDP: the sender never sends past the receiver's window while a gap is open", UdpSendStaysInWindow);
         Add("UDP unreliable channel drops stale packets", UdpUnreliable);
         Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Add("Session: wrong password and full session are rejected", SessionRejects);
@@ -341,6 +342,77 @@ internal static class NetTests
             Check(closed == null, "connection dropped after " + drops + " losses, " + (now - sentAt) + " ms after the send (" + closed + ")");
             Check(drops == 5 && got.Count == 2 && got[1] == Encoding.ASCII.GetString(lost),
                 "segment not delivered (" + drops + " losses, " + got.Count + " received)");
+        }
+        finally
+        {
+            host.Dispose();
+            guest.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The first segment of a long burst is lost three times, so the receiver's window stays at 0..511 while the later
+    /// segments are acknowledged one by one. The sender must not fill the freed slots with sequence numbers past the
+    /// window (the receiver would only drop them), and the whole burst must still arrive in order.
+    /// </summary>
+    private static void UdpSendStaysInWindow()
+    {
+        const byte typeData = 3; // datagram type (byte 3 of UdpTransport's header)
+        const int count = 700, window = 512;
+        var got = new List<int>();
+        int firstLosses = 0, pastWindow = 0, maxSeq = -1;
+        long now = 0;
+        UdpTransport.TestClock = () => now;
+        UdpTransport.TestDropFilter = (buf, len) =>
+        {
+            if (buf[3] != typeData || (buf[9] & 1) == 0) return false; // reliable data only: channel, flags, seq
+            int seq = buf[10] | buf[11] << 8;
+            if (seq > maxSeq) maxSeq = seq;
+            if (got.Count == 0 && seq >= window) pastWindow++; // receiver still expects seq 0
+            if (seq == 0 && firstLosses < 3) { firstLosses++; return true; }
+            return false;
+        };
+
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        try
+        {
+            int hostConn = -1, guestConn = -1;
+            string error = null;
+            host.Connected += c => hostConn = c;
+            guest.Connected += c => guestConn = c;
+            host.Disconnected += (c, why) => error = "host side disconnected: " + why;
+            guest.Disconnected += (c, why) => error = "guest side disconnected: " + why;
+            host.Received += (c, ch, data, off, len) =>
+            {
+                int index = BitConverter.ToInt32(data, off);
+                if (index != got.Count && error == null) error = "out of order: expected #" + got.Count + " got #" + index;
+                got.Add(index);
+            };
+            Action step = () =>
+            {
+                now += 10;
+                host.Poll();
+                System.Threading.Thread.Sleep(1);
+                guest.Poll();
+                System.Threading.Thread.Sleep(1);
+            };
+            guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            for (int i = 0; i < 200 && (hostConn < 0 || guestConn < 0); i++) step();
+            Check(hostConn > 0 && guestConn > 0, "setup: no connection");
+
+            for (int i = 0; i < count; i++)
+            {
+                byte[] m = BitConverter.GetBytes(i);
+                guest.Send(guestConn, Channels.Events, Delivery.Reliable, m, 0, m.Length);
+            }
+            long start = now;
+            while (got.Count < count && error == null && now - start < 30000) step();
+            Check(error == null, error);
+            Check(firstLosses == 3 && maxSeq == count - 1, "setup: " + firstLosses + " losses of seq 0, highest seq sent " + maxSeq);
+            Check(pastWindow == 0, pastWindow + " data datagrams were sent past the receiver's window while seq 0 was missing");
+            Check(got.Count == count, "only " + got.Count + " of " + count + " messages arrived");
         }
         finally
         {
