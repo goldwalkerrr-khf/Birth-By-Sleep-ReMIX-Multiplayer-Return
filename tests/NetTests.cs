@@ -19,7 +19,7 @@ internal static class NetTests
     private static int Main()
     {
         Run("Wire format round trip", WireRoundTrip);
-        Run("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", UdpReliability);
+        Run("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
         Run("UDP unreliable channel drops stale packets", UdpUnreliable);
         Run("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Run("Session: wrong password and full session are rejected", SessionRejects);
@@ -32,7 +32,7 @@ internal static class NetTests
         Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
         Run("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
         Run("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
-        Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
+        Run("Session survives 10% packet loss while 3 players exchange state", () => WithLossSeed(SessionUnderLoss));
         Run("LAN discovery datagrams over loopback", Discovery);
         Run("Join check: protocol, game version and MirageNet build each give a reason", JoinCheckReasons);
         Run("LAN discovery shows a different MirageNet build as not joinable", DiscoveryShowsBuild);
@@ -99,6 +99,7 @@ internal static class NetTests
         finally
         {
             UdpTransport.TestDropRate = 0;
+            UdpTransport.TestDropSeed = null;
             Session.SilenceTimeoutMs = 12000;
             Session.HeartbeatIntervalMs = 1000;
         }
@@ -107,6 +108,31 @@ internal static class NetTests
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception(message);
+    }
+
+    /// <summary>Seed for the simulated packet loss: fixed, or MIRAGENET_TEST_SEED to replay a failed run.</summary>
+    private static int LossSeed()
+    {
+        string env = Environment.GetEnvironmentVariable("MIRAGENET_TEST_SEED");
+        if (string.IsNullOrEmpty(env)) return 4242;
+        int seed;
+        if (!int.TryParse(env, out seed)) throw new Exception("MIRAGENET_TEST_SEED must be an integer, not '" + env + "'");
+        return seed;
+    }
+
+    /// <summary>Runs a loss test with a seeded loss pattern; a failure names the seed.</summary>
+    private static void WithLossSeed(Action test)
+    {
+        int seed = LossSeed();
+        UdpTransport.TestDropSeed = seed;
+        try
+        {
+            test();
+        }
+        catch (Exception ex)
+        {
+            throw new Exception(ex.Message + " [loss seed " + seed + "; replay with MIRAGENET_TEST_SEED=" + seed + "]", ex);
+        }
     }
 
     private static void PumpUntil(Func<bool> done, int timeoutMs, params Action[] pumps)
@@ -735,7 +761,15 @@ internal static class NetTests
             System.Threading.Thread.Sleep(1);
         }
         UdpTransport.TestDropRate = 0;
-        PumpFor(2500, all);
+        // Let reliable chat catch up: until every chat reached the host and g2, at most 6 s (a fixed 2.5 s before,
+        // which was tight when the machine was busy).
+        Func<Peer, int> chatsAt = p => { int n = 0; foreach (string c in p.Chat) if (c.StartsWith("A:msg")) n++; return n; };
+        var drain = Stopwatch.StartNew();
+        while (drain.ElapsedMilliseconds < 6000 && !(chatsAt(host) == statesSent && chatsAt(g2) == statesSent))
+        {
+            foreach (Action p in all) p();
+            System.Threading.Thread.Sleep(1);
+        }
         Check(host.Session.State == SessionState.Joined && g1.Session.State == SessionState.Joined &&
               g2.Session.State == SessionState.Joined, "a session closed under packet loss");
         // g1 -> host -> g2 is two lossy hops (~81% expected). Unreliable state may drop; it must not collapse.

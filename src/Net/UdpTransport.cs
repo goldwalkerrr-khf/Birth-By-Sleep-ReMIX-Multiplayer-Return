@@ -44,6 +44,19 @@ namespace MirageNet.Net
         /// <summary>Test hook: fraction of outgoing datagrams to drop (0 in production).</summary>
         public static double TestDropRate;
 
+        /// <summary>
+        /// Test hook: seed for the simulated loss (null in production: unseeded). Transports created after it is set
+        /// get seed, seed + 1, ... in creation order, so a test's loss pattern can be replayed.
+        /// </summary>
+        public static int? TestDropSeed
+        {
+            get { return _testDropSeed; }
+            set { _testDropSeed = value; _seededTransports = 0; }
+        }
+
+        private static int? _testDropSeed;
+        private static int _seededTransports;
+
         private enum ConnState { Connecting, Connected }
 
         private sealed class Segment
@@ -105,6 +118,7 @@ namespace MirageNet.Net
         private readonly Socket _socket;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly Random _random = new Random();
+        private readonly Random _dropRandom;
         private readonly byte[] _recvBuffer = new byte[2048];
         private readonly WireWriter _out = new WireWriter(MaxDatagram);
         private readonly Dictionary<uint, Conn> _byConnId = new Dictionary<uint, Conn>();
@@ -134,6 +148,7 @@ namespace MirageNet.Net
 
         public UdpTransport(int port)
         {
+            _dropRandom = _testDropSeed.HasValue ? new Random(_testDropSeed.Value + _seededTransports++) : _random;
             MaxConnections = DefaultMaxConnections;
             _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             try
@@ -332,7 +347,7 @@ namespace MirageNet.Net
 
         private void Flush(EndPoint remote)
         {
-            if (TestDropRate > 0 && _random.NextDouble() < TestDropRate) return;
+            if (TestDropRate > 0 && _dropRandom.NextDouble() < TestDropRate) return;
             try
             {
                 _socket.SendTo(_out.Buffer, 0, _out.Length, SocketFlags.None, remote);
