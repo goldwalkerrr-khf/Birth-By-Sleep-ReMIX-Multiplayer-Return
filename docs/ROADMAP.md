@@ -18,8 +18,8 @@ sessions (6 slots, roster, chat, heartbeats, version checks), Mirage Link window
    (created in the lobby), HUD `CGameCockpit`, results `CArenaResult`; world 15 room 1 = lobby, room 3 = arena.
 3. ✅ The PSP original was analysed from a dump of the game (see RE-NOTES §8). **The PC port kept the PSP network
    library's state and accessors; only the transport is missing.**
-4. ⏳ Still to do: a Command Board game and a Rumble Racing race with research mode on, and a two-PC (or friend) test
-   of hosting/joining.
+4. ⏳ Still to do: a Command Board game and a Rumble Racing race with research mode on (`[Research] Enabled=true`),
+   and a two-PC (or friend) test of hosting/joining.
 
 ## Phase 3: emulate the PSP network library (replaces "build new sync")
 The PSP game broadcast one 1 KB state buffer per player about 25 times a second over two ad-hoc PDP channels

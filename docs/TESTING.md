@@ -8,8 +8,8 @@
 
 `tests/` is a standalone test program (`bin\MirageNet.Tests.exe`). It covers the wire format, reliable delivery under
 20% packet loss (including 200 KB fragmented messages), 3-player sessions with relay, rejections and timeouts, LAN
-discovery, player sync, rejoin and packed lobby buffers, and the native hook and code-patch machinery executed for
-real. Add tests there for anything that can be tested without the game.
+discovery, player sync, rejoin and packed lobby buffers, the settings file (saving, kept comments, updates from
+older versions, safe mode), and the native hook and code-patch machinery executed for real. Add tests there for anything that can be tested without the game.
 
 ## The install round-trip test (no game needed)
 
@@ -46,6 +46,13 @@ files, no personal data), `scripts\build.ps1 -Test`, then `tools/test-install.ps
 
 `.github/workflows/release.yml` runs on a pushed `v*` tag: the same three steps, then `tools/release/make-package.ps1`
 and a **draft** GitHub release with `MirageNet-<tag>.zip` attached. Nothing is published automatically.
+
+## Research mode (reverse engineering)
+
+Research mode logs which multiplayer code paths the game runs and writes memory dumps of game objects to
+`<game>\MirageNet\research\`. It is off by default and meant for reverse-engineering runs only: set
+`[Research] Enabled=true` in `MirageNet.ini` before starting the game, and back to `false` afterwards. The dumps hold
+game memory, so they are never committed or attached to public reports. See `src/Game/Research.cs`.
 
 ## Two copies of the game on one PC
 

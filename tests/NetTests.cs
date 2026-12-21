@@ -66,6 +66,8 @@ internal static class NetTests
         Run("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
         Run("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
         Run("Settings: version compare", SettingsTests.VersionCompare);
+        Run("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
+        Run("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
