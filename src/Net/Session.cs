@@ -32,6 +32,7 @@ namespace MirageNet.Net
         public string Name = "Player";
         public byte Character;
         public string Password = "";
+        public string BuildId = Mod.BuildId;
     }
 
     /// <summary>
@@ -41,7 +42,7 @@ namespace MirageNet.Net
     /// </summary>
     public sealed class Session
     {
-        public const ushort ProtocolVersion = 2; // 2: network-library buffers are sent SlotCodec-packed (payload types 4/5)
+        public const ushort ProtocolVersion = 3; // 3: HELLO carries the build id and the host requires it to match
         public const int MaxSlots = 6;
         public const byte ToAll = 255;
 
@@ -398,6 +399,7 @@ namespace MirageNet.Net
             }
             if (proto != ProtocolVersion) { Reject(conn, "MirageNet protocol mismatch (host " + ProtocolVersion + ", you " + proto + "). Install the same MirageNet version."); return; }
             if (build != GameBuild.Fingerprint) { Reject(conn, "different game build. Both players need the same game version and MirageNet version."); return; }
+            if (modVersion != _local.BuildId) { Reject(conn, "different MirageNet build (host " + _local.BuildId + ", you " + modVersion + "). Both players need to install the same code."); return; }
             if (!string.IsNullOrEmpty(_local.Password) && password != _local.Password) { Reject(conn, "wrong session password"); return; }
 
             int slot = -1;
@@ -526,7 +528,7 @@ namespace MirageNet.Net
         private void SendHello()
         {
             _lastHelloMs = Now;
-            Begin(MHello).U16(ProtocolVersion).U32(GameBuild.Fingerprint).Str(Mod.Version)
+            Begin(MHello).U16(ProtocolVersion).U32(GameBuild.Fingerprint).Str(_local.BuildId)
                 .Str(Trim(_local.Name, 32)).U8(_local.Character).Str(_local.Password ?? "");
             SendControl(_hostConnection);
         }

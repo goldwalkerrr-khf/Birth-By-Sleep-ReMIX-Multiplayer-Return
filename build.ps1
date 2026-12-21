@@ -15,8 +15,24 @@ $sources = Get-ChildItem -Recurse -Filter *.cs (Join-Path $root 'src') | ForEach
 $common = @('/nologo', '/platform:x64', '/unsafe', '/optimize+', '/warn:4', '/langversion:5',
             '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll')
 
-Write-Host "Compiling MirageNet.dll ($($sources.Count) files)..."
-& $csc @common '/target:library' "/out:$bin\MirageNet.dll" "/doc:$bin\MirageNet.xml" @sources
+# Build id: a hash of the sources, compared in the network handshake so different builds refuse to connect. Line
+# endings are ignored, so a git checkout and a downloaded ZIP of the same code get the same id.
+$srcRoot = Join-Path $root 'src'
+$names = [string[]]($sources | ForEach-Object { $_.Substring($srcRoot.Length + 1).Replace('\', '/') })
+[Array]::Sort($names, [StringComparer]::Ordinal)
+$text = New-Object System.Text.StringBuilder
+foreach ($name in $names) {
+    $content = [System.IO.File]::ReadAllText((Join-Path $srcRoot $name)).Replace("`r", '')
+    [void]$text.Append($name).Append("`n").Append($content).Append("`n")
+}
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$hash = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($text.ToString()))
+$buildId = -join ($hash[0..5] | ForEach-Object { $_.ToString('x2') })
+$buildInfo = Join-Path $bin 'BuildInfo.cs'
+Set-Content -LiteralPath $buildInfo -Encoding ASCII -Value "[assembly: System.Reflection.AssemblyInformationalVersion(`"$buildId`")]"
+
+Write-Host "Compiling MirageNet.dll ($($sources.Count) files, build $buildId)..."
+& $csc @common '/target:library' "/out:$bin\MirageNet.dll" "/doc:$bin\MirageNet.xml" @sources $buildInfo
 if ($LASTEXITCODE -ne 0) { throw "MirageNet.dll failed to compile" }
 
 Write-Host "Compiling MirageNet.Tests.exe..."
