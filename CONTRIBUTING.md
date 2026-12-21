@@ -19,14 +19,15 @@ Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 
 * Don't commit your `MirageNet.ini`, logs, research dumps, sandbox save copies or crash dumps (`.gitignore` covers
   them).
-* MirageNet's logs are designed to be shareable: no Steam ID, no Steam name, no full paths, public IPs masked. Still,
-  read an excerpt before pasting it into an issue.
+* MirageNet's logs are designed to be shareable: no Steam ID, no Steam name, no full paths, public IPs masked
+  ([docs/PRIVACY.md](docs/PRIVACY.md) lists what they hold). Still, read an excerpt before pasting it into an issue.
 * **Never upload crash dumps** (`.dmp`). They contain the game's memory, which can include account data. For a crash,
   give the *fault offset* from Windows Event Viewer instead: Windows Logs → Application → "Application Error" for
   `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe`, the line `Fault offset: 0x...`.
-* Before pushing, run `powershell -ExecutionPolicy Bypass -File tools\check-repo.ps1`. Add your own identifiers
-  (real name, Steam name, Windows user name...) one per line to `.private-strings.txt` in the repository root. That
-  file is ignored by git and makes the check refuse anything containing them.
+* Before pushing, run `powershell -ExecutionPolicy Bypass -File tools\check-repo.ps1` (on Linux or macOS:
+  `pwsh -File tools/check-repo.ps1`). Add your own identifiers (real name, Steam name, Windows user name...) one per
+  line to `.private-strings.txt` in the repository root. That file is ignored by git and makes the check refuse
+  anything containing them. `tools\test-check-repo.ps1` tests the check itself.
 * Use a private commit e-mail address: on GitHub, Settings → Emails → "Keep my email addresses private", then
   `git config user.email <id>+<username>@users.noreply.github.com` in your clone.
 
@@ -41,7 +42,9 @@ Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Reporting a bug or test result
 
-Use the issue forms (**Bug report**, **Test result** or **Feature request**); they ask for the details below.
+First check [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for the message you see and
+[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for what doesn't work yet. Then use the issue forms (**Bug report**,
+**Test result** or **Feature request**); they ask for the details below.
 Include:
 * the MirageNet version (window title) and what you did, step by step;
 * the relevant part of `<game>\MirageNet\logs\MirageNet.log` (or `MirageNet.instance2.log` for the test copy);
@@ -59,6 +62,12 @@ where to make common changes.
 * Verify bytes before patching anything (`CodePatch` does this). On an unknown game build, MirageNet must stay passive.
 * Experimental behaviour stays behind a Mirage Link toggle or a setting, off by default.
 * Add tests to `tests/` for anything that can be tested without the game. `build.cmd -Test` must pass.
+* Formatting follows [.editorconfig](.editorconfig): UTF-8, spaces (4; 2 in YAML, XML configs and Markdown), CRLF in
+  `.cs`, `.ps1`, `.cmd` and `.config` files and LF in `.sh`, `.py` and `.yml` files (as `.gitattributes` sets), lines
+  of about 120 characters.
+* Player-facing text belongs in the player docs too: a new message or log line in
+  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), a change to what is sent, stored or logged in
+  [docs/PRIVACY.md](docs/PRIVACY.md), and a new limit in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## Reverse-engineering workflow
 

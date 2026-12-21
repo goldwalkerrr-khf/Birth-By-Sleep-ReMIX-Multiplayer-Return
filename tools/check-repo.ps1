@@ -16,14 +16,15 @@ $forbiddenExtensions = @('.iso', '.cso', '.chd', '.pbp', '.elf', '.prx', '.bin',
 $maxBytes = 1MB
 $allowedEmails = @('noreply@anthropic.com', 'noreply@miragenet.invalid')
 
-# Files that would be committed: tracked + untracked-but-not-ignored. Outside git: everything except bin/.
+# Files that would be committed: tracked + untracked-but-not-ignored. Outside git: everything except bin/ and .git/.
+# -Force everywhere: without it, PowerShell on Linux and macOS skips dotfiles (.gitattributes) and Windows hidden files.
 $files = @()
 $inGit = $false
 try { $null = git rev-parse --is-inside-work-tree 2>$null; $inGit = ($LASTEXITCODE -eq 0) } catch { }
 if ($inGit) {
     $files = @(git ls-files --cached --others --exclude-standard) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 } else {
-    $files = Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\bin\\' } |
+    $files = Get-ChildItem -Recurse -File -Force | Where-Object { $_.FullName.Substring($Root.Length) -notmatch '(^|[\\/])(bin|\.git)[\\/]' } |
         ForEach-Object { $_.FullName.Substring($Root.Length).TrimStart('\', '/') }
 }
 
@@ -45,7 +46,7 @@ foreach ($f in $files) {
     $path = Join-Path $Root $f
     $ext = [System.IO.Path]::GetExtension($f).ToLowerInvariant()
     if ($forbiddenExtensions -contains $ext) { $problems.Add("$f : file type '$ext' is not allowed in this repository"); continue }
-    $len = (Get-Item -LiteralPath $path).Length
+    $len = (Get-Item -LiteralPath $path -Force).Length
     if ($len -gt $maxBytes) { $problems.Add("$f : larger than 1 MB"); continue }
     $bytes = [System.IO.File]::ReadAllBytes($path)
     $probe = [Math]::Min($bytes.Length, 8000)

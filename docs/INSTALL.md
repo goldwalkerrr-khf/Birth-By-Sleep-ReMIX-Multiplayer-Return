@@ -136,19 +136,13 @@ information (`uninstall.cmd` reads the assembly name).
 
 ## Troubleshooting
 
-* **"Could not find ..."**: pass `-GameDir "<game folder>"` (`--game-dir` on Linux), or paste the folder in the guided
-  mode. In Steam: right-click the game > Manage > Browse local files shows the folder.
-* **"not the build MirageNet supports"**: the exe isn't the July 2024 Steam build. If Steam updated the game,
-  MirageNet needs new addresses; `-Force` installs anyway, but the mod stays passive.
-* **"Birth by Sleep is running"**: close the game (and a second test copy, if any) and run the script again.
-* **"The build failed"**: nothing in the game folder was changed. Run `build.cmd` to see the compiler errors, or use
-  a release ZIP.
-* **Kept files after uninstall**: a `MirageNet.dll` that doesn't match the record (for example one copied by hand
-  later) or a config that isn't MirageNet's is never deleted; remove it by hand if you're sure.
-* **Windows blocked the download**: right-click the ZIP > Properties > Unblock, then extract it again.
-* **Nothing happens in game**: check `<game>\MirageNet\logs\MirageNet.log`. Its first line shows the build id,
-  and a "Game build check" line (or an "unsupported executable" warning) follows. A "safe mode (Shift held)" or
-  "turned off" line means MirageNet was switched off for that run (see below).
-* **The game misbehaves and you want to rule MirageNet out**: hold **Shift** while the game starts. MirageNet then
-  logs one line and does nothing else for that run (no hooks, networking or window). `Enabled=false` under
-  `[General]` in `MirageNet\MirageNet.ini` does the same on every start, until you set it back to `true`.
+The installer's messages ("Could not find ...", "not the build MirageNet supports", "Birth by Sleep is running", "The
+build failed", kept files after uninstall, a download Windows blocked), and what to do when nothing happens in the
+game, are in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). To rule MirageNet out when the game misbehaves, hold **Shift**
+while the game starts (safe mode; see [SETTINGS.md](SETTINGS.md#safe-mode-and-turning-miragenet-off)).
+
+## Updating and removing everything
+
+* To update MirageNet, see [UPGRADING.md](UPGRADING.md): every player needs the same build.
+* `uninstall.cmd -Purge` (`--purge` on Linux) also removes the `MirageNet` folder with your settings, logs and research
+  dumps. What MirageNet stores and sends is in [PRIVACY.md](PRIVACY.md).

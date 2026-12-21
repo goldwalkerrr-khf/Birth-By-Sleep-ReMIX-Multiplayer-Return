@@ -1,0 +1,27 @@
+# Editor settings that match the repository's conventions (https://editorconfig.org).
+# Line endings in git are set by .gitattributes; the end_of_line values here match it.
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+# Code and docs wrap at about 120 characters; a few longer lines exist where wrapping would hurt.
+max_line_length = 120
+
+# Windows files: CRLF. Keep .ps1 files ASCII: Windows PowerShell 5.1 reads a file without a BOM as ANSI.
+[*.{cs,ps1,cmd,config}]
+end_of_line = crlf
+
+[*.{sh,py,yml}]
+end_of_line = lf
+
+[*.{yml,config}]
+indent_size = 2
+
+# Markdown: two-space list indents, and a trailing double space is a line break.
+[*.md]
+indent_size = 2
+trim_trailing_whitespace = false
