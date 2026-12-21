@@ -113,6 +113,15 @@ function Move-FileIntoPlace {
     else { [System.IO.File]::Move($Temp, $Destination) }
 }
 
+# True for a config backup name the installer makes ("<exe>.config.bak-yyyyMMdd-HHmmss"), a plain name in the game
+# folder. Anything else read from an install record (a path, "..") is refused, so a damaged or edited record can't make
+# the uninstaller move a file from elsewhere.
+function Test-BackupName {
+    param([string]$Name)
+    if (-not $Name) { return $false }
+    return $Name -match ('^' + [regex]::Escape($script:GameExeName + '.config') + '\.bak-\d{8}-\d{6}$')
+}
+
 function Read-InstallManifest {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }

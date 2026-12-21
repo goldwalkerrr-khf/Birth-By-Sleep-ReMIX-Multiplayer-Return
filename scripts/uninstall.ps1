@@ -62,7 +62,9 @@ if ($configIsMine) {
 # A config backed up at install time goes back in place.
 $backup = $null
 if ($manifest) {
-    if ($manifest.configBackup) {
+    if ($manifest.configBackup -and -not (Test-BackupName $manifest.configBackup)) {
+        Write-Warning "Ignoring the config backup named in the install record ($($manifest.configBackup)): not a backup name the installer makes."
+    } elseif ($manifest.configBackup) {
         if (Test-Path -LiteralPath (Join-Path $GameDir $manifest.configBackup)) { $backup = $manifest.configBackup }
         else { Write-Warning "The config backup recorded at install ($($manifest.configBackup)) is missing; nothing to restore." }
     }

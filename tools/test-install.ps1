@@ -187,6 +187,23 @@ Case 'an existing foreign config is backed up, then restored by uninstall' {
     Check 'summary names the restore' ($u.Output -match 'Restored:') $u.Output
 }
 
+Case 'uninstall ignores a backup name in the record that points outside the game folder' {
+    $g = New-Game
+    $r = Run $install @{ GameDir = $g }
+    Check 'install succeeds' (-not $r.Error) $r.Error
+    $outside = Join-Path (Split-Path -Parent $g) ('outside-' + (Split-Path -Leaf $g) + '.txt')
+    [System.IO.File]::WriteAllText($outside, 'not a config')
+    $manifestFile = Join-Path $g 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.configBackup = '../' + (Split-Path -Leaf $outside)
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'the outside file is untouched' ((Test-Path -LiteralPath $outside) -and ([System.IO.File]::ReadAllText($outside) -eq 'not a config')) ''
+    Check 'no config was put in place' (-not (Test-Path -LiteralPath (Join-Path $g $configName))) ''
+    Remove-Item -LiteralPath $outside -Force
+}
+
 Case '-WhatIf changes nothing' {
     $g = New-Game
     [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)

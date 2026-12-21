@@ -73,7 +73,7 @@ $manifestPath = Join-Path $dataDir 'install.json'
 # A config backup recorded by an earlier install stays recorded, so a reinstall doesn't lose track of it.
 $backupName = $null
 $old = Read-InstallManifest $manifestPath
-if ($old -and $old.configBackup -and (Test-Path -LiteralPath (Join-Path $GameDir $old.configBackup))) { $backupName = $old.configBackup }
+if ($old -and (Test-BackupName $old.configBackup) -and (Test-Path -LiteralPath (Join-Path $GameDir $old.configBackup))) { $backupName = $old.configBackup }
 if ((Test-Path -LiteralPath $config) -and -not (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)) {
     if ($backupName) { Write-Warning "An earlier config backup stays on disk but is no longer recorded: $backupName" }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
