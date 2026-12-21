@@ -20,6 +20,7 @@ namespace MirageNet.Net
     {
         public const byte ProtocolVersion = 1;
         public const int DefaultPort = 47821;
+        public const int DefaultMaxConnections = 16;
 
         private const byte Magic0 = (byte)'M';
         private const byte Magic1 = (byte)'N';
@@ -114,8 +115,15 @@ namespace MirageNet.Net
         public string Name { get { return "UDP"; } }
         public int LocalPort { get; private set; }
 
-        /// <summary>When false, incoming connection attempts are refused (guests, or a full host).</summary>
+        /// <summary>When false, incoming connection attempts are refused (guests).</summary>
         public bool AcceptIncoming { get; set; }
+
+        /// <summary>
+        /// Most connections (live or still handshaking) a host keeps at once; further CONNECTs are refused so a
+        /// flood of connection attempts cannot grow memory without bound. A hosting Session sets it from its
+        /// player count.
+        /// </summary>
+        public int MaxConnections { get; set; }
 
         public event Action<int> Connected;
         public event Action<int, string> Disconnected;
@@ -126,6 +134,7 @@ namespace MirageNet.Net
 
         public UdpTransport(int port)
         {
+            MaxConnections = DefaultMaxConnections;
             _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             try
             {
@@ -229,6 +238,13 @@ namespace MirageNet.Net
                 }
             }
             Remove(c, reason ?? "disconnected");
+        }
+
+        /// <summary>The remote IP address of a connection, or null if it is unknown.</summary>
+        public IPAddress RemoteAddress(int connection)
+        {
+            Conn c;
+            return _byHandle.TryGetValue(connection, out c) ? c.Remote.Address : null;
         }
 
         public int GetRtt(int connection)
@@ -516,6 +532,13 @@ namespace MirageNet.Net
             {
                 BeginPacket(TRefuse, 0);
                 _out.U32(nonce).Str("not hosting", 100);
+                Flush(from);
+                return;
+            }
+            if (_byHandle.Count >= MaxConnections)
+            {
+                BeginPacket(TRefuse, 0);
+                _out.U32(nonce).Str("the host is full", 100);
                 Flush(from);
                 return;
             }
