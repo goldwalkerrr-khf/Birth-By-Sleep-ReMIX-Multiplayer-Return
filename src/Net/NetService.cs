@@ -22,10 +22,68 @@ namespace MirageNet.Net
         public int MaxPlayers;
         public string Mode;
         public bool Compatible;
+        public string Reason = ""; // why it can't be joined ("" when it can)
 
         public override string ToString()
         {
-            return Name + " (" + HostName + ") " + Players + "/" + MaxPlayers + " @ " + EndPoint + (Compatible ? "" : "  [incompatible]");
+            return Name + " (" + HostName + ") " + Players + "/" + MaxPlayers + " @ " + EndPoint + (Compatible ? "" : "  [can't join: " + Reason + "]");
+        }
+    }
+
+    /// <summary>LAN discovery datagrams: a scanner's query 'Q' and a host's reply 'R'.</summary>
+    public static class LanDiscovery
+    {
+        public static byte[] Query(uint nonce)
+        {
+            return new WireWriter(16).U8((byte)'Q').U32(nonce).ToArray();
+        }
+
+        public static bool TryReadQuery(byte[] data, int offset, int count, out uint nonce)
+        {
+            nonce = 0;
+            if (count < 5 || data[offset] != (byte)'Q') return false;
+            nonce = new WireReader(data, offset + 1, count - 1).U32();
+            return true;
+        }
+
+        public static byte[] Reply(uint nonce, string sessionName, string hostName, int players, int maxPlayers, string mode, int port, string buildId)
+        {
+            var w = new WireWriter(128);
+            w.U8((byte)'R').U32(nonce).U16(Session.ProtocolVersion).U32(GameBuild.Fingerprint)
+             .Str(sessionName, 64).Str(hostName, 32).U8((byte)players)
+             .U8((byte)maxPlayers).Str(mode, 32).U16((ushort)port)
+             .Str(buildId, 64); // added last: older scanners stop reading before it
+            return w.ToArray();
+        }
+
+        /// <summary>The host a reply describes, with whether it can be joined; null if it isn't a reply to <paramref name="nonce"/>.</summary>
+        public static LanHostInfo ReadReply(IPEndPoint from, byte[] data, int offset, int count, uint nonce)
+        {
+            try
+            {
+                if (count < 5 || data[offset] != (byte)'R') return null;
+                var r = new WireReader(data, offset + 1, count - 1);
+                if (r.U32() != nonce) return null;
+                ushort proto = r.U16();
+                uint build = r.U32();
+                var info = new LanHostInfo
+                {
+                    Name = r.Str(),
+                    HostName = r.Str(),
+                    Players = r.U8(),
+                    MaxPlayers = r.U8(),
+                    Mode = r.Str(),
+                };
+                info.EndPoint = new IPEndPoint(from.Address, r.U16());
+                string buildId = r.Remaining > 0 ? r.Str() : ""; // older hosts don't send it
+                info.Reason = SessionCompat.WhyNotJoinable(proto, build, buildId);
+                info.Compatible = info.Reason.Length == 0;
+                return info;
+            }
+            catch (WireException)
+            {
+                return null;
+            }
         }
     }
 
@@ -273,11 +331,10 @@ namespace MirageNet.Net
             _scanNonce = (uint)Environment.TickCount;
             ScanResults.Clear();
             _scanner.UnconnectedReceived += OnScanReply;
-            var w = new WireWriter(16);
-            w.U8((byte)'Q').U32(_scanNonce);
+            byte[] query = LanDiscovery.Query(_scanNonce);
             foreach (IPAddress target in BroadcastTargets())
             {
-                for (int i = 0; i < 2; i++) _scanner.SendUnconnected(new IPEndPoint(target, LanPort), w.Buffer, 0, w.Length);
+                for (int i = 0; i < 2; i++) _scanner.SendUnconnected(new IPEndPoint(target, LanPort), query, 0, query.Length);
             }
             _scanEndsMs = Clock.ElapsedMilliseconds + 1500;
             Ui("Scanning the local network...");
@@ -545,47 +602,26 @@ namespace MirageNet.Net
 
         private static void OnHostUnconnected(IPEndPoint from, byte[] data, int offset, int count)
         {
-            if (_session == null || _session.Role != SessionRole.Host || count < 5 || data[offset] != (byte)'Q') return;
-            var r = new WireReader(data, offset + 1, count - 1);
-            uint nonce = r.U32();
-            var w = new WireWriter(128);
-            w.U8((byte)'R').U32(nonce).U16(Session.ProtocolVersion).U32(GameBuild.Fingerprint)
-             .Str(_session.SessionName, 64).Str(Local.Name, 32).U8((byte)_session.PlayerCount)
-             .U8((byte)_session.MaxPlayers).Str("Lobby", 32).U16((ushort)_udpHost.LocalPort);
-            _udpHost.SendUnconnected(from, w.Buffer, 0, w.Length);
+            uint nonce;
+            if (_session == null || _session.Role != SessionRole.Host || !LanDiscovery.TryReadQuery(data, offset, count, out nonce)) return;
+            byte[] reply = LanDiscovery.Reply(nonce, _session.SessionName, Local.Name, _session.PlayerCount, _session.MaxPlayers,
+                "Lobby", _udpHost.LocalPort, Local.BuildId);
+            _udpHost.SendUnconnected(from, reply, 0, reply.Length);
         }
 
         private static void OnScanReply(IPEndPoint from, byte[] data, int offset, int count)
         {
-            try
+            LanHostInfo info = LanDiscovery.ReadReply(from, data, offset, count, _scanNonce);
+            if (info == null) return;
+            // Names other players typed go through the word filter; the build id and the join reason are left alone.
+            info.Name = Shown(info.Name);
+            info.HostName = Shown(info.HostName);
+            info.Mode = Shown(info.Mode);
+            foreach (LanHostInfo existing in ScanResults)
             {
-                if (count < 5 || data[offset] != (byte)'R') return;
-                var r = new WireReader(data, offset + 1, count - 1);
-                if (r.U32() != _scanNonce) return;
-                ushort proto = r.U16();
-                uint build = r.U32();
-                var info = new LanHostInfo
-                {
-                    Name = r.Str(),
-                    HostName = r.Str(),
-                    Players = r.U8(),
-                    MaxPlayers = r.U8(),
-                    Mode = r.Str(),
-                };
-                info.EndPoint = new IPEndPoint(from.Address, r.U16());
-                info.Name = Shown(info.Name);
-                info.HostName = Shown(info.HostName);
-                info.Mode = Shown(info.Mode);
-                info.Compatible = proto == Session.ProtocolVersion && build == GameBuild.Fingerprint;
-                foreach (LanHostInfo existing in ScanResults)
-                {
-                    if (existing.EndPoint.Equals(info.EndPoint)) return;
-                }
-                ScanResults.Add(info);
+                if (existing.EndPoint.Equals(info.EndPoint)) return;
             }
-            catch (WireException)
-            {
-            }
+            ScanResults.Add(info);
         }
 
         private static IEnumerable<IPAddress> BroadcastTargets()

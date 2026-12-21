@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using MirageNet.Core;
 
 namespace MirageNet.Net
@@ -151,10 +152,12 @@ namespace MirageNet.Net
         public int MaxMembers;
         public string Mode;
         public string Build;
+        public bool Compatible;
+        public string Reason = ""; // why it can't be joined ("" when it can)
 
         public override string ToString()
         {
-            return Name + " (" + HostName + ") " + Members + "/" + MaxMembers + "  " + Mode;
+            return Name + " (" + HostName + ") " + Members + "/" + MaxMembers + "  " + Mode + (Compatible ? "" : "  [can't join: " + Reason + "]");
         }
     }
 
@@ -196,7 +199,8 @@ namespace MirageNet.Net
 
         public const string KeyMarker = "mn";
         public const string KeyProto = "mn_proto";
-        public const string KeyBuild = "mn_build";
+        public const string KeyBuild = "mn_build";     // game fingerprint
+        public const string KeyModBuild = "mn_mod";    // MirageNet build id (Mod.BuildId)
         public const string KeyName = "mn_name";
         public const string KeyHost = "mn_host";
         public const string KeyMode = "mn_mode";
@@ -299,6 +303,7 @@ namespace MirageNet.Net
                     _api.SetLobbyData(LobbyId, KeyMarker, "1");
                     _api.SetLobbyData(LobbyId, KeyProto, Session.ProtocolVersion.ToString());
                     _api.SetLobbyData(LobbyId, KeyBuild, GameBuild.Fingerprint.ToString("X8"));
+                    _api.SetLobbyData(LobbyId, KeyModBuild, Mod.BuildId);
                     _api.SetLobbyData(LobbyId, KeyName, _createName ?? "Mirage Arena");
                     _api.SetLobbyData(LobbyId, KeyHost, _api.PersonaName());
                     _api.SetLobbyData(LobbyId, KeyMode, _createMode ?? "Lobby");
@@ -365,7 +370,7 @@ namespace MirageNet.Net
             {
                 ulong id = _api.LobbyByIndex(i);
                 if (id == 0) continue;
-                list.Add(new LobbyInfo
+                var info = new LobbyInfo
                 {
                     Id = id,
                     Name = _api.LobbyData(id, KeyName),
@@ -374,10 +379,23 @@ namespace MirageNet.Net
                     Build = _api.LobbyData(id, KeyBuild),
                     Members = _api.LobbyMembers(id).Count,
                     MaxMembers = _api.LobbyMemberLimit(id),
-                });
+                };
+                info.Reason = WhyNotJoinable(id, info.Build);
+                info.Compatible = info.Reason.Length == 0;
+                list.Add(info);
             }
             var h = ListReady;
             if (h != null) h(list);
+        }
+
+        /// <summary>The join check for a listed lobby; missing or unreadable values count as different.</summary>
+        private string WhyNotJoinable(ulong lobby, string game)
+        {
+            ushort proto;
+            if (!ushort.TryParse(_api.LobbyData(lobby, KeyProto), NumberStyles.None, CultureInfo.InvariantCulture, out proto)) proto = 0;
+            uint fingerprint;
+            if (!uint.TryParse(game, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out fingerprint)) fingerprint = ~GameBuild.Fingerprint;
+            return SessionCompat.WhyNotJoinable(proto, fingerprint, _api.LobbyData(lobby, KeyModBuild));
         }
 
         private void Fail(string why)

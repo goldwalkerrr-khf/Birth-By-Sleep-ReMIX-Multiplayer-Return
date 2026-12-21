@@ -8,6 +8,7 @@ require the notices that follow to stay with the code.
 "Insaniquarium - Remastered Mod by undecuple", <https://github.com/undecuple/insaniquarium-remastered>, MIT.
 Adapted here: the word filter (`src/Net/WordFilter.cs`, `src/Net/WordList.cs`, from `mods/coop/wordfilter.h` and
 `wordfilter.cpp`) and its tests (`tests/WordFilterTests.cs`, from `hosttests/wordfilter_test.cpp`).
+Also adapted: the compatibility check for listed sessions (`src/Net/SessionCompat.cs`, from `mods/coop/coop.cpp`).
 
 ```
 MIT License

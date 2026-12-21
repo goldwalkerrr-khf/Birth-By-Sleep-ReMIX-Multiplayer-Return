@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using MirageNet;
+using MirageNet.Core;
 using MirageNet.Net;
 
 /// <summary>
@@ -32,6 +34,8 @@ internal static class NetTests
         Run("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
         Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
         Run("LAN discovery datagrams over loopback", Discovery);
+        Run("Join check: protocol, game version and MirageNet build each give a reason", JoinCheckReasons);
+        Run("LAN discovery shows a different MirageNet build as not joinable", DiscoveryShowsBuild);
         Run("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
         Run("Native: import-slot hook routes through managed code and back", NativeTests.ImportSlotHook);
         Run("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
@@ -55,6 +59,7 @@ internal static class NetTests
         Run("Word filter: leetspeak and spaced letters", WordFilterTests.Disguised);
         Run("Word filter: innocent words that contain listed ones pass (Scunthorpe)", WordFilterTests.Scunthorpe);
         Run("Word filter: empty and very long input", WordFilterTests.EmptyAndLong);
+        Run("Steam lobby: the list marks lobbies of other builds as not joinable", SteamLobbyTests.ListShowsWhichLobbiesCanBeJoined);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
@@ -757,6 +762,86 @@ internal static class NetTests
         scanner.SendUnconnected(new IPEndPoint(IPAddress.Loopback, port), q, 0, q.Length);
         PumpUntil(() => answer != null, 3000, host.Poll, scanner.Poll);
         Check(answer == "R:Q42", "unexpected discovery answer " + answer);
+        host.Dispose();
+        scanner.Dispose();
+    }
+
+    private static void JoinCheckReasons()
+    {
+        const string mine = "0.1.0+aaaaaaaaaaaa";
+        Check(SessionCompat.WhyNotJoinable(3, 0x1234, mine, 3, 0x1234, mine) == "", "the same session was not joinable");
+        string r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 3, 0x1234, "0.1.0+bbbbbbbbbbbb");
+        Check(r == "different MirageNet build (host 0.1.0+bbbbbbbbbbbb)", "other build: '" + r + "'");
+        r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 3, 0x1234, "0.2.0+unstamped");
+        Check(r == "different MirageNet build (host 0.2.0+unstamped)", "unstamped local build: '" + r + "'");
+        // A received build id is shown only in the format builds have; anything else is never shown raw.
+        foreach (string bad in new[] { "visit evil.example now", "0.1.0+BBBBBBBBBBBB", "0.1.0+bbbbbbbbbbbbb", "0.1.0+bbbbbbbbbbbb ", "0.1.0+bbbbbbbbbbbb\n", "+bbbbbbbbbbbb" })
+        {
+            r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 3, 0x1234, bad);
+            Check(r == "different MirageNet build (host build unknown)", "malformed build id '" + bad + "' gave: '" + r + "'");
+        }
+        r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 3, 0x1234, "");
+        Check(r.StartsWith("different MirageNet build"), "missing build id (older host): '" + r + "'");
+        r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 3, 0x9999, mine);
+        Check(r == "different game version", "other game: '" + r + "'");
+        r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 2, 0x1234, mine);
+        Check(r.StartsWith("older MirageNet protocol"), "older host: '" + r + "'");
+        r = SessionCompat.WhyNotJoinable(3, 0x1234, mine, 4, 0x9999, "x");
+        Check(r.StartsWith("newer MirageNet protocol"), "newer host (protocol is checked first): '" + r + "'");
+    }
+
+    private static void DiscoveryShowsBuild()
+    {
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var scanner = new UdpTransport(0);
+        string hostBuild = Mod.BuildId;
+        bool oldHost = false;
+        host.UnconnectedReceived += (from, data, off, len) =>
+        {
+            uint n;
+            if (!LanDiscovery.TryReadQuery(data, off, len, out n)) return;
+            byte[] reply;
+            if (oldHost)
+            {
+                // What hosts before the build id field sent.
+                var w = new WireWriter(128);
+                w.U8((byte)'R').U32(n).U16(Session.ProtocolVersion).U32(GameBuild.Fingerprint)
+                 .Str("Arena", 64).Str("Aqua", 32).U8(1).U8(3).Str("Lobby", 32).U16((ushort)port);
+                reply = w.ToArray();
+            }
+            else reply = LanDiscovery.Reply(n, "Arena", "Aqua", 1, 3, "Lobby", port, hostBuild);
+            host.SendUnconnected(from, reply, 0, reply.Length);
+        };
+        LanHostInfo found = null;
+        scanner.UnconnectedReceived += (from, data, off, len) => found = LanDiscovery.ReadReply(from, data, off, len, 42);
+        Func<LanHostInfo> scan = () =>
+        {
+            found = null;
+            byte[] q = LanDiscovery.Query(42);
+            scanner.SendUnconnected(new IPEndPoint(IPAddress.Loopback, port), q, 0, q.Length);
+            PumpUntil(() => found != null, 3000, host.Poll, scanner.Poll);
+            return found;
+        };
+
+        LanHostInfo same = scan();
+        Check(same.Name == "Arena" && same.EndPoint.Port == port, "reply fields lost: " + same);
+        Check(same.Compatible && same.Reason == "", "a same-build host is not joinable: " + same.Reason);
+
+        hostBuild = "0.0.9+0123456789ab";
+        LanHostInfo other = scan();
+        Check(!other.Compatible && other.Reason == "different MirageNet build (host 0.0.9+0123456789ab)",
+            "a different-build host was not greyed with the reason: '" + other.Reason + "'");
+
+        hostBuild = "0.0.9+" + new string('f', 100); // over-long: cut at 64 bytes on the wire, still not a build id
+        LanHostInfo junk = scan();
+        Check(!junk.Compatible && junk.Reason == "different MirageNet build (host build unknown)",
+            "an over-long build id was shown: '" + junk.Reason + "'");
+
+        oldHost = true;
+        LanHostInfo old = scan();
+        Check(!old.Compatible && old.Reason.StartsWith("different MirageNet build"),
+            "an older host's reply (no build id) was not greyed: '" + old.Reason + "'");
         host.Dispose();
         scanner.Dispose();
     }
