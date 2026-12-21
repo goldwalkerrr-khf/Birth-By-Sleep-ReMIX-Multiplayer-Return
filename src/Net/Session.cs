@@ -60,12 +60,27 @@ namespace MirageNet.Net
         public static int SilenceTimeoutMs = 12000;
         public static int JoinTimeoutMs = 20000;
 
+        // LAN / direct IP only. A rejected connection gets RejectGraceMs for the reliable reject to arrive, then the
+        // host drops it (the disconnect carries the reason too). An address that sends PasswordAttemptLimit wrong
+        // passwords within PasswordLockoutMs has every HELLO refused for PasswordLockoutMs after the last of them.
+        public static int RejectGraceMs = 1000;
+        // A UDP connection that has not joined (or been rejected) within HandshakeTimeoutMs is dropped, so silent
+        // connections that only answer heartbeats cannot hold the connection cap and block real joins.
+        public static int HandshakeTimeoutMs = 10000;
+        public static int PasswordAttemptLimit = 5;
+        public static int PasswordLockoutMs = 60000;
+        private const int ConnectionMargin = 4; // UDP connections allowed beyond the guest slots (joins, rejects, rejoins)
+
         private readonly ITransport _transport;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly WireWriter _w = new WireWriter(512);
         private readonly LocalPlayerInfo _local;
         private readonly Dictionary<int, long> _lastHeard = new Dictionary<int, long>();
         private readonly Dictionary<int, long> _lastPing = new Dictionary<int, long>();
+        private readonly Dictionary<int, long> _dropAt = new Dictionary<int, long>();      // rejected connections
+        private readonly Dictionary<int, string> _dropReason = new Dictionary<int, string>();
+        private readonly Dictionary<int, long> _handshakeDeadline = new Dictionary<int, long>(); // host, UDP: not joined yet
+        private readonly Dictionary<string, PasswordAttempts> _attempts = new Dictionary<string, PasswordAttempts>();
         private int _hostConnection = -1;
         private long _joinStartedMs;
         private long _lastHelloMs = -100000;
@@ -104,11 +119,19 @@ namespace MirageNet.Net
             _transport.Received += OnReceived;
         }
 
+        private sealed class PasswordAttempts
+        {
+            public int Wrong;
+            public long WindowStartMs, LockedUntilMs;
+        }
+
         public static Session CreateHost(ITransport transport, LocalPlayerInfo local, string name, int maxPlayers)
         {
             var s = new Session(transport, local, SessionRole.Host);
             s.SessionName = string.IsNullOrEmpty(name) ? "Mirage Arena" : name;
             s.MaxPlayers = Math.Max(2, Math.Min(MaxSlots, maxPlayers));
+            var udp = transport as UdpTransport;
+            if (udp != null) udp.MaxConnections = s.MaxPlayers - 1 + ConnectionMargin;
             s.LocalSlot = 0;
             s.Members[0] = new Member { Slot = 0, Name = local.Name, Character = local.Character, PingMs = 0 };
             s.State = SessionState.Joined;
@@ -164,6 +187,22 @@ namespace MirageNet.Net
                     return;
                 }
                 if (_hostConnection > 0 && now - _lastHelloMs >= 2000) SendHello();
+            }
+
+            foreach (int conn in new List<int>(_handshakeDeadline.Keys))
+            {
+                if (now < _handshakeDeadline[conn]) continue;
+                _handshakeDeadline.Remove(conn);
+                _transport.Disconnect(conn, "no join handshake within " + HandshakeTimeoutMs / 1000 + " s");
+            }
+
+            foreach (int conn in new List<int>(_dropAt.Keys))
+            {
+                if (now < _dropAt[conn]) continue;
+                string reason = _dropReason[conn];
+                _dropAt.Remove(conn);
+                _dropReason.Remove(conn);
+                _transport.Disconnect(conn, reason);
             }
 
             foreach (int conn in new List<int>(_lastHeard.Keys))
@@ -280,6 +319,7 @@ namespace MirageNet.Net
         private void OnConnected(int conn)
         {
             _lastHeard[conn] = Now;
+            if (Role == SessionRole.Host && _transport is UdpTransport) _handshakeDeadline[conn] = Now + HandshakeTimeoutMs;
             if (Role == SessionRole.Guest)
             {
                 if (_hostConnection <= 0) _hostConnection = conn;
@@ -291,6 +331,9 @@ namespace MirageNet.Net
         {
             _lastHeard.Remove(conn);
             _lastPing.Remove(conn);
+            _dropAt.Remove(conn);
+            _dropReason.Remove(conn);
+            _handshakeDeadline.Remove(conn);
             if (State == SessionState.Closed) return;
             if (Role == SessionRole.Guest)
             {
@@ -306,7 +349,7 @@ namespace MirageNet.Net
 
         private void OnReceived(int conn, byte channel, byte[] data, int offset, int count)
         {
-            if (State == SessionState.Closed || count < 1) return;
+            if (State == SessionState.Closed || count < 1 || _dropAt.ContainsKey(conn)) return; // rejected: ignored until dropped
             _lastHeard[conn] = Now;
             try
             {
@@ -417,7 +460,17 @@ namespace MirageNet.Net
             if (proto != ProtocolVersion) { Reject(conn, "MirageNet protocol mismatch (host " + ProtocolVersion + ", you " + proto + "). Install the same MirageNet version."); return; }
             if (build != GameBuild.Fingerprint) { Reject(conn, "different game build. Both players need the same game version and MirageNet version."); return; }
             if (modVersion != _local.BuildId) { Reject(conn, "different MirageNet build (host " + _local.BuildId + ", you " + modVersion + "). Both players need to install the same code."); return; }
-            if (SessionPassword.Length > 0 && password != SessionPassword) { Reject(conn, "wrong session password"); return; }
+            if (SessionPassword.Length > 0)
+            {
+                PasswordAttempts a = Attempts(conn);
+                if (a != null && Now < a.LockedUntilMs) { Reject(conn, "too many wrong passwords from this address; try again later"); return; }
+                if (password != SessionPassword)
+                {
+                    if (a != null) CountWrongPassword(a);
+                    Reject(conn, "wrong session password");
+                    return;
+                }
+            }
 
             int slot = -1;
             for (int i = 1; i < MaxPlayers; i++)
@@ -428,6 +481,7 @@ namespace MirageNet.Net
 
             if (name.Length == 0) name = "Player " + (slot + 1);
             Members[slot] = new Member { Slot = (byte)slot, Name = name, Character = character, Connection = conn };
+            _handshakeDeadline.Remove(conn);
             SendWelcome(conn, (byte)slot);
             _rosterDirty = true;
             Notify(name + " joined (" + _transport.Describe(conn) + ", MirageNet " + modVersion + ")",
@@ -445,7 +499,48 @@ namespace MirageNet.Net
             Log.Info("Rejecting " + _transport.Describe(conn) + ": " + reason);
             Begin(MReject).Str(reason);
             SendControl(conn);
-            // Let the reject reach the guest before the connection is dropped by silence; the guest closes itself.
+            // Over Steam the guest closes itself. Over UDP a modified client could stay and keep guessing, so the
+            // host stops listening to the connection and drops it once the reliable reject has had time to arrive.
+            if (!(_transport is UdpTransport)) return;
+            _lastHeard.Remove(conn);
+            _lastPing.Remove(conn);
+            _handshakeDeadline.Remove(conn); // the reject grace decides when it goes
+            _dropAt[conn] = Now + RejectGraceMs;
+            _dropReason[conn] = reason;
+        }
+
+        /// <summary>Wrong-password bookkeeping for the connection's remote address (UDP only; null otherwise).</summary>
+        private PasswordAttempts Attempts(int conn)
+        {
+            var udp = _transport as UdpTransport;
+            System.Net.IPAddress address = udp != null ? udp.RemoteAddress(conn) : null;
+            if (address == null) return null;
+            string key = address.ToString();
+            PasswordAttempts a;
+            if (_attempts.TryGetValue(key, out a)) return a;
+            long now = Now;
+            foreach (string old in new List<string>(_attempts.Keys)) // forget addresses that are quiet again
+            {
+                PasswordAttempts o = _attempts[old];
+                if (now >= o.LockedUntilMs && now - o.WindowStartMs > PasswordLockoutMs) _attempts.Remove(old);
+            }
+            a = new PasswordAttempts { WindowStartMs = now };
+            _attempts[key] = a;
+            return a;
+        }
+
+        private void CountWrongPassword(PasswordAttempts a)
+        {
+            long now = Now;
+            if (now - a.WindowStartMs > PasswordLockoutMs)
+            {
+                a.Wrong = 0;
+                a.WindowStartMs = now;
+            }
+            if (++a.Wrong < PasswordAttemptLimit) return;
+            a.LockedUntilMs = now + PasswordLockoutMs;
+            a.Wrong = 0;
+            a.WindowStartMs = now;
         }
 
         private void HandleAsGuest(byte type, WireReader r)

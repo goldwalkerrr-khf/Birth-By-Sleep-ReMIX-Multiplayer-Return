@@ -22,6 +22,10 @@ internal static class NetTests
         Run("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Run("Session: wrong password and full session are rejected", SessionRejects);
         Run("Session: a different MirageNet build is rejected", SessionBuildMismatch);
+        Run("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
+        Run("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
+        Run("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
+        Run("UDP: connections that never send HELLO are dropped and free the cap", SessionHandshakeDeadline);
         Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
         Run("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
         Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
@@ -332,6 +336,139 @@ internal static class NetTests
         Check(closed.Contains("different MirageNet build"), "reason was: " + closed);
         Check(CountMembers(host.Session) == 1, "the mismatched guest got a slot");
         host.Session.Leave("done");
+    }
+
+    /// <summary>A modified client: a raw transport that sends HELLO frames itself and never closes on a reject.</summary>
+    private sealed class RawClient
+    {
+        public readonly UdpTransport Transport = new UdpTransport(0);
+        public int Conn = -1;
+        public bool Connected, Rejected;
+        public string DisconnectReason;
+
+        public RawClient(int port)
+        {
+            Transport.Connected += c => Connected = true;
+            Transport.Disconnected += (c, reason) => DisconnectReason = reason;
+            Transport.Received += (c, ch, data, off, len) =>
+            {
+                if (len > 0 && data[off] == 3) Rejected = true;
+                if (len >= 5 && data[off] == 7) // answer the host's heartbeat PING with a PONG, as a live peer would
+                {
+                    var w = new WireWriter(8);
+                    w.U8(8).Raw(data, off + 1, 4);
+                    Transport.Send(c, Channels.Control, Delivery.Reliable, w.Buffer, 0, w.Length);
+                }
+            };
+            Conn = Transport.Connect(new IPEndPoint(IPAddress.Loopback, port));
+        }
+
+        public void Hello(string password)
+        {
+            var w = new WireWriter(256);
+            w.U8(1).U16(Session.ProtocolVersion).U32(MirageNet.Core.GameBuild.Fingerprint).Str(MirageNet.Mod.BuildId)
+             .Str("Raw").U8(0).Str(password);
+            Transport.Send(Conn, Channels.Control, Delivery.Reliable, w.Buffer, 0, w.Length);
+        }
+
+        public void Poll() { Transport.Poll(); }
+    }
+
+    private static int HeartbeatEntries(Session s)
+    {
+        var f = typeof(Session).GetField("_lastHeard", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        return ((System.Collections.ICollection)f.GetValue(s)).Count;
+    }
+
+    private static void SessionRejectDisconnects()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "secret");
+        var raw = new RawClient(port);
+        PumpUntil(() => raw.Connected, 5000, host.Poll, raw.Poll);
+        raw.Hello("guess1");
+        PumpUntil(() => raw.Rejected, 5000, host.Poll, raw.Poll);
+        // A modified client ignores the reject and retries on the same connection with another guess.
+        raw.Hello("secret");
+        PumpUntil(() => raw.DisconnectReason != null, 5000, host.Poll, raw.Poll);
+        PumpFor(200, host.Poll, raw.Poll);
+        Check(CountMembers(host.Session) == 1, "the rejected connection joined with a retried HELLO");
+        Check(HeartbeatEntries(host.Session) == 0, "the host still tracks the rejected connection");
+        host.Session.Leave("done");
+        raw.Transport.Dispose();
+    }
+
+    private static void SessionPasswordLockout()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "secret");
+        for (int i = 0; i < 5; i++)
+        {
+            Peer wrong = MakeGuest(port, "Guess" + i, "guess" + i);
+            PumpUntil(() => wrong.ClosedReason != null, 5000, host.Poll, wrong.Poll);
+            Check(wrong.ClosedReason.Contains("password"), "reason was: " + wrong.ClosedReason);
+        }
+        // The right password from the same address is refused while the lockout lasts.
+        Peer right = MakeGuest(port, "Right", "secret");
+        PumpUntil(() => right.ClosedReason != null || right.Session.State == SessionState.Joined, 5000, host.Poll, right.Poll);
+        Check(right.Session.State != SessionState.Joined, "joined during the lockout");
+        Check(right.ClosedReason.Contains("too many"), "reason was: " + right.ClosedReason);
+        Check(CountMembers(host.Session) == 1, "the locked-out guest got a slot");
+        host.Session.Leave("done");
+    }
+
+    private static void UdpConnectionCap()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 2, "");
+        // Cap for 2 players: 1 guest + a margin of 4 = 5 connections.
+        var clients = new List<RawClient>();
+        for (int i = 0; i < 8; i++) clients.Add(new RawClient(port));
+        Func<bool> settled = () =>
+        {
+            foreach (RawClient c in clients) if (!c.Connected && c.DisconnectReason == null) return false;
+            return true;
+        };
+        var pumps = new List<Action> { host.Poll };
+        foreach (RawClient c in clients) pumps.Add(c.Poll);
+        PumpUntil(settled, 5000, pumps.ToArray());
+        int connected = 0, refused = 0;
+        foreach (RawClient c in clients)
+        {
+            if (c.Connected) connected++;
+            else if (c.DisconnectReason.Contains("refused")) refused++;
+        }
+        Check(connected == 5 && refused == 3, connected + " connected and " + refused + " refused, expected 5 and 3");
+        host.Session.Leave("done");
+        foreach (RawClient c in clients) c.Transport.Dispose();
+    }
+
+    private static void SessionHandshakeDeadline()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 2, "");
+        // Fill the cap (5 for 2 players) with clients that answer heartbeats but never send HELLO.
+        var squatters = new List<RawClient>();
+        var pumps = new List<Action> { host.Poll };
+        for (int i = 0; i < 5; i++)
+        {
+            var c = new RawClient(port);
+            squatters.Add(c);
+            pumps.Add(c.Poll);
+        }
+        PumpUntil(() => squatters.TrueForAll(c => c.Connected), 5000, pumps.ToArray());
+        var probe = new RawClient(port);
+        PumpUntil(() => probe.Connected || probe.DisconnectReason != null, 5000, host.Poll, probe.Poll);
+        Check(!probe.Connected, "the cap was not full");
+        probe.Transport.Dispose();
+        // They answer heartbeats, so only the host's handshake deadline (10 s by default) can drop them.
+        PumpUntil(() => squatters.TrueForAll(c => c.DisconnectReason != null), 14000, pumps.ToArray());
+        Peer real = MakeGuest(port, "Real", "");
+        pumps.Add(real.Poll);
+        PumpUntil(() => real.Session.State == SessionState.Joined || real.ClosedReason != null, 5000, pumps.ToArray());
+        Check(real.Session.State == SessionState.Joined, "a real guest could not join: " + real.ClosedReason);
+        host.Session.Leave("done");
+        foreach (RawClient c in squatters) c.Transport.Dispose();
     }
 
     private static void SessionTimeout()
