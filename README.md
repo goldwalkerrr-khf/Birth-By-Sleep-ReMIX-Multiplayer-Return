@@ -78,6 +78,14 @@ flag anything. On Linux and the Steam Deck (experimental): `bash scripts/install
 * Testing with two game copies on one PC (`launch-instance2.cmd`) and the experimental online Mirage Arena lobby are
   described in [docs/TESTING.md](docs/TESTING.md).
 
+## Help
+
+* [Troubleshooting](docs/TROUBLESHOOTING.md): what the messages and log lines mean, and what to do.
+* [Known issues](docs/KNOWN_ISSUES.md): what doesn't work yet, and the limits by design.
+* [Updating](docs/UPGRADING.md): new MirageNet versions, settings, and game updates.
+* [Privacy](docs/PRIVACY.md): what MirageNet sends to other players, what it logs, and how to delete everything.
+* Still stuck? Use the issue forms ([CONTRIBUTING.md](CONTRIBUTING.md#reporting-a-bug-or-test-result)).
+
 ## Building and testing
 
 ```powershell
@@ -114,8 +122,8 @@ tools/test-release.ps1  test for the version check and the release ZIP
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original), and
                         check-game.py, which says whether an exe is the supported build
 tools/check-repo.ps1    pre-push check: no game files, no personal data
-docs/                   install, settings and testing guides, game updates, reverse-engineering notes, roadmap,
-                        code map
+docs/                   install, settings, testing, troubleshooting, updating and privacy guides, game updates,
+                        known issues, reverse-engineering notes, roadmap, code map
 ```
 ## AI Usage Disclaimer
 

@@ -1,0 +1,80 @@
+# Known issues and limits
+
+MirageNet is in early development (0.1.0). This page lists what doesn't work yet and the limits that are there by
+design, so you don't need to report them. What is planned, and in which order, is in [ROADMAP.md](ROADMAP.md).
+
+If you find something that isn't here, please use the issue forms: a
+[Bug report](https://github.com/goldwalkerrr-khf/MirageNet/issues/new?template=bug_report.yml), a
+[Test result](https://github.com/goldwalkerrr-khf/MirageNet/issues/new?template=test_result.yml) for a test session
+(good or bad), or a [Feature request](https://github.com/goldwalkerrr-khf/MirageNet/issues/new?template=feature_request.yml).
+Security problems go through [SECURITY.md](../SECURITY.md) instead. [TROUBLESHOOTING.md](TROUBLESHOOTING.md) explains
+the messages MirageNet shows.
+
+## Multiplayer gameplay isn't there yet
+
+* **Matches don't work.** Co-op Arena, Versus, Command Board and Rumble Racing matches are not started
+  ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
+* **The online Mirage Arena lobby is experimental.** The lobby goes online and remote players spawn and move, but
+  this has been confirmed only with the single-PC ghost self-test. A test with two game copies (or two PCs) is still
+  to come, and staying online through transporters needs another in-game test. Untick the lobby boxes before you start
+  a match ([TESTING.md](TESTING.md#experimental-online-mirage-arena-lobby)).
+* **No PSP Mirage Arena content.** The PSP's match tuning, Taunt, Group Esuna and MVP ranking need data from a dump of
+  your own PSP copy and are not started (Phase 6).
+* **Command Board and Rumble Racing haven't been studied in the game yet**, and hosting and joining haven't been
+  tested between two PCs (Phase 2).
+* **Steam play needs a test with two Steam accounts.** Steam lobbies and Steam networking are unit-tested, not yet
+  tested between two players.
+* **No reconnect, no resync.** A dropped connection ends your part of the session; join again. Desync detection,
+  latency tuning, a host leaving mid-match and NAT edge cases on direct IP are later work (Phase 7).
+
+## Game build
+
+* **Only one game build is supported:** the Steam release of July 2024 (Steam buildid 15194255, Birth by Sleep exe
+  `0x669E3897`). Other stores' releases, such as the Epic Games Store version, aren't supported.
+* **A game update stops MirageNet** until a MirageNet release with addresses for the new build is out. MirageNet then
+  logs "Unsupported build" and stays out of the game ([UPGRADING.md](UPGRADING.md#after-a-game-update)).
+
+## Linux and Steam Deck
+
+* **Unproven.** Nobody has confirmed yet that MirageNet works under Proton. The bash install scripts are tested
+  against fake game folders only ([INSTALL.md](INSTALL.md#linux-and-steam-deck-experimental)). Reports are welcome,
+  good or bad, with the "Test result" form.
+* The Linux scripts never build: use a release ZIP, or a DLL built on Windows.
+
+## Networking limits
+
+* **Session size:** 2 to 6 players (`[Network] MaxPlayers`, default 3). The host relays everything, so its upload
+  matters most.
+* **UDP connection limit (LAN and direct IP):** the host accepts as many connections as it has guest slots, plus four,
+  counting joins in progress and refused connections. A burst of failed joins can fill that for a few seconds; joiners
+  then see "the host is full" and can try again a little later.
+* **Timeouts:** a UDP connection that is silent for 10 seconds, a Steam peer silent for 20 seconds, or a session peer
+  that misses heartbeats for 12 seconds is dropped. A connection that hasn't finished joining in 10 seconds is dropped
+  by the host, and a guest gives up joining after 20 seconds.
+* **Wrong passwords:** five wrong passwords within a minute lock the sender's IP address out for a minute. Players
+  sharing one router or public IP address share that count.
+* **LAN and direct IP are unencrypted and show IP addresses:** the host and guests see each other's IP addresses, and
+  the password and chat travel as plain text ([PRIVACY.md](PRIVACY.md#your-ip-address)). Steam play doesn't have
+  these issues.
+* **IPv4 only**, and internet play over direct IP needs the host to forward its UDP port (default 47821). Steam
+  hosting needs no forwarding.
+* **LAN scans** reach only the local network segment, and only hosts using the same `LanPort` as you.
+* **The public Steam lobby list** shows at most 50 lobbies.
+* **The test copy** (`launch-instance2.cmd`) has no Steam features; connect the two copies over LAN.
+
+## Other limits
+
+* **Research mode** is for reverse engineering only. It writes up to 400 memory dumps of game objects to
+  `MirageNet\research` and logs much more. It is off by default; leave it off unless you are helping with reverse
+  engineering, and never share the dumps ([PRIVACY.md](PRIVACY.md#research-mode)).
+* **The DLL is not bit-for-bit reproducible.** Windows' built-in C# compiler writes a new module ID and timestamp into
+  every build, so two builds of the same sources differ, and so do their ZIP hashes. What multiplayer compares is the
+  build id, a hash of the sources, which is the same for everyone building the same tag
+  ([RELEASING.md](RELEASING.md#reproducibility)).
+* **The word filter** is an English list that matches only the letters A to Z, and it replaces the whole text with
+  `***`, so it can hide harmless text and miss words in other scripts. `[General] FilterText=false` turns it off
+  ([PRIVACY.md](PRIVACY.md#the-word-filter)).
+* **Settings take effect at the next game start**, except the name and character set in the Mirage Link window,
+  which change while the game runs (a new name is used from your next join). There is no password field in the window:
+  set `[Network] Password` in `MirageNet.ini`.
+* **Logs stop at 64 MB per run.**

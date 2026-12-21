@@ -70,6 +70,9 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 - `tools/re/check-game.py` says whether a Birth by Sleep exe is the supported build, and what differs if not
   (Python 3, read-only, prints no full path unless asked); `docs/GAME-UPDATES.md` explains what happens when Steam
   updates the game, how to report a new build and how a maintainer supports it.
+- Player guides: troubleshooting from the messages MirageNet shows (`docs/TROUBLESHOOTING.md`), known issues and
+  limits (`docs/KNOWN_ISSUES.md`), updating (`docs/UPGRADING.md`) and privacy (`docs/PRIVACY.md`), listed under
+  "Help" in the README.
 
 ### Fixed
 

@@ -68,6 +68,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates, SHA pins) |
 | `CHANGELOG.md` | The single source of release notes; `Mod.Version` needs a section in it |
 | `docs/` | Install, settings, testing and releasing guides, what to do after a game update ([GAME-UPDATES.md](GAME-UPDATES.md)), reverse-engineering notes, roadmap, this map |
+| `docs/TROUBLESHOOTING.md`, `KNOWN_ISSUES.md`, `UPGRADING.md`, `PRIVACY.md` | Player guides: messages and log lines with their causes and fixes; current limits; updating MirageNet and settings; what is sent, stored and logged |
 
 ## 2. Diagrams
 
@@ -291,6 +292,7 @@ flowchart TD
 | Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. Make the same change in `scripts/install.sh`, `uninstall.sh` and `common.sh` and cover it in `tools/test-install.sh`; keep `install.json` readable by both. |
 | Change the release | `tools/release/make-package.ps1`, `check-version.ps1`, `INSTALL.txt`, `.github/workflows/release.yml` and `.github/release.yml`; cover it in `tools/test-release.ps1`, and update [RELEASING.md](RELEASING.md). |
 | Make a release | A `CHANGELOG.md` line under `[Unreleased]` with each change players notice; to release, follow [RELEASING.md](RELEASING.md). |
+| Add a message players see | The message, then its cause and fix in [TROUBLESHOOTING.md](TROUBLESHOOTING.md); if it changes what is sent, stored or logged, [PRIVACY.md](PRIVACY.md) too. |
 
 ## 4. Data and privacy boundaries
 
@@ -306,5 +308,6 @@ Players paste logs into public issues, so the code keeps personal data out of th
   moved untouched old files to off) and its dumps are never shared ([TESTING.md](TESTING.md), research mode).
 - `tools/check-repo.ps1` (also in CI) refuses game files, binaries and personal strings in the repository.
 
-The rules themselves are in [CONTRIBUTING.md](../CONTRIBUTING.md) (Rule 1 and Rule 2) and
+What this means for players (what is sent to whom, what is stored and logged) is in [PRIVACY.md](PRIVACY.md). The
+rules themselves are in [CONTRIBUTING.md](../CONTRIBUTING.md) (Rule 1 and Rule 2) and
 [SECURITY.md](../SECURITY.md); the filter's scope is in `src/Net/WordFilter.cs`.

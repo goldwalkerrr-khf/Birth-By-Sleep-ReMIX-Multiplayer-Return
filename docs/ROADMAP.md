@@ -84,3 +84,8 @@ player in a session must have (enforced by the handshake).
 Reconnect after short drops, desync detection with resync, latency compensation tuning, host leaving mid-match,
 NAT edge cases on direct IP, and long-session soak tests. "Stable and consistent" is judged here against real play
 logs, not assumed.
+
+## Later ideas
+Not planned for a phase yet; each is revisited when its reason comes up.
+* An open-source relay/lobby server as an optional transport: revisit if Steam P2P becomes unavailable or
+  players ask for non-Steam online play.
