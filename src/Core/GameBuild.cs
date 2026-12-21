@@ -14,8 +14,13 @@ namespace MirageNet.Core
         public static bool IsSupported { get; private set; }
         public static string Description { get; private set; }
 
-        /// <summary>Short fingerprint exchanged in the network handshake so mismatched installs refuse to connect.</summary>
-        public static uint Fingerprint { get { return Addresses.PeTimeDateStamp ^ Addresses.PeSizeOfImage; } }
+        /// <summary>
+        /// Short fingerprint of the running executable, exchanged in the network handshake so different game builds
+        /// refuse to connect. Outside the game (tests, no Check) it is that of the supported build.
+        /// </summary>
+        public static uint Fingerprint { get { return _fingerprint; } }
+
+        private static uint _fingerprint = Addresses.PeTimeDateStamp ^ Addresses.PeSizeOfImage;
 
         public static void Check()
         {
@@ -28,6 +33,7 @@ namespace MirageNet.Core
                 byte* pe = b + lfanew;
                 uint timeDateStamp = *(uint*)(pe + 8);
                 uint sizeOfImage = *(uint*)(pe + 24 + 56);
+                _fingerprint = timeDateStamp ^ sizeOfImage;
                 if (timeDateStamp != Addresses.PeTimeDateStamp || sizeOfImage != Addresses.PeSizeOfImage)
                 {
                     Fail(string.Format("unsupported executable (timestamp 0x{0:X8}, size 0x{1:X}); expected 0x{2:X8}/0x{3:X}. " +

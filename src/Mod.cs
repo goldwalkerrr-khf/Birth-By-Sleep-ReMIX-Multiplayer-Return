@@ -35,6 +35,16 @@ namespace MirageNet
     public static class Mod
     {
         public const string Version = "0.1.0";
+
+        /// <summary>Version plus the source hash build.ps1 stamps into the DLL; peers must match exactly.</summary>
+        public static readonly string BuildId = Version + "+" + SourceHash();
+
+        private static string SourceHash()
+        {
+            object[] a = typeof(Mod).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false);
+            return a.Length > 0 ? ((System.Reflection.AssemblyInformationalVersionAttribute)a[0]).InformationalVersion : "unstamped";
+        }
+
         public const string GameExeName = "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe";
 
         public static bool InGame { get; private set; }
@@ -83,7 +93,7 @@ VerboseLog=false
             Directory.CreateDirectory(Folder);
             Sandbox.Detect();
             Log.Init(Path.Combine(Folder, "logs"), Sandbox.IsTestInstance ? "MirageNet.instance" + Sandbox.Instance : "MirageNet");
-            Log.Info("MirageNet " + Version + " loading into " + Path.GetFileName(exe) + " (CLR " + Environment.Version + ", " +
+            Log.Info("MirageNet " + BuildId + " loading into " + Path.GetFileName(exe) + " (CLR " + Environment.Version + ", " +
                      (Environment.Is64BitProcess ? "x64" : "x86") + ")" +
                      (Sandbox.IsTestInstance ? " as TEST INSTANCE " + Sandbox.Instance : ""));
 

@@ -21,6 +21,7 @@ internal static class NetTests
         Run("UDP unreliable channel drops stale packets", UdpUnreliable);
         Run("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Run("Session: wrong password and full session are rejected", SessionRejects);
+        Run("Session: a different MirageNet build is rejected", SessionBuildMismatch);
         Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
         Run("Session survives 10% packet loss while 3 players exchange state", SessionUnderLoss);
         Run("LAN discovery datagrams over loopback", Discovery);
@@ -310,6 +311,22 @@ internal static class NetTests
         Check(third.ClosedReason.Contains("full"), "reason was: " + third.ClosedReason);
         host.Session.Leave("done");
         PumpFor(100, ok.Poll);
+    }
+
+    private static void SessionBuildMismatch()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "");
+        var transport = new UdpTransport(0);
+        var local = new LocalPlayerInfo { Name = "Old", BuildId = "0.1.0+other" };
+        Session old = Session.CreateGuest(transport, local, -1);
+        string closed = null;
+        old.Closed += reason => closed = reason;
+        old.SetHostConnection(transport.Connect(new IPEndPoint(IPAddress.Loopback, port)));
+        PumpUntil(() => closed != null, 5000, host.Poll, old.Poll);
+        Check(closed.Contains("different MirageNet build"), "reason was: " + closed);
+        Check(CountMembers(host.Session) == 1, "the mismatched guest got a slot");
+        host.Session.Leave("done");
     }
 
     private static void SessionTimeout()

@@ -42,7 +42,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 * The **Steam** version of KINGDOM HEARTS HD 1.5+2.5 ReMIX with the Birth by Sleep exe build `0x669E3897`
   (July 2024, Steam buildid 15194255). On any other build MirageNet logs "unsupported build" and stays passive.
 * Windows 10/11 with .NET Framework 4.8 (built into Windows). Nothing else to install.
-* Every player needs the same MirageNet version; the handshake refuses mismatches.
+* Every player needs the same MirageNet build (the same source code); the handshake refuses mismatches.
 
 ## Install / uninstall
 
