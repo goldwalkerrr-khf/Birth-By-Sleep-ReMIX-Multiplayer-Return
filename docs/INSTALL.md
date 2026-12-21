@@ -52,6 +52,10 @@ the exe. If a config with that name is already there, rename it first. `INSTALL.
 A ZIP and a copy built from the sources of the same tag have the same build id (a hash of the sources), so their
 players can play together.
 
+**Verify a download:** `gh attestation verify MirageNet-<tag>.zip -R goldwalkerrr-khf/MirageNet` (with the
+[GitHub CLI](https://cli.github.com/)) shows that the ZIP was built by GitHub Actions from this repository, and the
+release notes give its SHA-256. See [RELEASING.md](RELEASING.md#verify-a-download).
+
 ## Uninstall
 
 Double-click `uninstall.cmd`. It refuses while the game is running, then:

@@ -71,12 +71,20 @@ where to make common changes.
 ## Pull requests
 
 * Branch from `main`, keep each pull request to one change, and fill in the pull request checklist.
-* The `build` workflow runs `tools\check-repo.ps1`, `scripts\build.ps1 -Test` and `tools\test-install.ps1` on Windows; it must pass before a merge.
+* The `build` workflow runs `tools\check-repo.ps1`, `tools\release\check-version.ps1`, `scripts\build.ps1 -Test`,
+  `tools\test-install.ps1` and `tools\test-release.ps1` on Windows; it must pass before a merge.
   Reviews are requested automatically from the code owners in `.github/CODEOWNERS`.
+* Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for anything players notice. It is the source
+  of the release notes.
 * Commit with your private GitHub e-mail address (Rule 2) or the shared `MirageNet contributors
   <noreply@miragenet.invalid>` identity the history uses.
-* A change to the network protocol bumps `Session.ProtocolVersion` and says so in the pull request: every player must
-  update.
+* A change to the network protocol bumps `Session.ProtocolVersion`, says so in the pull request and gets the
+  `protocol-change` label: every player must update.
+
+## Releases
+
+Maintainers release by tagging `main`; the steps, and how players can verify a download, are in
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## Getting credited
 
