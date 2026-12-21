@@ -18,7 +18,7 @@ log "unsupported build" and stay passive. `INSTALL.txt` in the release ZIP shows
 ## Install with install.cmd (Steam)
 
 Close the game, then double-click `install.cmd`, either in a clone of this repository or in an extracted release
-ZIP. It:
+ZIP. Double-clicked, it starts the guided mode (below); with any option it runs without questions. Either way it:
 
 1. finds the game through your Steam libraries (or takes `-GameDir`, see below) and checks that the folder holds the
    Birth by Sleep exe;
@@ -42,6 +42,28 @@ Options (pass them to `install.cmd` from a command prompt):
 The `.cmd` files run the matching script in `scripts\` with PowerShell's execution policy bypassed for that one run,
 because Windows blocks `.ps1` scripts by default; your system setting is not changed.
 
+### Guided mode
+
+Double-clicking `install.cmd` or `uninstall.cmd` (no options, in a console window) shows a short menu:
+
+```
+  1  Install or update
+  2  Uninstall
+  3  Check only (changes nothing)
+  Q  Quit
+```
+
+It then finds the game: Steam's folder comes from the registry (`HKCU\Software\Valve\Steam`, `SteamPath`), and every
+library listed in `steamapps\libraryfolders.vdf` is searched for `steamapps\common\KINGDOM HEARTS -HD 1.5+2.5 ReMIX-`
+holding the Birth by Sleep exe. If the game is in several libraries you pick one; if it isn't found you paste the
+folder. It shows the plan (the same list as `-WhatIf`) and changes nothing until you answer `y`. *Check only* shows
+whether the exe is the supported build and whether MirageNet is installed, then the plan, and asks nothing.
+
+Any option at all (for example `-GameDir`, `-WhatIf`, `-Force`) turns the guided mode off, and so does a console that
+can't answer: CI (`CI`, `GITHUB_ACTIONS` or `TF_BUILD` set), PowerShell's `-NonInteractive`, or redirected input or
+output. Then the scripts behave exactly as before and never wait for an answer. `MIRAGENET_STEAM_ROOT=<folder>`
+replaces the registry lookup (the tests use it with a fake Steam folder).
+
 ## Manual install from the release ZIP
 
 Each release has `MirageNet-<tag>.zip`, built by CI from the tagged sources. To install without any script, copy
@@ -58,7 +80,8 @@ release notes give its SHA-256. See [RELEASING.md](RELEASING.md#verify-a-downloa
 
 ## Uninstall
 
-Double-click `uninstall.cmd`. It refuses while the game is running, then:
+Double-click `uninstall.cmd` and choose *Uninstall* (the guided mode above), or run it with any option for no
+questions. It refuses while the game is running, then:
 
 * removes `MirageNet.dll` only if it matches the SHA-256 in the install record, or, without a record (a manual
   install), if it is a MirageNet assembly; otherwise it keeps the file and warns;
@@ -74,10 +97,47 @@ To uninstall by hand: delete `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep 
 folder, rename a `...exe.config.bak...` file back if you had one, and delete the `MirageNet` folder if you don't want
 your settings and logs.
 
+## Linux and Steam Deck (experimental)
+
+The game runs on Linux and the Steam Deck through Proton. `scripts/install.sh` and `scripts/uninstall.sh` are bash
+versions of the Windows scripts, for players there. **This is experimental: nobody has confirmed yet that MirageNet
+works under Proton.** Please report what happened, good or bad, with the "Test result" issue form.
+
+They need only bash and the standard command-line tools (coreutils); nothing is installed. They never build: run them
+from an extracted release ZIP (they install the ZIP's `MirageNet.dll` and config), or from a clone where
+`bin/MirageNet.dll` has already been built on Windows. ZIP files don't keep the executable bit, so start them with
+`bash`. In a terminal, in the extracted folder:
+
+```
+bash scripts/install.sh            # the guided mode: menu, game found through Steam, plan, then y/N
+bash scripts/uninstall.sh          # the same menu
+```
+
+The game is searched for in `~/.steam/steam`, `~/.local/share/Steam` and the Flatpak Steam
+(`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`), and in every library their `libraryfolders.vdf` lists,
+which includes a Steam Deck's SD card. Options (any option turns the guided mode off; so does a terminal-less run,
+for example in CI or with input or output redirected):
+
+| install.sh | uninstall.sh | Effect |
+|---|---|---|
+| `--game-dir <folder>` | `--game-dir <folder>` | Use that game folder. `MIRAGENET_GAME_DIR` works too. |
+| `--what-if` | `--what-if` | Dry run: lists every change and changes nothing. |
+| `--force` | | Installs even if the exe isn't the supported build. |
+| | `--purge` | Also removes the `MirageNet` folder (settings, logs). |
+| | `--restore-backup` | Without an install record: restores the newest config backup. |
+| `--steam-root <folder>` | `--steam-root <folder>` | Search only that Steam folder. `MIRAGENET_STEAM_ROOT` works too. |
+
+They make the same checks as the Windows scripts: the exe build (refused unless `--force`), the game not running (a
+process whose command line has the exe as an argument, as under Proton), a foreign config backed up as
+`...exe.config.bak-<date>-<time>`, each file copied to a temporary name first and then renamed into place. They write
+the same `MirageNet/install.json`, so `uninstall.cmd` can remove an install made by `install.sh` and the other way
+round. Without an install record, `uninstall.sh` recognises `MirageNet.dll` by the file name in its version
+information (`uninstall.cmd` reads the assembly name).
+
 ## Troubleshooting
 
-* **"Could not find ..."**: pass `-GameDir "<game folder>"`. In Steam: right-click the game > Manage > Browse local
-  files shows the folder.
+* **"Could not find ..."**: pass `-GameDir "<game folder>"` (`--game-dir` on Linux), or paste the folder in the guided
+  mode. In Steam: right-click the game > Manage > Browse local files shows the folder.
 * **"not the build MirageNet supports"**: the exe isn't the July 2024 Steam build. If Steam updated the game,
   MirageNet needs new addresses; `-Force` installs anyway, but the mod stays passive.
 * **"Birth by Sleep is running"**: close the game (and a second test copy, if any) and run the script again.

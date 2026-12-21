@@ -4,7 +4,7 @@
 #   bash scripts/uninstall.sh                     in a terminal, no arguments: the guided mode (a menu, the game found
 #                                                 through Steam, the plan, then y/N)
 #   bash scripts/uninstall.sh --game-dir <dir>    no questions: remove MirageNet's two files, put back a config backed
-#                                                 up at install time, and keep MirageNet/ (settings, logs, research dumps)
+#                                                 up at install time, and keep MirageNet/ (settings, logs, dumps)
 #   bash scripts/uninstall.sh --purge             also remove MirageNet/
 #   bash scripts/uninstall.sh --what-if           list every change without making any
 #   bash scripts/uninstall.sh --restore-backup    without an install record (a manual install): also restore the newest

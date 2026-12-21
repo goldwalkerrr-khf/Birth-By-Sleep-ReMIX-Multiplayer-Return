@@ -5,6 +5,9 @@
 #   INSTALL.txt, VERSION.txt, SHA256SUMS.txt                               manual install notes, tag, file hashes
 #   install.cmd, uninstall.cmd, scripts\                                   the installer, which uses the two files
 #                                                                          as they are when there are no sources
+#   scripts/install.sh, uninstall.sh, common.sh                            the experimental Linux and Steam Deck
+#                                                                          installer (LF line endings; ZIP keeps no
+#                                                                          executable bit, so INSTALL.txt says bash)
 # and <OutDir>\release-notes.md for the draft release.
 param([Parameter(Mandatory = $true)][string]$Tag, [Parameter(Mandatory = $true)][string]$OutDir)
 
@@ -35,6 +38,10 @@ $files = [ordered]@{
 $texts = [ordered]@{
     'INSTALL.txt' = ([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'INSTALL.txt')).Replace("`r", '').Replace("`n", "`r`n"))
     'VERSION.txt' = "$($Tag.Substring(1))`r`n"
+}
+# The Linux scripts keep LF line endings, whatever the checkout did (bash fails on a CR at the end of a line).
+foreach ($sh in @('common.sh', 'install.sh', 'uninstall.sh')) {
+    $texts["scripts/$sh"] = [System.IO.File]::ReadAllText((Join-Path (Join-Path $repo 'scripts') $sh)).Replace("`r", '')
 }
 
 $sha = [System.Security.Cryptography.SHA256]::Create()

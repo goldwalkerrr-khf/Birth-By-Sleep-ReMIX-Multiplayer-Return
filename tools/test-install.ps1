@@ -149,7 +149,8 @@ Case 'the release ZIP holds the two files, the scripts and correct checksums' {
     $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try { $entries = @($z.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $z.Dispose() }
     $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
-        'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd') | Sort-Object
+        'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd',
+        'scripts/common.sh', 'scripts/install.sh', 'scripts/uninstall.sh') | Sort-Object
     Check 'entries' (($entries -join '|') -eq ($expected -join '|')) ($entries -join ', ')
     Check 'the DLL is the built one' ((Get-Sha256 (Join-Path $package 'MirageNet.dll')) -eq $dllHash) ''
     $sums = @(Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt') | Where-Object { $_ })
@@ -157,6 +158,11 @@ Case 'the release ZIP holds the two files, the scripts and correct checksums' {
     foreach ($line in $sums) {
         $hash, $file = $line -split '  ', 2
         Check "checksum of $file" ((Get-Sha256 (Join-Path $package $file)) -eq $hash) ''
+    }
+    foreach ($sh in @('common.sh', 'install.sh', 'uninstall.sh')) {
+        $text = [System.IO.File]::ReadAllText((Join-Path (Join-Path $package 'scripts') $sh))
+        $source = [System.IO.File]::ReadAllText((Join-Path $scripts $sh)).Replace("`r", '')
+        Check "scripts/$sh has LF line endings and matches the repository" (-not $text.Contains("`r") -and $text -eq $source) ''
     }
     Check 'VERSION.txt holds the tag' ((Get-Content -LiteralPath (Join-Path $package 'VERSION.txt') -TotalCount 1) -eq $testTag.Substring(1)) ''
     Check 'release notes written' ((Get-Content -LiteralPath (Join-Path $dist 'release-notes.md') -Raw) -match [regex]::Escape((Get-Sha256 $zipPath))) ''
