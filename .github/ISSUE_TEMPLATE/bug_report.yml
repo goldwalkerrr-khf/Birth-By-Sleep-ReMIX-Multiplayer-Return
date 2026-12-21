@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in MirageNet doesn't work or crashes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please read **Rule 2** in CONTRIBUTING.md first: never attach crash dumps (`.dmp`),
+        game files or your `MirageNet.ini`, and read a log excerpt before pasting it.
+  - type: input
+    id: version
+    attributes:
+      label: MirageNet version
+      description: From the Mirage Link window title, or the first line of the log ("MirageNet 0.1.0+...").
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Connection
+      options: [Steam lobby, LAN, Direct IP, Two copies on one PC, Not connected]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did, step by step
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log excerpt
+      description: The relevant part of `<game>\MirageNet\logs\MirageNet.log` (or `MirageNet.instance2.log`).
+      render: text
+  - type: input
+    id: crash
+    attributes:
+      label: Crash details (if it crashed)
+      description: Exception code and `Fault offset` from Event Viewer, as CONTRIBUTING.md explains. No dump files.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I use the Steam version of the game, and nothing in this issue comes from the game's files or memory.
+          required: true
+        - label: I removed anything personal (names, Steam IDs, paths with my user name) from what I pasted.
+          required: true

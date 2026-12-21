@@ -1,0 +1,42 @@
+name: Test result
+description: Report how a test session went (it worked, partly worked or failed).
+labels: [test-result]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: MirageNet version (every player)
+      description: All players need the same build; the first log line shows it ("MirageNet 0.1.0+...").
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Setup
+      options: [Steam lobby, LAN, Direct IP, Two copies on one PC]
+    validations:
+      required: true
+  - type: input
+    id: players
+    attributes:
+      label: Number of players
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tested
+      description: For example the online lobby, seeing other players move, a match type.
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Outcome
+      options: [Worked, Partly worked, Failed]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes and log excerpts
+      description: Read excerpts before pasting; never attach crash dumps or game files.
+      render: text

@@ -56,6 +56,15 @@ research/
 instance*/
 *.log
 
+# Release and download archives (built by the release workflow, never committed)
+dist/
+*.zip
+*.7z
+*.rar
+
+# Config backups the installer makes (if this repo lives inside the game folder)
+*.bak-*
+
 # Local-only list of your own identifiers that tools/check-repo.ps1 must never let through
 .private-strings.txt
 
@@ -73,4 +82,7 @@ revenv/
 *.user
 *.suo
 Thumbs.db
+.DS_Store
+*.swp
+*~
 desktop.ini
