@@ -33,6 +33,8 @@ namespace MirageNet.Net
         public byte Character;
         public string Password = "";
         public string BuildId = Mod.BuildId;
+        /// <summary>[General] FilterText: other players' names and chat pass through <see cref="WordFilter"/>.</summary>
+        public bool FilterText = true;
     }
 
     /// <summary>
@@ -84,6 +86,7 @@ namespace MirageNet.Net
         private int _hostConnection = -1;
         private long _joinStartedMs;
         private long _lastHelloMs = -100000;
+        private string _sentName = "";
         private long _lastRosterMs;
         private bool _rosterDirty;
         private bool _warnedOversizedState;
@@ -399,7 +402,7 @@ namespace MirageNet.Net
                     _rosterDirty = true;
                     break;
                 case MLeave:
-                    _transport.Disconnect(conn, Trim(r.Str(), 100));
+                    _transport.Disconnect(conn, Shown(Trim(r.Str(), 100)));
                     break;
                 case MState:
                 {
@@ -479,6 +482,8 @@ namespace MirageNet.Net
             }
             if (slot < 0) { Reject(conn, "the session is full (" + MaxPlayers + " players)"); return; }
 
+            // Names go into the roster everyone gets, so the host masks them once (each player still filters on display).
+            if (_local.FilterText) name = WordFilter.Clean(name);
             if (name.Length == 0) name = "Player " + (slot + 1);
             Members[slot] = new Member { Slot = (byte)slot, Name = name, Character = character, Connection = conn };
             _handshakeDeadline.Remove(conn);
@@ -551,7 +556,7 @@ namespace MirageNet.Net
                 {
                     LocalSlot = r.U8();
                     MaxPlayers = r.U8();
-                    SessionName = r.Str();
+                    SessionName = Shown(r.Str());
                     string hostVersion = r.Str();
                     Mode = r.U8();
                     ModeParams = r.Str();
@@ -564,7 +569,7 @@ namespace MirageNet.Net
                     break;
                 }
                 case MReject:
-                    Close("host rejected the connection: " + r.Str());
+                    Close("host rejected the connection: " + Shown(r.Str()));
                     break;
                 case MRoster:
                 {
@@ -578,6 +583,9 @@ namespace MirageNet.Net
                         byte flags = r.U8();
                         int ping = r.U16();
                         if (slot >= MaxSlots) continue;
+                        // Our own name stays as we typed it even if the host masked it; other names pass our filter.
+                        if (slot != LocalSlot) name = Shown(name);
+                        else if (name == WordFilter.Mask && _sentName.Length > 0) name = _sentName;
                         seen[slot] = true;
                         Member m = Members[slot] ?? new Member { Slot = slot };
                         m.Name = name;
@@ -605,7 +613,7 @@ namespace MirageNet.Net
                     if (Members[LocalSlot] != null) Members[LocalSlot].PingMs = (int)((uint)Now - r.U32());
                     break;
                 case MLeave:
-                    Close("host closed the session (" + r.Str() + ")");
+                    Close("host closed the session (" + Shown(r.Str()) + ")");
                     break;
                 case MMode:
                 {
@@ -642,8 +650,9 @@ namespace MirageNet.Net
         private void SendHello()
         {
             _lastHelloMs = Now;
+            _sentName = Trim(_local.Name, 32);
             Begin(MHello).U16(ProtocolVersion).U32(GameBuild.Fingerprint).Str(_local.BuildId)
-                .Str(Trim(_local.Name, 32)).U8(_local.Character).Str(SessionPassword);
+                .Str(_sentName).U8(_local.Character).Str(SessionPassword);
             SendControl(_hostConnection);
         }
 
@@ -709,8 +718,15 @@ namespace MirageNet.Net
         private void DeliverChat(byte slot, string text)
         {
             string name = slot < MaxSlots && Members[slot] != null ? Members[slot].Name : "?";
+            if (slot != LocalSlot) text = Shown(text); // the chat is relayed as sent: each player filters what they see
             var h = ChatReceived;
             if (h != null) h(slot, name, text);
+        }
+
+        /// <summary>Text another player wrote, as this player sees it (see <see cref="WordFilter"/>).</summary>
+        private string Shown(string text)
+        {
+            return _local.FilterText ? WordFilter.Clean(text) : text;
         }
 
         private void RaiseState(byte slot, byte[] payload)

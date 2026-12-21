@@ -59,6 +59,9 @@ namespace MirageNet
 PlayerName=
 ; Terra, Ventus or Aqua (used for the player list until the game reports your character).
 Character=Ventus
+; Show other players' names, chat lines and lobby names as *** when they contain rude words or links.
+; Your own text is never changed on your screen. false = show everything as sent.
+FilterText=true
 
 [Network]
 ; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet without Steam).
@@ -163,6 +166,7 @@ VerboseLog=false
             NetService.Local.Name = name.Length > 0 ? name : "Player"; // replaced by the Steam name once Steam is ready
             NetService.Local.Character = ParseCharacter(Settings.GetString("General.Character", "Ventus"));
             NetService.Local.Password = Settings.GetString("Network.Password", "");
+            NetService.Local.FilterText = Settings.GetBool("General.FilterText", true);
             NetService.LanPort = Math.Max(1, Math.Min(65535, Settings.GetInt("Network.LanPort", UdpTransport.DefaultPort)));
             NetService.MaxPlayers = Math.Max(2, Math.Min(Session.MaxSlots, Settings.GetInt("Network.MaxPlayers", 3)));
             NetService.SteamEnabled = Settings.GetBool("Network.Steam", true);
