@@ -49,6 +49,9 @@ Include:
 
 ## Code guidelines
 
+[docs/CODEMAP.md](docs/CODEMAP.md) maps the code: what each file does, how the parts connect (with diagrams), and
+where to make common changes.
+
 * C# 5 / .NET Framework 4.8, no external dependencies (it must build with `csc.exe` from Windows).
 * Touch game memory only from the game thread (`FrameHook.Frame` subscribers). The network thread never reads or
   writes game objects.

@@ -1,0 +1,275 @@
+# Code map
+
+> This map describes the code at the commit it was last updated with (`git log -1 -- docs/CODEMAP.md`). When the
+> code and this page disagree, the code wins; a fix to this page is welcome.
+
+A contributor's map of MirageNet: what each folder and main file is for, how the parts fit together, and where to
+make a change.
+
+How the game itself works (addresses, state machines, the PSP original) is in [RE-NOTES.md](RE-NOTES.md); install
+and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and every setting in
+[SETTINGS.md](SETTINGS.md).
+
+## 1. Layout
+
+| Path | What it is |
+|---|---|
+| `src/Mod.cs` | `Loader` (the `AppDomainManager` the runtime loads) and `Mod`: version, build id, `DefaultSettings`, `SettingsVersion` and `DefaultChanges`, `Mod.Start`, safe mode (`SafeModeReason`), `SaveSetting` |
+| `loader/KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` | Tells the game's .NET runtime to load `MirageNet.Loader` from `MirageNet.dll` |
+| `src/Core/` | Game-independent plumbing |
+| `src/Core/Log.cs` | Size-capped file logger; `Log.Redact` masks public IPv4 addresses |
+| `src/Core/Settings.cs` | INI settings, keys `Section.Key`: `Load` adds keys new in a release and moves changed defaults (`DefaultChange`, `settings_version`); `Save` and the debounced `SaveSoon` rewrite only changed lines |
+| `src/Core/GameBuild.cs` | Checks the exe's PE timestamp, image size and code signatures; `Fingerprint` for the handshake |
+| `src/Core/Hooks.cs` | `IatHook` (one import slot) and `VtableCounters` (counting stubs on virtual-table slots) |
+| `src/Core/CodePatch.cs` | Verified code patches: original bytes checked, `jmp` to a code cave, `RemoveAll` |
+| `src/Core/Native.cs` | Win32 imports, pointer-safe memory reads, `ShiftHeld` for safe mode |
+| `src/Game/` | Everything tied to the supported game build |
+| `src/Game/Addresses.cs` | RVAs, build fingerprint values, code signatures and research vtables for the supported exe |
+| `src/Game/FrameHook.cs` | Per-frame callback on the game thread, by wrapping the import of `SteamAPI_RunCallbacks` |
+| `src/Game/GameState.cs` | `GameSnapshot` captured each frame (world, room, local player), `WorldNames` |
+| `src/Game/LobbyNet.cs` | Starts and drives the Mirage Arena lobby's network flow; exchanges slot buffers with `NetService` |
+| `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |
+| `src/Game/NetPlayers.cs` | Lobby player manager: profile-name and remote-player despawn repairs |
+| `src/Game/PlayerSync.cs` | Restored per-frame pack and unpack of player state into the network buffers |
+| `src/Game/RejoinTracker.cs`, `DespawnGuard.cs` | Pure logic (unit-tested): when to rejoin the lobby, and the despawn-loop guard |
+| `src/Game/Research.cs` | Research mode, off by default (`[Research] Enabled`): counts calls on listed vtables and dumps objects to `MirageNet\research` |
+| `src/Game/Sandbox.cs` | Test instance (`MIRAGENET_INSTANCE`): redirects the save folder lookup |
+| `src/Net/` | Networking; runs on the network thread |
+| `src/Net/NetService.cs` | The network thread, its command queue, host/join/scan, `NetView` for the UI, `LanDiscovery`, `PresenceCodec` |
+| `src/Net/Session.cs` | Transport-independent session: handshake, slots, roster, chat, state and event relay, heartbeats |
+| `src/Net/SessionCompat.cs` | `WhyNotJoinable`: the join check for listed sessions |
+| `src/Net/Transport.cs` | `ITransport`, `Delivery` and `Channels` |
+| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket |
+| `src/Net/SteamTransport.cs` | `SteamTransport`, `SteamLobby` (with `ISteamLobbyApi` for tests) and `LobbyInfo` |
+| `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
+| `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
+| `src/Net/SlotCodec.cs` | Zero-run packing of the 0x400-byte network-library buffers |
+| `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
+| `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
+| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` runs every test |
+| `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
+| `tools/test-install.ps1` | Install and uninstall round trip against fake game folders |
+| `tools/release/` | `make-package.ps1` builds the release ZIP; `INSTALL.txt` goes into it |
+| `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
+| `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README) |
+| `scripts/build.ps1` | Builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
+| `scripts/common.ps1` | Shared installer helpers and the supported-build constants |
+| `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder (see diagram e) |
+| `scripts/launch-instance2.ps1` | Starts a second, sandboxed copy of the game for two-player tests |
+| `build.cmd`, `install.cmd`, `uninstall.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
+| `.github/workflows/build.yml` | On push and pull request: check-repo, build and test, install round trip (Windows) |
+| `.github/workflows/release.yml` | On a `v*` tag: the same checks, then a draft release with the ZIP |
+| `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates) |
+| `docs/` | Install, settings and testing guides, reverse-engineering notes, roadmap, this map |
+
+## 2. Diagrams
+
+### a) Component map
+
+Who loads whom, and which thread each part runs on. Game memory is touched only from the game thread
+(`FrameHook.Frame` subscribers); the network thread and the UI thread never read game objects.
+
+```mermaid
+flowchart TD
+    exe["Game exe, mixed native and .NET"] -- "runtime reads" --> cfg["exe.config from loader/"]
+    cfg -- "AppDomainManager" --> loader["MirageNet.Loader in MirageNet.dll"]
+    loader -- "InitializeNewDomain" --> mod["Mod.Start"]
+    mod --> core["Core: Log, Settings, GameBuild"]
+    mod --> hooks["Game: FrameHook, LobbyNet, Research"]
+    hooks --> patch["Core: IatHook, VtableCounters, CodePatch"]
+    mod --> net["NetService, network thread"]
+    hooks -- "snapshots and slot buffers" --> net
+    net --> session["Session"]
+    session --> itr["ITransport"]
+    itr --> udp["UdpTransport"]
+    itr --> steam["SteamTransport"]
+    net --> lan["LanDiscovery"]
+    net --> lobby["SteamLobby"]
+    mod --> ui["LinkWindow, UI thread"]
+    ui -- "NetService.Enqueue" --> net
+    net -- "View, LanHosts, SteamLobbies" --> ui
+```
+
+### b) Startup sequence
+
+`Mod.Start` in its real order. `Loader.InitializeNewDomain` runs it once and catches any exception, so a failed
+start leaves the game running without the mod. Safe mode (Shift held at start, which also skips reading the settings
+file) and `[General] Enabled=false` stop it before anything is hooked; see [SETTINGS.md](SETTINGS.md).
+
+```mermaid
+sequenceDiagram
+    participant CLR as .NET runtime
+    participant Mod
+    participant Log as Log and Settings
+    participant Build as GameBuild
+    participant Game as FrameHook and LobbyNet
+    participant Net as NetService
+    participant UI as LinkWindow
+    CLR->>Mod: Loader.InitializeNewDomain calls Mod.Start
+    Note over Mod: returns unless the process is the game exe
+    Mod->>Mod: create the MirageNet folder, Sandbox.Detect
+    Mod->>Log: Log.Init
+    Mod->>Mod: Native.ShiftHeld, the safe-mode check
+    opt Shift not held
+        Mod->>Log: Settings.Load of MirageNet.ini, merge and migrate
+    end
+    opt Shift held or General.Enabled is false
+        Note over Mod: log one line and return, no hooks, network or window
+    end
+    Mod->>Mod: ApplySettings
+    opt test instance
+        Mod->>Mod: Sandbox.Install, exit the game if it fails, Steam off
+    end
+    Mod->>Build: GameBuild.Check
+    alt supported build
+        Mod->>Game: GameState.Init, FrameHook.Install
+        Mod->>Game: LobbyNet.Install, on failure CodePatch.RemoveAll
+        Mod->>Game: Research.Install only when Research.Enabled is true
+    else unknown build
+        Note over Mod,Game: no hooks, networking and chat still run
+    end
+    Mod->>Net: NetService.Start, starts the network thread
+    Mod->>UI: LinkWindow.Launch, visible when UI.ShowWindow
+    Note over Mod,Net: ProcessExit calls Shutdown: NetService.Stop, then Settings.Save
+```
+
+### c) Session protocol
+
+Star topology: guests talk only to the host, and the host relays. Message ids are the private constants at the top
+of `Session` (`MHello` = 1 to `MMode` = 10 on channel `Control`, `MState` = 20 on `State`, `MEvent` = 30 on `Events`).
+
+```mermaid
+sequenceDiagram
+    participant G as Guest
+    participant H as Host
+    participant O as Other guest
+    Note over G,H: UDP only: the transport refuses connections past MaxPlayers - 1 + 4
+    G->>H: HELLO protocol, game fingerprint, build id, name, character, password
+    Note over H: a guest that sends no HELLO is dropped after HandshakeTimeoutMs, UDP only
+    Note over H: checks protocol, fingerprint, build id, password with lockout, free slot
+    alt accepted
+        H->>G: WELCOME slot, max players, session name, version, mode
+        Note over G: closes if max players is not 2 to 6 or the slot is not 1 to max - 1
+        H->>G: ROSTER, every 2 s or when it changes
+    else refused
+        H->>G: REJECT with the reason
+        Note over H: UDP: the connection is dropped after RejectGraceMs
+    end
+    G->>H: STATE, unreliable
+    Note over H: a STATE larger than MaxStatePayload is dropped, warned once
+    H->>O: STATE relayed with the sender's slot
+    G->>H: CHAT or EVENT, reliable
+    H->>O: relayed, an EVENT to one slot or to all
+    H->>G: PING every second
+    G->>H: PONG
+    Note over G,H: both sides ping, and SilenceTimeoutMs of silence disconnects
+    G->>H: LEAVE with a reason
+    Note over H: the host disconnects the guest and frees the slot
+```
+
+Details worth knowing (`Session.HandleHello`, `HandleAsHost`, `HandleAsGuest`):
+
+- The HELLO checks run in this order: a repeated HELLO from a joined connection gets its WELCOME again; then
+  `ProtocolVersion`, `GameBuild.Fingerprint`, the build id (`Mod.BuildId`), the password, and a free slot.
+- The password is for LAN and direct IP only (`SessionPassword` is empty over Steam). `PasswordAttemptLimit` wrong
+  passwords from one address within `PasswordLockoutMs` lock that address out for `PasswordLockoutMs`.
+- Everything other than HELLO, PING and PONG is ignored from a connection that has not joined.
+- The guest also sends `UPDATE_SELF` (`MUpdateSelf`: character, ready), and the host sends `MODE` (`MMode`) from
+  `Session.SetMode`. The host's own `Session.Leave` sends LEAVE to everyone, which closes each guest's session.
+- `UdpTransport` has its own connect, ping (500 ms) and idle timeout (10 s) under the session's heartbeat.
+
+### d) Transport layer and session lists
+
+```mermaid
+flowchart TD
+    subgraph transports [Transports]
+        itr["ITransport"] --> udp["UdpTransport"]
+        itr --> steam["SteamTransport"]
+        udp --> rel["Reliable: ordered, resent, 1100-byte fragments"]
+        udp --> unrel["Unreliable: one datagram, stale dropped"]
+        steam --> api["SteamApi: ISteamNetworkingMessages"]
+    end
+    subgraph lists [Session lists]
+        scan["NetService.ScanLan"] --> disc["LanDiscovery.ReadReply"]
+        slobby["SteamLobby.Poll, lobby data"] --> compat["SessionCompat.WhyNotJoinable"]
+        disc --> compat
+        compat --> lanl["NetService.LanHosts"]
+        compat --> steaml["NetService.SteamLobbies"]
+        lanl --> win["LinkWindow lists, joinable first"]
+        steaml --> win
+    end
+    win -- "join" --> join["NetService.JoinUdp or JoinSteam"]
+    join --> itr
+```
+
+- Channels (`Channels` in `Transport.cs`): `Control` 0 (reliable), `State` 1 (unreliable), `Events` 2 (reliable).
+- `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes,
+  reliable messages up to 1 MB split into 1100-byte fragments, unreliable payloads up to `MaxUnreliablePayload`.
+  The host's socket also answers LAN discovery as unconnected datagrams (`UnconnectedReceived`).
+- `SteamTransport`: no transport handshake; the host accepts senders that are members of its lobby (`AcceptFrom`).
+- A LAN reply (`LanDiscovery.Reply`) and a Steam lobby's data (`mn_proto`, `mn_build`, `mn_mod`, set in
+  `SteamLobby.Poll` after a create) carry the protocol, the game fingerprint and the build id, so
+  `SessionCompat.WhyNotJoinable` can give the same reason the host's HELLO check would. The window greys sessions
+  that fail it and asks before joining one anyway (`LinkWindow.ConfirmJoin`).
+
+### e) Install and release flow
+
+```mermaid
+flowchart TD
+    icmd["install.cmd"] --> ips["scripts/install.ps1"]
+    ips --> find["find the game, check the exe build, game not running"]
+    find --> srcq{"src folder present?"}
+    srcq -- "yes" --> build["scripts/build.ps1"]
+    srcq -- "no, release ZIP" --> backup
+    build --> backup["back up a config that is not MirageNet's"]
+    backup --> copy["copy MirageNet.dll and the exe.config"]
+    copy --> rec["write MirageNet/install.json with SHA-256"]
+    ucmd["uninstall.cmd"] --> ups["scripts/uninstall.ps1"]
+    rec -. "read by" .-> ups
+    ups --> rm["remove files that are MirageNet's, restore the backup"]
+    tag["push a v* tag"] --> rbuild["release.yml build job, Windows"]
+    rbuild --> rsteps["check-repo, build -Test, test-install, make-package"]
+    rsteps --> draft["draft-release job: draft release with the ZIP"]
+```
+
+- `install.ps1` refuses an unsupported exe unless `-Force` (the mod then stays passive), and `-WhatIf` lists the
+  changes without making them. The build check uses `Get-ExeBuild` and the constants in `scripts/common.ps1`.
+- `uninstall.ps1` removes `MirageNet.dll` only when its SHA-256 matches `install.json` (or, without a record, when it
+  is an assembly named MirageNet) and the config only when it names `MirageNet.Loader`. It keeps the `MirageNet`
+  folder (settings, logs, research dumps) unless `-Purge`.
+- The release ZIP (`tools/release/make-package.ps1`) holds the DLL, the config, `install.cmd`, `uninstall.cmd`,
+  `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`. The build
+  job has a read-only token; only the `draft-release` job, which runs no repository code, can write, and it creates
+  a draft that a maintainer publishes by hand.
+
+## 3. Where to change what
+
+| Change | Where |
+|---|---|
+| Add a session message | A new `M...` constant in `Session`, a writer (see `SendChat`, `UpdateSelf`), and a case in `HandleAsHost` and/or `HandleAsGuest`. Bump `Session.ProtocolVersion` and say so in the pull request. Test: a loopback case in `tests/NetTests.cs` (see `SessionFlow`). |
+| Add a kind of game state | A payload type byte in `NetService` (`PayloadPresence` ... `PayloadSlotBPacked`), its encoder, and the decoder in `TryDecodeSlot` or `OnStateReceived`. Keep it under `Session.MaxStatePayload`. |
+| Change what LAN discovery or a Steam lobby advertises | `LanDiscovery.Reply` and `ReadReply` (append fields at the end; older scanners stop reading early), or the `Key...` constants and `SteamLobby.Poll`. The join check is `SessionCompat`; tests in `NetTests` (`DiscoveryShowsBuild`, `JoinCheckReasons`) and `SteamLobbyTests`. |
+| Add a setting | A commented line in `Mod.DefaultSettings` (`Settings.Load` adds it, with its comment, to existing files), read in `Mod.ApplySettings` (`Settings.GetBool`, `GetInt`, `GetString`) with the same default, and a line in [SETTINGS.md](SETTINGS.md). To change a default, raise `Mod.SettingsVersion` and add a `DefaultChange` row to `Mod.DefaultChanges` and to the table in SETTINGS.md. A value the window changes is saved with `Mod.SaveSetting`. Tests: `tests/SettingsTests.cs`. |
+| Add a per-frame game feature | A `FrameHook.Frame` subscriber added in `Mod.Start` inside the supported-build branch. Addresses go in `Addresses.cs` or `NetLib.cs` with how they were found, and patches go through `CodePatch`. |
+| Add a UI control | `LinkWindow`. Send actions to the network thread with `NetService.Enqueue`; read state from `NetService.View`, `LanHosts` and `SteamLobbies`. |
+| Support a new game build | `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` (`tools/test-install.ps1` checks they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
+| Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Run("description", ...)` in `NetTests.Main`, the only entry point. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
+| Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. |
+| Change the release | `tools/release/make-package.ps1`, `INSTALL.txt` and `.github/workflows/release.yml`. |
+
+## 4. Data and privacy boundaries
+
+Players paste logs into public issues, so the code keeps personal data out of them:
+
+- `Log.Redact` masks public IPv4 addresses in every log line; loopback and private LAN ranges are kept.
+- Text that names players goes to the window but not the log: `Session.Notify` and `NetService.Ui(line, logLine)`
+  log a second, name-free version. Steam IDs and Steam names are not logged (`SteamApi.TryInit`).
+- `WordFilter.Clean` masks other players' names, chat lines, session and lobby names (LAN and Steam lists) as `***`
+  when they contain a listed word or a link, controlled by `[General] FilterText`. A host with the filter on also
+  masks guest names once before they go into the roster. Your own text is never changed on your screen.
+- Research mode writes memory dumps of game objects to `MirageNet\research`; it is off by default (settings version 2
+  moved untouched old files to off) and its dumps are never shared ([TESTING.md](TESTING.md), research mode).
+- `tools/check-repo.ps1` (also in CI) refuses game files, binaries and personal strings in the repository.
+
+The rules themselves are in [CONTRIBUTING.md](../CONTRIBUTING.md) (Rule 1 and Rule 2) and
+[SECURITY.md](../SECURITY.md); the filter's scope is in `src/Net/WordFilter.cs`.
