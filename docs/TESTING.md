@@ -142,6 +142,22 @@ in a temporary folder (with a dummy DLL). It checks:
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
+## The repository check test (no build or game needed)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test-check-repo.ps1
+```
+
+On Linux or macOS: `pwsh -File tools/test-check-repo.ps1` (it needs `git`). `tools/test-check-repo.ps1` runs
+`tools/check-repo.ps1` in a new PowerShell process against small fixture folders it creates in a temporary folder,
+one kind inside a new git work tree and one outside git. It checks:
+
+* a clean fixture with dotfiles (`.gitattributes`, `.editorconfig`) passes, in both kinds;
+* an e-mail address or a Windows profile path planted in a new file makes it fail, also when the file is a dotfile;
+* outside git, `bin/` is skipped and dotfiles are still checked.
+
+Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
+
 ## The Linux install round-trip test (no game needed)
 
 ```bash

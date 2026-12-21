@@ -24,9 +24,10 @@ Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 * **Never upload crash dumps** (`.dmp`). They contain the game's memory, which can include account data. For a crash,
   give the *fault offset* from Windows Event Viewer instead: Windows Logs → Application → "Application Error" for
   `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe`, the line `Fault offset: 0x...`.
-* Before pushing, run `powershell -ExecutionPolicy Bypass -File tools\check-repo.ps1`. Add your own identifiers
-  (real name, Steam name, Windows user name...) one per line to `.private-strings.txt` in the repository root. That
-  file is ignored by git and makes the check refuse anything containing them.
+* Before pushing, run `powershell -ExecutionPolicy Bypass -File tools\check-repo.ps1` (on Linux or macOS:
+  `pwsh -File tools/check-repo.ps1`). Add your own identifiers (real name, Steam name, Windows user name...) one per
+  line to `.private-strings.txt` in the repository root. That file is ignored by git and makes the check refuse
+  anything containing them. `tools\test-check-repo.ps1` tests the check itself.
 * Use a private commit e-mail address: on GitHub, Settings → Emails → "Keep my email addresses private", then
   `git config user.email <id>+<username>@users.noreply.github.com` in your clone.
 

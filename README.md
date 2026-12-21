@@ -121,7 +121,7 @@ tools/test-install.ps1  install round-trip test on a fake game folder (tools/tes
 tools/test-release.ps1  test for the version check and the release ZIP
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original), and
                         check-game.py, which says whether an exe is the supported build
-tools/check-repo.ps1    pre-push check: no game files, no personal data
+tools/check-repo.ps1    pre-push check: no game files, no personal data (tools/test-check-repo.ps1 tests it)
 docs/                   install, settings, testing, troubleshooting, updating and privacy guides, game updates,
                         known issues, reverse-engineering notes, roadmap, code map
 ```

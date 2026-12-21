@@ -74,6 +74,7 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
   limits (`docs/KNOWN_ISSUES.md`), updating (`docs/UPGRADING.md`) and privacy (`docs/PRIVACY.md`), listed under
   "Help" in the README.
 - `.editorconfig` with the repository's formatting conventions.
+- `tools/test-check-repo.ps1`, a test for the repository check on fixture folders.
 
 ### Fixed
 
@@ -91,6 +92,8 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
   missing; the receiver dropped them, and those tries still counted toward the give-up.
 - A pause of more than 100 ms between polls (a long frame, a burst of sends) no longer raises the UDP retransmit
   timeout: replies that waited in the socket during it are not used as round-trip samples.
+- `tools/check-repo.ps1` works in PowerShell on Linux and macOS: it no longer stops at dotfiles such as
+  `.gitattributes`, and outside git it checks dotfiles and hidden files and skips `bin/` and `.git/` on every system.
 
 ### Changed
 
