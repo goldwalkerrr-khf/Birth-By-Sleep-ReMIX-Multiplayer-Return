@@ -90,6 +90,9 @@ the legal and privacy rules and how to report bugs (logs are designed to be shar
 
 ## Layout
 
+[docs/CODEMAP.md](docs/CODEMAP.md) goes further: each folder and its main files, diagrams of how the parts connect,
+and where to make common changes.
+
 ```
 src/Mod.cs              entry point (AppDomainManager) and settings defaults
 src/Core/               logging, settings, native memory, build check, hooks, code patches
@@ -103,7 +106,7 @@ tools/release/          release ZIP packaging and its INSTALL.txt
 tools/test-install.ps1  install round-trip test on a fake game folder
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original)
 tools/check-repo.ps1    pre-push check: no game files, no personal data
-docs/                   install, settings and testing guides, reverse-engineering notes, roadmap
+docs/                   install, settings and testing guides, reverse-engineering notes, roadmap, code map
 ```
 
 ## License
