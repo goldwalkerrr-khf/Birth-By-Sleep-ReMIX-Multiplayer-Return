@@ -200,8 +200,10 @@ installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. 
 `.github/workflows/build.yml` runs on every push and pull request. On windows-latest: `tools/check-repo.ps1` (no game
 files, no personal data), `tools/release/check-version.ps1` (`Mod.Version` needs a `CHANGELOG.md` section),
 `scripts\build.ps1 -Test`, `tools/test-install.ps1` (which there also covers the registry-free discovery, the guided
-mode and the no-prompt case under Windows PowerShell 5.1), then `tools/test-release.ps1`. On ubuntu-latest:
-`tools/test-install.sh`, then `shellcheck` on the Linux scripts when the runner has it.
+mode and the no-prompt case under Windows PowerShell 5.1), `tools/test-release.ps1`, then
+`tools/test-check-repo.ps1`. On ubuntu-latest: `tools/test-install.sh`, `tools/check-repo.ps1` and
+`tools/test-check-repo.ps1` under PowerShell on Linux, the game check tool's test (`tools/re/test_check_game.py`),
+then `shellcheck` on the Linux scripts when the runner has it.
 
 `.github/workflows/release.yml` runs on a pushed `v*` tag: the version check with the tag, the same steps, then
 `tools/release/make-package.ps1`, a build provenance attestation of the ZIP and a **draft** GitHub release with

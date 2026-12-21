@@ -38,6 +38,10 @@ jobs:
         shell: powershell
         run: .\tools\test-release.ps1
 
+      - name: Repository check test (clean fixtures pass, planted personal data fails)
+        shell: powershell
+        run: .\tools\test-check-repo.ps1
+
   linux-install-test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -50,6 +54,17 @@ jobs:
 
       - name: Linux install round-trip test (fake game folders and Steam roots, no game files)
         run: bash tools/test-install.sh
+
+      - name: Repository safety check under PowerShell on Linux
+        shell: pwsh
+        run: ./tools/check-repo.ps1
+
+      - name: Repository check test under PowerShell on Linux
+        shell: pwsh
+        run: ./tools/test-check-repo.ps1
+
+      - name: Game check tool test (synthetic PE files, no game files)
+        run: python3 -I tools/re/test_check_game.py
 
       - name: shellcheck the Linux install scripts
         run: |
