@@ -26,6 +26,7 @@ internal static class NetTests
         Run("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Run("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
         Run("UDP: connections that never send HELLO are dropped and free the cap", SessionHandshakeDeadline);
+        Run("Session: a guest closes on a WELCOME with an invalid slot or player count", SessionWelcomeOutOfRange);
         Run("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
         Run("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
         Run("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
@@ -515,6 +516,94 @@ internal static class NetTests
         Check(ven.Chat.Contains("***:good game") && rude.Chat.Contains("PornKing:good game"), "masked player's line: " + string.Join(" | ", ven.Chat) + " / " + string.Join(" | ", rude.Chat));
         host.Session.Leave("done");
         PumpFor(100, ven.Poll, rude.Poll, off.Poll);
+    }
+
+    /// <summary>An in-memory transport: the test plays the host by raising Connected and Received itself.</summary>
+    private sealed class FakeTransport : ITransport
+    {
+        public int Sent;
+        public bool Disposed;
+        public string Name { get { return "fake"; } }
+        public void Poll() { }
+        public void Send(int connection, byte channel, Delivery delivery, byte[] data, int offset, int count) { Sent++; }
+        public void Disconnect(int connection, string reason) { }
+        public int GetRtt(int connection) { return -1; }
+        public string Describe(int connection) { return "fake " + connection; }
+        public void Dispose() { Disposed = true; }
+        public event Action<int> Connected;
+        public event Action<int, string> Disconnected;
+        public event Action<int, byte, byte[], int, int> Received;
+
+        public void RaiseConnected(int conn) { var h = Connected; if (h != null) h(conn); }
+        public void RaiseDisconnected(int conn, string reason) { var h = Disconnected; if (h != null) h(conn, reason); }
+        public void Deliver(int conn, WireWriter w) { var h = Received; if (h != null) h(conn, Channels.Control, w.Buffer, 0, w.Length); }
+    }
+
+    private static void SessionWelcomeOutOfRange()
+    {
+        // A broken or modified host: WELCOME carries a slot or player count the guest cannot index with.
+        // Each case: slot, max players, whether the guest must accept it.
+        int[][] cases =
+        {
+            new[] { 1, 3, 1 },                                   // a normal join (positive control)
+            new[] { Session.MaxSlots - 1, Session.MaxSlots, 1 }, // the highest real slot
+            new[] { Session.MaxSlots, Session.MaxSlots, 0 },
+            new[] { 255, 3, 0 },
+            new[] { 0, 3, 0 },                                   // slot 0 is always the host's
+            new[] { 3, 3, 0 },                                   // beyond the host's own player count
+            new[] { 1, Session.MaxSlots + 1, 0 },
+            new[] { 1, 255, 0 },
+            new[] { 1, 0, 0 },
+        };
+        var logged = new List<string>();
+        Action<string> sink = line => { lock (logged) logged.Add(line); };
+        MirageNet.Core.Log.LineWritten += sink;
+        try
+        {
+            foreach (int[] c in cases)
+            {
+                string label = "slot " + c[0] + ", max " + c[1];
+                var t = new FakeTransport();
+                Session guest = Session.CreateGuest(t, new LocalPlayerInfo { Name = "Ventus", Character = 3 }, 1);
+                string closed = null;
+                guest.Closed += reason => closed = reason;
+                try
+                {
+                    t.RaiseConnected(1);
+                    var w = new WireWriter(64);
+                    w.U8(2).U8((byte)c[0]).U8((byte)c[1]).Str("Hidden Arena").Str("1.0.0").U8(0).Str("");
+                    t.Deliver(1, w);
+                    w = new WireWriter(8);
+                    w.U8(8).U32(0); // PONG
+                    t.Deliver(1, w);
+                    guest.BroadcastState(new byte[] { Session.PresencePayloadType, 1, 2, 3 });
+                    guest.Poll();
+                }
+                catch (Exception ex)
+                {
+                    throw new Exception(label + ": guest threw " + ex.GetType().Name + ": " + ex.Message);
+                }
+                if (c[2] == 1)
+                {
+                    Check(guest.State == SessionState.Joined && closed == null, label + ": a valid WELCOME was refused: " + closed);
+                    Check(guest.LocalSlot == c[0] && guest.MaxPlayers == c[1], label + ": slot or player count not taken");
+                    guest.Leave("done");
+                    continue;
+                }
+                Check(guest.State == SessionState.Closed, label + ": the guest kept the session open (" + guest.State + ")");
+                Check(closed != null && closed.Contains("the host sent an invalid"), label + ": close reason was: " + closed);
+                Check(t.Disposed, label + ": the transport was not closed");
+            }
+        }
+        finally
+        {
+            MirageNet.Core.Log.LineWritten -= sink;
+        }
+        lock (logged)
+        {
+            foreach (string line in logged)
+                Check(!line.Contains("Ventus") && !line.Contains("Hidden Arena"), "a name reached the log: " + line);
+        }
     }
 
     private static void SessionTimeout()

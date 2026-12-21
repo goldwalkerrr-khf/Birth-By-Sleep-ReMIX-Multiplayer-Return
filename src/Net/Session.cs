@@ -554,8 +554,21 @@ namespace MirageNet.Net
             {
                 case MWelcome:
                 {
-                    LocalSlot = r.U8();
-                    MaxPlayers = r.U8();
+                    byte slot = r.U8();
+                    int maxPlayers = r.U8();
+                    // Slots index Members, so a broken or modified host must not hand out one outside the session.
+                    if (maxPlayers < 2 || maxPlayers > MaxSlots)
+                    {
+                        Close("the host sent an invalid player count (" + maxPlayers + ")");
+                        break;
+                    }
+                    if (slot < 1 || slot >= maxPlayers)
+                    {
+                        Close("the host sent an invalid slot (" + slot + ")");
+                        break;
+                    }
+                    LocalSlot = slot;
+                    MaxPlayers = maxPlayers;
                     SessionName = Shown(r.Str());
                     string hostVersion = r.Str();
                     Mode = r.U8();
