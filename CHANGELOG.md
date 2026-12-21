@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to MirageNet are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
+and versions follow [Semantic Versioning](https://semver.org/). This file is the single source of release notes:
+each GitHub release starts with its version's section (see [docs/RELEASING.md](docs/RELEASING.md)).
+
+Players can only play together on the same MirageNet build; a change listed under "Protocol" means every player
+must update.
+
+## [Unreleased]
+
+## [0.1.0]
+
+The first release. MirageNet is in early development: the online Mirage Arena lobby starts and shows remote players,
+but matches (co-op Arena, Versus, Command Board, Rumble Racing) don't work yet. It supports only the Steam release
+of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669E3897`).
+
+### Protocol
+
+- Protocol 3: the handshake carries a hash of the source code, and the host refuses peers running a different
+  MirageNet build (#1).
+
+### Security
+
+- Steam IDs, names and chat are kept out of the log files, so logs can be shared (#3).
+- Received buffers are checked before they reach game memory: out-of-range player numbers, targets or class codes
+  are dropped, and nicknames are always terminated (#7).
+- LAN and direct IP: rejected guests are dropped, five wrong passwords a minute lock an address out, and the number
+  of connections is capped (#8).
+- A guest closes the session when the host sends an out-of-range slot (#14).
+
+### Added
+
+- Loads into the game through an `.exe.config` next to the Birth by Sleep exe, without changing any game file. It
+  checks the exact game build and stays passive on any other build.
+- A per-frame hook on the game thread and a live game-state reader.
+- Networking over LAN, direct IP (UDP, reliable and unreliable) and Steam (lobbies with relayed peer-to-peer
+  connections), with LAN discovery.
+- Sessions of up to 6 players: roster, chat, heartbeats, and version and build checks.
+- The Mirage Link window (Ctrl+F12), and a sandboxed second copy of the game for two-player tests on one PC
+  (`launch-instance2.cmd`).
+- Experimental online Mirage Arena lobby: the PSP's lobby presence mode, remote players spawned by the game's own
+  code, and the PSP's per-frame player sync restored (tested with the single-PC ghost test).
+- Session lists show which sessions can be joined, and why not, before joining (#15).
+- Names, chat lines and session names from other players are shown as `***` when they contain a listed word or a
+  link; `[General] FilterText=false` turns this off (#13).
+- `install.cmd` and `uninstall.cmd`: the installer checks the exe build, backs up another mod's config, writes an
+  install record and supports `-WhatIf`; the uninstaller removes only what it can identify as MirageNet's (#11).
+- A release ZIP for installs without building, made by CI on `v*` tags as a draft release (#11).
+- Name and character changes made in the Mirage Link window are saved to `MirageNet.ini`, rewriting only the
+  changed lines so comments are kept; settings added in a later version are added to older files with their
+  comments (#16).
+- Safe mode: holding Shift while the game starts, or `[General] Enabled=false`, makes MirageNet log one line and do
+  nothing else (no hooks, networking or window) (#17).
+- Documentation: every setting in `docs/SETTINGS.md` (#16, #17), and a code map with diagrams in
+  `docs/CODEMAP.md` (#18).
+- Tests for log privacy (names, chat and Steam IDs stay out of the logs), fuzz tests of the wire reader, session
+  handlers and slot decoder, seeded simulated packet loss (`MIRAGENET_TEST_SEED` replays a failure), and a test
+  runner name filter with `--list` (#19).
+- Contributors list, code of conduct, security policy, and issue and pull request templates (#9, #12).
+
+### Fixed
+
+- `install.cmd` always builds before copying the DLL, so a stale build is never installed (#2).
+- The session password applies to LAN and direct IP only; Steam lobbies no longer ask for it (#4).
+- An oversized state message from a guest is dropped instead of stalling the host (#5).
+- Leaving cancels a Steam lobby create or join still in progress, and refreshing the lobby list no longer loses
+  them (#6).
+- The session packet-loss test waits for reliable chat to catch up (up to 6 s) instead of a fixed 2.5 s (#19).
+
+### Changed
+
+- The PowerShell scripts moved to `scripts/`; the `.cmd` files at the root run them (#11).
+- Research mode is off by default, because it writes memory dumps; settings files that never changed it move to
+  off (#17).
+- The licence is the plain MIT text (#9).
+
+[Unreleased]: https://github.com/goldwalkerrr-khf/MirageNet/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/goldwalkerrr-khf/MirageNet/releases/tag/v0.1.0

@@ -102,8 +102,9 @@ src/UI/LinkWindow.cs    the Mirage Link window
 tests/                  standalone test-suite
 scripts/                build, install, uninstall and test-copy scripts (the .cmd files at the root run them)
 loader/                 the .exe.config that makes the game load MirageNet.dll
-tools/release/          release ZIP packaging and its INSTALL.txt
+tools/release/          release ZIP packaging, its INSTALL.txt, and the version check against CHANGELOG.md
 tools/test-install.ps1  install round-trip test on a fake game folder
+tools/test-release.ps1  test for the version check and the release ZIP
 tools/re/               static-analysis scripts for the PC exe (and tools/re/psp for the PSP original)
 tools/check-repo.ps1    pre-push check: no game files, no personal data
 docs/                   install, settings and testing guides, reverse-engineering notes, roadmap, code map
