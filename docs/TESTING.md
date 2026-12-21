@@ -11,6 +11,79 @@
 discovery, player sync, rejoin and packed lobby buffers, the settings file (saving, kept comments, updates from
 older versions, safe mode), and the native hook and code-patch machinery executed for real. Add tests there for anything that can be tested without the game.
 
+### Running some of the tests
+
+```powershell
+.\build.cmd                              # build only
+bin\MirageNet.Tests.exe                  # every test
+bin\MirageNet.Tests.exe Session          # only tests whose name contains "Session" (case ignored)
+bin\MirageNet.Tests.exe --list           # print the test names; with a filter, only the matching ones
+```
+
+The exit code is 0 when every test that ran passed and 1 when any failed. A filter that matches no test name, or an
+unknown option, also exits 1, so a mistyped filter in a script doesn't pass silently. `--list` exits 0.
+
+Every run ends with the five slowest tests and their times in milliseconds, then the pass/fail line:
+
+```text
+Slowest tests:
+    10006 ms  UDP: connections that never send HELLO are dropped and free the cap
+     3587 ms  UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)
+     ...
+
+ALL 55 TESTS PASSED
+```
+
+### Replaying a packet-loss failure
+
+The two loss tests ("UDP reliable ordered delivery with 20% packet loss ..." and "Session survives 10% packet loss
+...") drop datagrams with a seeded random generator (`UdpTransport.TestDropSeed`; unset outside tests, so real play
+is unchanged). The seed is fixed, and a failure ends with it:
+
+```text
+too few relayed state packets: ... [loss seed 4242; replay with MIRAGENET_TEST_SEED=4242]
+```
+
+To replay it, or to try another loss pattern, set the environment variable before running:
+
+```powershell
+$env:MIRAGENET_TEST_SEED = 4242; bin\MirageNet.Tests.exe "packet loss"
+```
+
+The seed fixes which datagrams are dropped, but not the timing, so a failure caused by a slow or busy machine may not
+repeat exactly.
+
+### Fuzz tests
+
+`tests/FuzzTests.cs` feeds random, truncated and corrupted bytes, 5000 cases each, to everything that reads network
+input:
+
+* `WireReader`: random read sequences over random byte arrays and cut-off valid messages;
+* `SlotCodec.TryDecode`: random bytes and damaged packed buffers (anything that decodes must also re-encode exactly);
+* the session's host and guest message handlers, fed through a fake transport's `Received` event, with random bytes,
+  random bytes after a real message type, and damaged valid messages, on random channels and connections.
+
+Only the documented `WireException` may escape, and afterwards each session must still handle an ordinary chat
+message. A guest that the host rejects or closes, or that gets a WELCOME with an invalid slot, may close; the test
+then starts a new one. Each case uses its own `Random(seed + case)` with the fixed seed in `FuzzTests.Seed`, and a
+failure prints the seed, the case number and the bytes, for example:
+
+```text
+Session guest fuzz: seed 20261221, case 120, bytes [084233f53d] (offset 0, count 5): IndexOutOfRangeException: ...
+```
+
+The session cases carry state from one case to the next, so start from the case before the printed one when you
+reproduce a session failure. All four fuzz tests together take well under a second.
+
+### Log privacy
+
+Logs are meant to be shared in bug reports, so player names, chat and Steam IDs stay out of them. The test "Logs keep
+player names, chat and Steam IDs out" runs a 3-player loopback session with distinctive names, a session name, chat
+both ways, a rejected join and a malformed message, plus the Steam code paths that run without Steam
+(`NetService.JoinSteam` while Steam is off and `SteamTransport.Describe`). It captures every log line through
+`Log.LineWritten` (with verbose logging on) and fails if any line contains one of the names, the chat words or the
+Steam IDs. When you add a log line that might carry a name, chat text or an ID, run this test.
+
 ## The install round-trip test (no game needed)
 
 ```powershell
