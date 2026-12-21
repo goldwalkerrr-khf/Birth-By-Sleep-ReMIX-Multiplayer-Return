@@ -46,7 +46,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/SlotCodec.cs` | Zero-run packing of the 0x400-byte network-library buffers |
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
-| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` runs every test |
+| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders |
 | `tools/release/` | `make-package.ps1` builds the release ZIP; `INSTALL.txt` goes into it |
@@ -253,7 +253,7 @@ flowchart TD
 | Add a per-frame game feature | A `FrameHook.Frame` subscriber added in `Mod.Start` inside the supported-build branch. Addresses go in `Addresses.cs` or `NetLib.cs` with how they were found, and patches go through `CodePatch`. |
 | Add a UI control | `LinkWindow`. Send actions to the network thread with `NetService.Enqueue`; read state from `NetService.View`, `LanHosts` and `SteamLobbies`. |
 | Support a new game build | `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` (`tools/test-install.ps1` checks they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
-| Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Run("description", ...)` in `NetTests.Main`, the only entry point. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
+| Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Add("description", ...)` in `NetTests.Main`, the only entry point (a filter argument runs a subset; see [TESTING.md](TESTING.md)). Code that reads network bytes also gets cases in `tests/FuzzTests.cs`. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
 | Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. |
 | Change the release | `tools/release/make-package.ps1`, `INSTALL.txt` and `.github/workflows/release.yml`. |
 
