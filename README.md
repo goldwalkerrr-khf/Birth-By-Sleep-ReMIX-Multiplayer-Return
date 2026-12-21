@@ -108,6 +108,9 @@ tools/re/               static-analysis scripts for the PC exe (and tools/re/psp
 tools/check-repo.ps1    pre-push check: no game files, no personal data
 docs/                   install, settings and testing guides, reverse-engineering notes, roadmap, code map
 ```
+## AI Usage Disclaimer
+
+AI Usage Disclaimer: This project is heavily AI-Assisted, using claude code to be created, while being tested and fed information every step of the way.  This is supposed to bring back the multiplayer aspect of BBS's PSP port onto the ReMIX PC port, for steam at least. 
 
 ## License
 
