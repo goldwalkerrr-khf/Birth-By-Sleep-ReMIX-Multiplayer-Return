@@ -86,6 +86,40 @@ function Snapshot([string]$Dir) {
 
 function Read-Manifest([string]$Game) { return (Get-Content -LiteralPath (Join-Path $Game 'MirageNet/install.json') -Raw | ConvertFrom-Json) }
 
+# A fake Steam install: <name>\Steam (the Steam root, also a library) and the libraries <name>\LibA and <name>\LibB,
+# all three listed in Steam\steamapps\libraryfolders.vdf the way Steam writes it (backslashes doubled, a nested
+# "apps" block). The game folder, with a fake exe, is created in the libraries named in -GameIn ('Steam', 'LibA',
+# 'LibB'). Returns the Steam root and the game folders, in library order.
+function New-FakeSteam([string]$Name, [string[]]$GameIn, [switch]$NoVdf) {
+    $base = Join-Path $WorkDir $Name
+    $libs = [ordered]@{}
+    foreach ($l in @('Steam', 'LibA', 'LibB')) {
+        $libs[$l] = Join-Path $base $l
+        New-Item -ItemType Directory -Force (Join-Path $libs[$l] 'steamapps') | Out-Null
+    }
+    $games = New-Object System.Collections.Generic.List[string]
+    foreach ($l in $libs.Keys) {
+        if ($GameIn -contains $l) {
+            $g = Join-Path (Join-Path (Join-Path $libs[$l] 'steamapps') 'common') $script:GameFolderName
+            New-Item -ItemType Directory -Force $g | Out-Null
+            New-FakeExe (Join-Path $g $exeName) $goodStamp $goodSize
+            $games.Add((Resolve-Path -LiteralPath $g).Path)
+        }
+    }
+    if (-not $NoVdf) {
+        $vdf = "`"libraryfolders`"`n{`n"
+        $i = 0
+        foreach ($l in $libs.Keys) {
+            $vdf += "`t`"$i`"`n`t{`n`t`t`"path`"`t`t`"$($libs[$l].Replace('\', '\\'))`"`n`t`t`"label`"`t`t`"path`"`n"
+            $vdf += "`t`t`"apps`"`n`t`t{`n`t`t`t`"2552430`"`t`t`"123456`"`n`t`t}`n`t}`n"
+            $i++
+        }
+        $vdf += "}`n"
+        [System.IO.File]::WriteAllText((Join-Path (Join-Path $libs['Steam'] 'steamapps') 'libraryfolders.vdf'), $vdf)
+    }
+    return New-Object PSObject -Property @{ Root = $libs['Steam']; Games = $games.ToArray() }
+}
+
 # The release ZIP, made by tools\release\make-package.ps1 and extracted: the two files at the root, the scripts in
 # scripts\, no sources.
 $testTag = 'v0.0.0-test'
@@ -287,6 +321,75 @@ Case 'settings and logs are kept unless -Purge' {
     Check '-Purge succeeds' (-not $u2.Error) $u2.Error
     Check '-Purge removes MirageNet\' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet'))) ''
     Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
+}
+
+Case 'only backup names the installer makes are accepted from an install record' {
+    $stamp = '20240101-000000'
+    foreach ($n in @("$configName.bak-$stamp", "$configName.bak-$stamp-2", "$configName.bak-$stamp-15")) {
+        Check "accepts '$n'" (Test-BackupName $n) ''
+    }
+    foreach ($n in @('', "../$configName.bak-$stamp", "sub/$configName.bak-$stamp", "sub\$configName.bak-$stamp",
+            "/tmp/$configName.bak-$stamp", "C:\$configName.bak-$stamp", "$configName.bak-2024", "$configName.bak-$stamp-",
+            "$configName.bak-$stamp/../x", "other.exe.config.bak-$stamp", "$configName.bak-$stamp.txt")) {
+        Check "refuses '$n'" (-not (Test-BackupName $n)) ''
+    }
+    # A second backup in the same second gets a "-2" suffix; uninstall must still restore it.
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
+    $before = Snapshot $g
+    $null = Run $install @{ GameDir = $g }
+    $bak = @(Get-ChildItem -LiteralPath $g -Filter '*.bak-*')[0]
+    $renamed = "$configName.bak-$stamp-2"
+    Rename-Item -LiteralPath $bak.FullName $renamed
+    $manifestFile = Join-Path $g 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.configBackup = $renamed
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'a "-2" backup is restored' (-not $u.Error -and $u.Output -match 'Restored:') "$($u.Error) $($u.Output)"
+    Check 'folder is back as before' ((Snapshot $g) -eq $before) (Snapshot $g)
+}
+
+Case 'Steam library folders are read from libraryfolders.vdf' {
+    $text = "`"libraryfolders`"`n{`n`t`"0`"`n`t{`n`t`t`"path`"`t`t`"C:\\Program Files (x86)\\Steam`"`n" +
+        "`t`t`"label`"`t`t`"path`"`n`t`t`"apps`"`n`t`t{`n`t`t`t`"2552430`"`t`t`"123`"`n`t`t}`n`t}`n" +
+        "`t`"1`" { `"path`" `"D:\\Games\\My \`"Steam\`" Library`" `"contentid`" `"9`" }`n}`n"
+    $p = @(Get-SteamLibraryPaths $text)
+    Check 'two libraries' ($p.Count -eq 2) ($p -join ' | ')
+    Check 'the first library, backslashes undoubled' ($p[0] -eq 'C:\Program Files (x86)\Steam') "'$($p[0])'"
+    Check 'the second library, quotes unescaped' ($p.Count -eq 2 -and $p[1] -eq 'D:\Games\My "Steam" Library') "'$($p[1])'"
+    $old = "`"LibraryFolders`"`n{`n`t`"TimeNextStatsReport`"`t`t`"1700000000`"`n`t`"ContentStatsID`"`t`t`"-1`"`n`t`"1`"`t`t`"E:\\SteamLibrary`"`n}`n"
+    $p = @(Get-SteamLibraryPaths $old)
+    Check 'the old format (numbered keys)' ($p.Count -eq 1 -and $p[0] -eq 'E:\SteamLibrary') ($p -join ' | ')
+    Check 'empty text: no libraries' (@(Get-SteamLibraryPaths '').Count -eq 0) ''
+    Check 'not a vdf: no libraries' (@(Get-SteamLibraryPaths 'path = C:\Steam').Count -eq 0) ''
+}
+
+Case 'the game is found in every library of a fake Steam root' {
+    $s = New-FakeSteam 'steam-two' @('LibA', 'LibB')
+    $c = @(Get-GameCandidates -SteamRoot $s.Root)
+    Check 'both libraries, in vdf order' (($c -join '|') -eq ($s.Games -join '|')) ($c -join ' | ')
+    $s1 = New-FakeSteam 'steam-root-only' @('Steam') -NoVdf
+    $c = @(Get-GameCandidates -SteamRoot $s1.Root)
+    Check 'without libraryfolders.vdf: the Steam root itself' (($c -join '|') -eq ($s1.Games -join '|')) ($c -join ' | ')
+    $s2 = New-FakeSteam 'steam-dup' @('Steam', 'LibB')
+    $c = @(Get-GameCandidates -SteamRoot $s2.Root)
+    Check 'the Steam root, also listed in the vdf, counts once' (($c -join '|') -eq ($s2.Games -join '|')) ($c -join ' | ')
+    $s0 = New-FakeSteam 'steam-none' @()
+    Check 'no game: no candidates' (@(Get-GameCandidates -SteamRoot $s0.Root).Count -eq 0) ''
+    Check 'a missing Steam root: no candidates' (@(Get-GameCandidates -SteamRoot (Join-Path $WorkDir 'no-steam')).Count -eq 0) ''
+    $env:MIRAGENET_STEAM_ROOT = $s.Root
+    try {
+        $all = @(Get-GameDirCandidates -RepoRoot $null)
+        Check 'MIRAGENET_STEAM_ROOT is searched' (($all -join '|') -eq ($s.Games -join '|')) ($all -join ' | ')
+        $f = Find-GameDir -Explicit $null -RepoRoot $null
+        Check 'Find-GameDir takes the first one' ($f -eq $s.Games[0]) $f
+        $env:MIRAGENET_STEAM_ROOT = $s0.Root
+        $e = $null
+        try { $null = Find-GameDir -Explicit $null -RepoRoot $null } catch { $e = $_.Exception.Message }
+        Check 'Find-GameDir without a game says how to pass it' ($e -match '-GameDir') $e
+    }
+    finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
 }
 
 if (-not $SkipBuildCases) {

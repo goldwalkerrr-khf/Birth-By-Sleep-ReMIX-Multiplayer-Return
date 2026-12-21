@@ -11,9 +11,9 @@ $script:SupportedSizeOfImage = 0x111BC000
 $script:SupportedBuildText = 'the Steam release of July 2024 (Steam buildid 15194255)'
 
 # Finds the KINGDOM HEARTS HD 1.5+2.5 ReMIX install folder (the one containing the Birth by Sleep exe).
-# An explicit -GameDir must contain the exe. Otherwise: the MIRAGENET_GAME_DIR environment variable, the folder two
-# levels above this repository (when it is kept inside the game's STEAM folder), then every Steam library listed in
-# libraryfolders.vdf (skipped where there is no Steam registry key).
+# An explicit -GameDir must contain the exe. Otherwise the first of Get-GameDirCandidates: the MIRAGENET_GAME_DIR
+# environment variable, the folder two levels above this repository (when it is kept inside the game's STEAM folder),
+# then every Steam library listed in libraryfolders.vdf (skipped where Steam isn't installed).
 function Find-GameDir {
     param([string]$Explicit, [string]$RepoRoot)
 
@@ -23,31 +23,81 @@ function Find-GameDir {
         }
         return (Resolve-Path -LiteralPath $Explicit).Path
     }
-
-    $candidates = New-Object System.Collections.Generic.List[string]
-    if ($env:MIRAGENET_GAME_DIR) { $candidates.Add($env:MIRAGENET_GAME_DIR) }
-    if ($RepoRoot) { $candidates.Add((Join-Path (Join-Path $RepoRoot '..') '..')) }
-
-    $steam = $null
-    try { $steam = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction Stop).SteamPath } catch { }
-    if ($steam) {
-        $libraries = New-Object System.Collections.Generic.List[string]
-        $libraries.Add($steam)
-        $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
-        if (Test-Path -LiteralPath $vdf) {
-            foreach ($m in (Select-String -LiteralPath $vdf -Pattern '"path"\s+"([^"]+)"' -AllMatches).Matches) {
-                $libraries.Add(($m.Groups[1].Value -replace '\\\\', '\'))
-            }
-        }
-        foreach ($lib in $libraries) { $candidates.Add((Join-Path $lib ("steamapps\common\" + $script:GameFolderName))) }
-    }
-
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path -LiteralPath (Join-Path $c $script:GameExeName))) {
-            return (Resolve-Path -LiteralPath $c).Path
-        }
-    }
+    $candidates = @(Get-GameDirCandidates -RepoRoot $RepoRoot)
+    if ($candidates.Count -gt 0) { return $candidates[0] }
     throw ("Could not find '" + $script:GameExeName + "'. Pass -GameDir <game folder> or set MIRAGENET_GAME_DIR.")
+}
+
+# Every game folder found, in this order and each once: MIRAGENET_GAME_DIR, the folder two levels above $RepoRoot,
+# then the Steam libraries (Get-SteamRoot, Get-GameCandidates).
+function Get-GameDirCandidates {
+    param([string]$RepoRoot)
+    $found = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    if ($env:MIRAGENET_GAME_DIR) { Add-GameCandidate $found $seen $env:MIRAGENET_GAME_DIR }
+    if ($RepoRoot) { Add-GameCandidate $found $seen ([System.IO.Path]::Combine($RepoRoot, '..', '..')) }
+    foreach ($c in @(Get-GameCandidates -SteamRoot (Get-SteamRoot))) { Add-GameCandidate $found $seen $c }
+    return $found.ToArray()
+}
+
+# The Steam folder: MIRAGENET_STEAM_ROOT if set (the tests use a fake one), else Steam's registry entry; $null if
+# there is neither.
+function Get-SteamRoot {
+    if ($env:MIRAGENET_STEAM_ROOT) { return $env:MIRAGENET_STEAM_ROOT }
+    try { return (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction Stop).SteamPath } catch { return $null }
+}
+
+# The game folders in the Steam root's own library and in every library its steamapps\libraryfolders.vdf lists, in
+# that order and each once. Only folders that hold the game exe count. Reads files only; no registry.
+function Get-GameCandidates {
+    param([string]$SteamRoot)
+    $found = New-Object System.Collections.Generic.List[string]
+    if (-not $SteamRoot -or -not (Test-Path -LiteralPath $SteamRoot -PathType Container)) { return @() }
+    $libraries = New-Object System.Collections.Generic.List[string]
+    $libraries.Add($SteamRoot)
+    $vdf = [System.IO.Path]::Combine($SteamRoot, 'steamapps', 'libraryfolders.vdf')
+    if (Test-Path -LiteralPath $vdf -PathType Leaf) {
+        try { foreach ($p in @(Get-SteamLibraryPaths ([System.IO.File]::ReadAllText($vdf)))) { $libraries.Add($p) } }
+        catch { Write-Warning ("Could not read " + $vdf + ": " + $_.Exception.Message) }
+    }
+    $seen = @{}
+    foreach ($lib in $libraries) {
+        # Path.Combine, not Join-Path: Join-Path fails on a drive that isn't there (an unplugged library disk).
+        try { Add-GameCandidate $found $seen ([System.IO.Path]::Combine($lib, 'steamapps', 'common', $script:GameFolderName)) } catch { }
+    }
+    return $found.ToArray()
+}
+
+# Adds $Dir to $List if it holds the game exe and isn't there yet (compared as full paths, ignoring case).
+function Add-GameCandidate {
+    param($List, [hashtable]$Seen, [string]$Dir)
+    if (-not $Dir) { return }
+    if (-not (Test-Path -LiteralPath ([System.IO.Path]::Combine($Dir, $script:GameExeName)))) { return }
+    $full = (Resolve-Path -LiteralPath $Dir).Path
+    $key = [System.IO.Path]::GetFullPath($full).TrimEnd('\', '/')
+    if ($Seen.ContainsKey($key)) { return }
+    $Seen[$key] = $true
+    $List.Add($full)
+}
+
+# The library folders listed in the text of a Steam libraryfolders.vdf, in file order. Steam writes each library as
+# "path" "<folder>" inside a numbered block, with backslashes and quotes escaped by a backslash; older versions wrote
+# "<number>" "<folder>" at the top level instead. Pure: reads nothing but the text given.
+function Get-SteamLibraryPaths {
+    param([string]$VdfText)
+    $paths = New-Object System.Collections.Generic.List[string]
+    if (-not $VdfText) { return @() }
+    $depth = 0
+    $key = $null
+    foreach ($t in [regex]::Matches($VdfText, '"((?:[^"\\]|\\.)*)"|[{}]')) {
+        if ($t.Value -eq '{') { $depth++; $key = $null; continue }
+        if ($t.Value -eq '}') { $depth--; $key = $null; continue }
+        $s = [regex]::Replace($t.Groups[1].Value, '\\(.)', '$1')
+        if ($null -eq $key) { $key = $s; continue }
+        if ($key -eq 'path' -or ($depth -eq 1 -and $key -match '^\d+$')) { $paths.Add($s) }
+        $key = $null
+    }
+    return $paths.ToArray()
 }
 
 function Assert-GameNotRunning {
@@ -113,13 +163,13 @@ function Move-FileIntoPlace {
     else { [System.IO.File]::Move($Temp, $Destination) }
 }
 
-# True for a config backup name the installer makes ("<exe>.config.bak-yyyyMMdd-HHmmss"), a plain name in the game
-# folder. Anything else read from an install record (a path, "..") is refused, so a damaged or edited record can't make
-# the uninstaller move a file from elsewhere.
+# True for a config backup name the installer makes ("<exe>.config.bak-yyyyMMdd-HHmmss", with "-2", "-3"... when
+# that name is taken), a plain name in the game folder. Anything else read from an install record (a path, "..") is
+# refused, so a damaged or edited record can't make the uninstaller move a file from elsewhere.
 function Test-BackupName {
     param([string]$Name)
     if (-not $Name) { return $false }
-    return $Name -match ('^' + [regex]::Escape($script:GameExeName + '.config') + '\.bak-\d{8}-\d{6}$')
+    return $Name -match ('^' + [regex]::Escape($script:GameExeName + '.config') + '\.bak-\d{8}-\d{6}(-\d+)?$')
 }
 
 function Read-InstallManifest {
