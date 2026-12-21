@@ -69,6 +69,10 @@ internal static class NetTests
         Run("Settings: version compare", SettingsTests.VersionCompare);
         Run("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
         Run("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
+        Run("Fuzz: WireReader with random and truncated input", FuzzTests.WireReaderFuzz);
+        Run("Fuzz: SlotCodec.TryDecode with random and corrupted input", FuzzTests.SlotCodecFuzz);
+        Run("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);
+        Run("Fuzz: session guest handlers through the transport", FuzzTests.SessionGuestFuzz);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
