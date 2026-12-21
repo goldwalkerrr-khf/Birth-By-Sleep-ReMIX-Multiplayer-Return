@@ -109,5 +109,5 @@ MIT. See [LICENSE](LICENSE). The license covers MirageNet's own source code and 
 rights to KINGDOM HEARTS or any other third-party game, code, asset, trademark or data, none of which is included in
 this repository.
 
-Contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md); see also the [code of conduct](CODE_OF_CONDUCT.md) and
+Contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md), third-party code and its notices in [NOTICE.md](NOTICE.md); see also the [code of conduct](CODE_OF_CONDUCT.md) and
 the [security policy](SECURITY.md).
