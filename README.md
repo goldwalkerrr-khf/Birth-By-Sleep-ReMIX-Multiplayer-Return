@@ -122,4 +122,9 @@ docs/                   reverse-engineering notes and roadmap
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The license covers MirageNet's own code and documentation only.
+MIT. See [LICENSE](LICENSE). The license covers MirageNet's own source code and documentation only. It grants no
+rights to KINGDOM HEARTS or any other third-party game, code, asset, trademark or data, none of which is included in
+this repository.
+
+Contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md); see also the [code of conduct](CODE_OF_CONDUCT.md) and
+the [security policy](SECURITY.md).
