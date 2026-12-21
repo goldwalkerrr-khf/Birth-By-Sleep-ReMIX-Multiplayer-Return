@@ -19,6 +19,9 @@ of KINGDOM HEARTS HD 1.5+2.5 ReMIX of July 2024 (Birth by Sleep exe build `0x669
 
 - Protocol 3: the handshake carries a hash of the source code, and the host refuses peers running a different
   MirageNet build (#1).
+- UDP ACKs can add a bitmap (up to 60 bytes) of everything the receiver holds in the 512-sequence window, so
+  scattered losses resend only the lost segments. It works both ways with builds without the bitmap, which read only
+  the first part, so the protocol number stays 3; different builds are still refused at the handshake by build id.
 
 ### Security
 

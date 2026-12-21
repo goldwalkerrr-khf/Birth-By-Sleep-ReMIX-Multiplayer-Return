@@ -33,6 +33,7 @@ internal static class NetTests
         Add("UDP: a segment lost 5 times while the retransmit timeout is at its maximum still arrives", UdpRetransmitAtMaxRto);
         Add("UDP: the sender never sends past the receiver's window while a gap is open", UdpSendStaysInWindow);
         Add("UDP: a 300 ms pause before the first poll does not inflate the retransmit timeout", UdpPauseKeepsRto);
+        Add("UDP: ACKs cover the whole window, so scattered losses resend only what was lost", UdpWideAckLimitsResends);
         Add("UDP unreliable channel drops stale packets", UdpUnreliable);
         Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Add("Session: wrong password and full session are rejected", SessionRejects);
@@ -86,6 +87,7 @@ internal static class NetTests
         Add("Fuzz: SlotCodec.TryDecode with random and corrupted input", FuzzTests.SlotCodecFuzz);
         Add("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);
         Add("Fuzz: session guest handlers through the transport", FuzzTests.SessionGuestFuzz);
+        Add("Fuzz: UDP ACK decoder (round trips, random and damaged input)", FuzzTests.AckFuzz);
 
         bool list = false;
         string filter = null;
@@ -476,6 +478,74 @@ internal static class NetTests
             Check(error == null, error);
             Check(got == count, "only " + got + " of " + count + " messages arrived");
             Check(maxRto <= startRto, "retransmit timeout rose to " + maxRto + " ms after the pause (limit " + startRto + " ms)");
+        }
+        finally
+        {
+            host.Dispose();
+            guest.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 400 reliable messages in one burst, and the first send of every tenth one is lost: 40 scattered gaps across
+    /// the window. When the ACKs report everything the receiver holds, only the 40 lost segments need resending; an
+    /// ACK that covers just the 32 after the first gap makes the sender resend most of the burst.
+    /// </summary>
+    private static void UdpWideAckLimitsResends()
+    {
+        const byte typeData = 3; // datagram type (byte 3 of UdpTransport's header)
+        const int count = 400, lost = 40, maxResends = 60;
+        var firstSent = new HashSet<int>();
+        int resends = 0, got = 0;
+        long now = 0;
+        UdpTransport.TestClock = () => now;
+        UdpTransport.TestDropFilter = (buf, len) =>
+        {
+            if (buf[3] != typeData || (buf[9] & 1) == 0) return false; // reliable data only: channel, flags, seq
+            int seq = buf[10] | buf[11] << 8;
+            if (!firstSent.Add(seq)) { resends++; return false; }
+            return seq % 10 == 0;
+        };
+
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        try
+        {
+            int hostConn = -1, guestConn = -1;
+            string error = null;
+            host.Connected += c => hostConn = c;
+            guest.Connected += c => guestConn = c;
+            host.Disconnected += (c, why) => error = "host side disconnected: " + why;
+            guest.Disconnected += (c, why) => error = "guest side disconnected: " + why;
+            host.Received += (c, ch, data, off, len) =>
+            {
+                if (BitConverter.ToInt32(data, off) != got && error == null) error = "out of order at #" + got;
+                got++;
+            };
+            Action step = () =>
+            {
+                now += 10;
+                host.Poll();
+                System.Threading.Thread.Sleep(1);
+                guest.Poll();
+                System.Threading.Thread.Sleep(1);
+            };
+            guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            for (int i = 0; i < 200 && (hostConn < 0 || guestConn < 0); i++) step();
+            Check(hostConn > 0 && guestConn > 0, "setup: no connection");
+
+            for (int i = 0; i < count; i++)
+            {
+                byte[] m = BitConverter.GetBytes(i);
+                guest.Send(guestConn, Channels.Events, Delivery.Reliable, m, 0, m.Length);
+            }
+            long start = now;
+            while (got < count && error == null && now - start < 30000) step();
+            Check(error == null, error);
+            Check(got == count, "only " + got + " of " + count + " messages arrived");
+            Check(resends >= lost && resends <= maxResends,
+                resends + " resends for " + lost + " lost segments (allowed " + lost + " to " + maxResends + ")");
         }
         finally
         {
