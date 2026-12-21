@@ -17,3 +17,7 @@ jobs:
       - name: Build and run the test-suite
         shell: powershell
         run: .\scripts\build.ps1 -Test
+
+      - name: Install round-trip test (fake game folder, no game files)
+        shell: powershell
+        run: .\tools\test-install.ps1

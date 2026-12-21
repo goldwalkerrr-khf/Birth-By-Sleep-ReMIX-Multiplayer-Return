@@ -1,38 +1,143 @@
 # Installs MirageNet into the KINGDOM HEARTS HD 1.5+2.5 ReMIX folder (Birth by Sleep only).
-# Adds two files next to the game executables and changes nothing else:
+# Adds two files next to the game exe, plus a MirageNet folder for settings, logs and the install record:
 #   MirageNet.dll
 #   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config
-# Run uninstall.cmd to remove them again.
-param([string]$GameDir)
+#   MirageNet\install.json   (what was installed, with SHA-256 hashes, and any config backup)
+# A config that belongs to something else is backed up first; uninstall.cmd removes MirageNet and restores it.
+#   install.cmd                       build from the sources, then install (finds the game through Steam)
+#   install.cmd -GameDir "<folder>"   install into that game folder
+#   install.cmd -WhatIf               list every change without making any
+#   install.cmd -Force                install even if the exe isn't the supported Steam build (the mod stays passive)
+# From a release ZIP (MirageNet.dll and the config next to install.cmd, no src\ folder) nothing is built: the two
+# files from the ZIP are installed as they are.
+param([string]$GameDir, [switch]$Force, [switch]$WhatIf)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot   # the repository root (this script lives in scripts\)
+$root = Split-Path -Parent $PSScriptRoot   # the repository (or release package) root; this script lives in scripts\
 . (Join-Path $PSScriptRoot 'common.ps1')
-$GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $exeName = $script:GameExeName
+$configName = "$exeName.config"
 
-# Always build: an existing DLL may be from before the last update of this folder.
-$dll = Join-Path $root 'bin\MirageNet.dll'
-& (Join-Path $PSScriptRoot 'build.ps1')
-
-if (Get-Process -Name 'KINGDOM HEARTS Birth by Sleep FINAL MIX' -ErrorAction SilentlyContinue) {
-    throw 'Close Birth by Sleep before installing.'
+# Where the files come from: the sources (built first) or a release package.
+$version = $null
+if (Test-Path -LiteralPath (Join-Path $root 'src')) {
+    $fromSources = $true
+    $dll = Join-Path (Join-Path $root 'bin') 'MirageNet.dll'
+    $configSource = Join-Path (Join-Path $root 'loader') $configName
+    $m = Select-String -LiteralPath (Join-Path (Join-Path $root 'src') 'Mod.cs') -Pattern 'const string Version = "([^"]+)"'
+    if ($m) { $version = $m.Matches[0].Groups[1].Value }
+} elseif ((Test-Path -LiteralPath (Join-Path $root 'MirageNet.dll')) -and (Test-Path -LiteralPath (Join-Path $root $configName))) {
+    $fromSources = $false
+    $dll = Join-Path $root 'MirageNet.dll'
+    $configSource = Join-Path $root $configName
+    $versionFile = Join-Path $root 'VERSION.txt'
+    if (Test-Path -LiteralPath $versionFile) { $version = (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim() }
+} else {
+    throw "Found neither the MirageNet sources (src\) nor a release package (MirageNet.dll and $configName) in $root."
 }
 
-$config = Join-Path $GameDir "$exeName.config"
+# The game folder and its exe.
+$GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
+$exeBuild = Get-ExeBuild (Join-Path $GameDir $exeName)
+if (-not $exeBuild -or -not $exeBuild.Supported) {
+    $found = 'not a readable Windows executable'
+    if ($exeBuild) { $found = $exeBuild.Text }
+    $msg = "This Birth by Sleep exe ($found) is not the build MirageNet supports: $($script:SupportedBuildText). " +
+        'Other releases, such as the Epic Games Store version, are not supported.'
+    if (-not $Force) { throw ($msg + ' Nothing was changed. Run with -Force to install anyway (MirageNet then stays passive in the game).') }
+    Write-Warning ($msg + ' Installing anyway (-Force); MirageNet will stay passive in the game.')
+}
+Assert-GameNotRunning 'installing'
+
+$changes = New-Object System.Collections.Generic.List[string]
+function Step([string]$Text) {
+    $changes.Add($Text)
+    if ($WhatIf) { Write-Host "What if: $Text" }
+}
+
+# Always build from sources: an existing DLL may be from before the last update of this folder. A failed build stops
+# here, before anything in the game folder is touched.
+if ($fromSources) {
+    if ($WhatIf) { Write-Host 'What if: build MirageNet from the sources (scripts\build.ps1)' }
+    else {
+        try { & (Join-Path $PSScriptRoot 'build.ps1') }
+        catch { throw ("The build failed, so nothing in the game folder was changed. " + $_.Exception.Message) }
+        if (-not (Test-Path -LiteralPath $dll)) { throw "The build did not produce $dll; nothing in the game folder was changed." }
+    }
+}
+
+$config = Join-Path $GameDir $configName
+$dataDir = Join-Path $GameDir 'MirageNet'
+$manifestPath = Join-Path $dataDir 'install.json'
+
+# A config backup recorded by an earlier install stays recorded, so a reinstall doesn't lose track of it.
+$backupName = $null
+$old = Read-InstallManifest $manifestPath
+if ($old -and $old.configBackup -and (Test-Path -LiteralPath (Join-Path $GameDir $old.configBackup))) { $backupName = $old.configBackup }
 if ((Test-Path -LiteralPath $config) -and -not (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)) {
-    $backup = "$config.bak-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
-    Copy-Item -LiteralPath $config $backup
-    Write-Warning "An existing (non-MirageNet) config was backed up to $backup. If another mod needs it, its settings must be merged by hand."
+    if ($backupName) { Write-Warning "An earlier config backup stays on disk but is no longer recorded: $backupName" }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $backupName = "$configName.bak-$stamp"
+    $i = 2
+    while (Test-Path -LiteralPath (Join-Path $GameDir $backupName)) { $backupName = "$configName.bak-$stamp-$i"; $i++ }
+    Step "back up the existing config (not MirageNet's) to $backupName"
+    if (-not $WhatIf) { Copy-FileSafely $config (Join-Path $GameDir $backupName) }
 }
 
-Copy-Item -LiteralPath $dll (Join-Path $GameDir 'MirageNet.dll') -Force
-Copy-Item -LiteralPath (Join-Path $root "loader\$exeName.config") $config -Force
-New-Item -ItemType Directory -Force (Join-Path $GameDir 'MirageNet') | Out-Null
+if (-not (Test-Path -LiteralPath $dataDir)) {
+    Step 'create the folder MirageNet\ (settings, logs, install record)'
+    if (-not $WhatIf) { New-Item -ItemType Directory $dataDir | Out-Null }
+}
+foreach ($pair in @(@($dll, 'MirageNet.dll'), @($configSource, $configName))) {
+    $target = Join-Path $GameDir $pair[1]
+    $verb = 'add'
+    if (Test-Path -LiteralPath $target) { $verb = 'replace' }
+    Step "$verb $($pair[1])"
+    if (-not $WhatIf) { Copy-FileSafely $pair[0] $target }
+}
+Step 'write the install record MirageNet\install.json'
+
+if ($WhatIf) {
+    Write-Host ''
+    Write-Host "Dry run (-WhatIf): nothing was changed in $GameDir." -ForegroundColor Yellow
+    return
+}
+
+$buildId = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $GameDir 'MirageNet.dll')).ProductVersion
+if (-not $buildId) { $buildId = $null }
+$exeInfo = $null
+if ($exeBuild) {
+    $exeInfo = [ordered]@{
+        timeDateStamp = ('0x{0:X8}' -f $exeBuild.TimeDateStamp)
+        sizeOfImage = ('0x{0:X8}' -f $exeBuild.SizeOfImage)
+        supported = $exeBuild.Supported
+    }
+}
+$installedFrom = 'release package'
+if ($fromSources) { $installedFrom = 'sources' }
+$manifest = [ordered]@{
+    format = 1
+    version = $version
+    buildId = $buildId
+    installedFrom = $installedFrom
+    installedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    gameExe = $exeInfo
+    files = @(
+        [ordered]@{ path = 'MirageNet.dll'; sha256 = (Get-Sha256 (Join-Path $GameDir 'MirageNet.dll')) },
+        [ordered]@{ path = $configName; sha256 = (Get-Sha256 $config) }
+    )
+    configBackup = $backupName
+}
+$tmp = $manifestPath + '.miragenet-tmp'
+[System.IO.File]::WriteAllText($tmp, ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+Move-FileIntoPlace $tmp $manifestPath
 
 Write-Host ''
 Write-Host "MirageNet installed into $GameDir" -ForegroundColor Green
+$changes | ForEach-Object { Write-Host "  - $_" }
+if ($backupName) { Write-Host "The previous config is kept as $backupName; uninstall.cmd puts it back. If another mod needs it, its settings must be merged by hand." }
 Write-Host 'Start Birth by Sleep from Steam as usual. The Mirage Link window opens (Ctrl+F12 toggles it).'
 Write-Host "Logs:     $GameDir\MirageNet\logs\MirageNet.log"
 Write-Host "Settings: $GameDir\MirageNet\MirageNet.ini (created on first start)"
 Write-Host 'If Windows Firewall asks about KINGDOM HEARTS when you host on LAN, allow it on private networks.'
+Write-Host 'To remove MirageNet, run uninstall.cmd.'

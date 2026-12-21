@@ -1,26 +1,122 @@
-# Removes MirageNet from the game folder. Keeps MirageNet\ (settings, logs, research dumps) unless -Purge is given.
-param([string]$GameDir, [switch]$Purge)
+# Removes MirageNet from the game folder, using the install record (MirageNet\install.json) that install.cmd writes.
+#   uninstall.cmd                   remove MirageNet's two files, put back a config backed up at install time, and keep
+#                                   MirageNet\ (settings, logs, research dumps)
+#   uninstall.cmd -Purge            also remove MirageNet\
+#   uninstall.cmd -WhatIf           list every change without making any
+#   uninstall.cmd -RestoreBackup    without an install record (a manual install): also restore the newest
+#                                   "...exe.config.bak-*" backup
+# Only files that are identifiably MirageNet's are removed; anything else is kept, and the summary says so.
+param([string]$GameDir, [switch]$Purge, [switch]$RestoreBackup, [switch]$WhatIf)
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot   # the repository root (this script lives in scripts\)
+$root = Split-Path -Parent $PSScriptRoot   # the repository (or release package) root; this script lives in scripts\
 . (Join-Path $PSScriptRoot 'common.ps1')
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
-$exeName = $script:GameExeName
+$configName = "$($script:GameExeName).config"
+Assert-GameNotRunning 'uninstalling'
 
-if (Get-Process -Name 'KINGDOM HEARTS Birth by Sleep FINAL MIX' -ErrorAction SilentlyContinue) {
-    throw 'Close Birth by Sleep before uninstalling.'
-}
+$removed = New-Object System.Collections.Generic.List[string]
+$restored = New-Object System.Collections.Generic.List[string]
+$kept = New-Object System.Collections.Generic.List[string]
+function Act([string]$Text) { if ($WhatIf) { Write-Host "What if: $Text" } }
 
-$config = Join-Path $GameDir "$exeName.config"
-if ((Test-Path -LiteralPath $config) -and (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)) {
-    Remove-Item -LiteralPath $config
-    Write-Host "Removed $config"
-}
 $dll = Join-Path $GameDir 'MirageNet.dll'
-if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll; Write-Host "Removed $dll" }
+$config = Join-Path $GameDir $configName
+$dataDir = Join-Path $GameDir 'MirageNet'
+$manifestPath = Join-Path $dataDir 'install.json'
+$manifest = Read-InstallManifest $manifestPath
+if (-not $manifest) { Write-Host 'No install record (MirageNet\install.json) found; only files that are clearly MirageNet''s are removed.' }
 
-if ($Purge) {
-    $data = Join-Path $GameDir 'MirageNet'
-    if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse; Write-Host "Removed $data" }
+# MirageNet.dll: the one recorded at install (same SHA-256), or, without a record, an assembly named MirageNet.
+if (Test-Path -LiteralPath $dll) {
+    $mine = $false
+    $why = ''
+    if ($manifest) {
+        $entry = @($manifest.files) | Where-Object { $_.path -eq 'MirageNet.dll' } | Select-Object -First 1
+        if ($entry -and $entry.sha256 -eq (Get-Sha256 $dll)) { $mine = $true }
+        else { $why = 'it is not the MirageNet.dll recorded at install (different SHA-256)' }
+    } else {
+        try { $mine = ([System.Reflection.AssemblyName]::GetAssemblyName($dll).Name -eq 'MirageNet') } catch { }
+        if (-not $mine) { $why = 'it is not a MirageNet assembly' }
+    }
+    if ($mine) {
+        Act 'remove MirageNet.dll'
+        if (-not $WhatIf) { Remove-Item -LiteralPath $dll -Force }
+        $removed.Add('MirageNet.dll')
+    } else {
+        Write-Warning "Keeping MirageNet.dll: $why. Delete it by hand if you are sure it is not needed."
+        $kept.Add("MirageNet.dll ($why)")
+    }
 }
-Write-Host 'MirageNet uninstalled. The game is back to its original state.' -ForegroundColor Green
+
+# The config: removed only if it is MirageNet's loader config.
+$configIsMine = (Test-Path -LiteralPath $config) -and (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)
+if ($configIsMine) {
+    Act "remove $configName"
+    if (-not $WhatIf) { Remove-Item -LiteralPath $config -Force }
+    $removed.Add($configName)
+} elseif (Test-Path -LiteralPath $config) {
+    $kept.Add("$configName (not MirageNet's)")
+}
+
+# A config backed up at install time goes back in place.
+$backup = $null
+if ($manifest) {
+    if ($manifest.configBackup) {
+        if (Test-Path -LiteralPath (Join-Path $GameDir $manifest.configBackup)) { $backup = $manifest.configBackup }
+        else { Write-Warning "The config backup recorded at install ($($manifest.configBackup)) is missing; nothing to restore." }
+    }
+} else {
+    $newest = Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File | Sort-Object Name -Descending | Select-Object -First 1
+    if ($newest -and $RestoreBackup) { $backup = $newest.Name }
+    elseif ($newest) {
+        Write-Host "Found the config backup $($newest.Name). Without an install record it is not restored automatically; run uninstall.cmd -RestoreBackup to restore it."
+        $kept.Add("$($newest.Name) (backup, not restored; use -RestoreBackup)")
+    }
+}
+if ($backup) {
+    if ((Test-Path -LiteralPath $config) -and -not $configIsMine) {
+        Write-Warning "Not restoring $backup because $configName exists and is not MirageNet's."
+        $kept.Add("$backup (backup, not restored because $configName exists)")
+    } else {
+        Act "restore $configName from $backup"
+        if (-not $WhatIf) { Move-FileIntoPlace (Join-Path $GameDir $backup) $config }
+        $restored.Add("$configName (from $backup)")
+    }
+}
+
+# MirageNet\: the install record goes; settings, logs and research dumps stay unless -Purge.
+if (Test-Path -LiteralPath $dataDir) {
+    if ($Purge) {
+        Act 'remove the folder MirageNet\ and everything in it'
+        if (-not $WhatIf) { Remove-Item -LiteralPath $dataDir -Recurse -Force }
+        $removed.Add('MirageNet\ (settings, logs, research dumps, install record)')
+    } else {
+        if (Test-Path -LiteralPath $manifestPath) {
+            Act 'remove the install record MirageNet\install.json'
+            if (-not $WhatIf) { Remove-Item -LiteralPath $manifestPath -Force }
+            $removed.Add('MirageNet\install.json (install record)')
+        }
+        $left = @(Get-ChildItem -LiteralPath $dataDir -Force | Where-Object { $_.Name -ne 'install.json' })
+        if ($left.Count -eq 0) {
+            Act 'remove the empty folder MirageNet\'
+            if (-not $WhatIf) { Remove-Item -LiteralPath $dataDir -Force }
+            $removed.Add('MirageNet\ (empty)')
+        } else {
+            $kept.Add('MirageNet\ (settings, logs, research dumps; -Purge removes it)')
+        }
+    }
+}
+
+Write-Host ''
+if ($WhatIf) { Write-Host "Dry run (-WhatIf): nothing was changed in $GameDir." -ForegroundColor Yellow }
+elseif ($removed.Count -eq 0 -and $restored.Count -eq 0) { Write-Host "MirageNet was not found in $GameDir; nothing was removed." -ForegroundColor Yellow }
+else { Write-Host "MirageNet uninstalled from $GameDir" -ForegroundColor Green }
+$labels = @('Removed:  ', 'Restored: ', 'Kept:     ')
+if ($WhatIf) { $labels = @('Would remove:  ', 'Would restore: ', 'Would keep:    ') }
+foreach ($x in $removed) { Write-Host "  $($labels[0])$x" }
+foreach ($x in $restored) { Write-Host "  $($labels[1])$x" }
+foreach ($x in $kept) { Write-Host "  $($labels[2])$x" }
+if (-not $WhatIf -and $manifest -and $kept.Count -eq 0) {
+    Write-Host 'The game folder is as it was before MirageNet was installed.'
+}

@@ -1,0 +1,304 @@
+# Install round-trip test for scripts\install.ps1 and scripts\uninstall.ps1, run against FAKE game folders that this
+# script creates: each holds a dummy "exe" that is only a synthetic PE header carrying the supported (or, for the
+# refusal cases, a wrong) timestamp and image size. No game files are needed or touched.
+#   tools\test-install.ps1                    run every case (after scripts\build.ps1: it installs bin\MirageNet.dll)
+#   tools\test-install.ps1 -WorkDir <dir>     work in <dir>, which must not exist yet (default: a new temp folder)
+#   tools\test-install.ps1 -SkipBuildCases    skip the two cases that run the build themselves
+#   tools\test-install.ps1 -Keep              keep the work folder for inspection
+# The work folder is created by this script and removed at the end (unless -Keep). Exit code 0 = all cases passed.
+param([string]$WorkDir, [switch]$SkipBuildCases, [switch]$Keep)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$scripts = Join-Path $repo 'scripts'
+. (Join-Path $scripts 'common.ps1')
+$exeName = $script:GameExeName
+$configName = "$exeName.config"
+$builtDll = Join-Path (Join-Path $repo 'bin') 'MirageNet.dll'
+$loaderConfig = Join-Path (Join-Path $repo 'loader') $configName
+if (-not (Test-Path -LiteralPath $builtDll)) { throw "bin\MirageNet.dll not found; run scripts\build.ps1 first." }
+
+if (-not $WorkDir) { $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ('miragenet-test-install-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+if (Test-Path -LiteralPath $WorkDir) { throw "The work folder $WorkDir already exists; pass a new one." }
+New-Item -ItemType Directory $WorkDir | Out-Null
+$WorkDir = (Resolve-Path -LiteralPath $WorkDir).Path
+
+$script:failed = 0
+$script:passed = 0
+function Check([string]$What, [bool]$Ok, [string]$Detail) {
+    if ($Ok) { $script:passed++ } else { $script:failed++; Write-Host "    FAIL: $What $Detail" -ForegroundColor Red }
+}
+function Case([string]$Name, [scriptblock]$Body) {
+    $before = $script:failed
+    Write-Host "- $Name"
+    try { & $Body } catch { $script:failed++; Write-Host "    FAIL: unexpected error: $($_.Exception.Message)" -ForegroundColor Red }
+    if ($script:failed -eq $before) { Write-Host '    ok' }
+}
+
+# Runs one of the scripts in this session and returns its output (all streams) and the error it stopped with, if any.
+function Run([string]$Script, [hashtable]$Params) {
+    $r = New-Object PSObject -Property @{ Output = ''; Error = $null }
+    try { $r.Output = (& $Script @Params *>&1 | Out-String) }
+    catch { $r.Error = $_.Exception.Message }
+    return $r
+}
+
+# A dummy exe: an MZ stub pointing (e_lfanew at 0x3C) to a PE header with the given TimeDateStamp (PE + 8) and
+# SizeOfImage (PE + 24 + 56). Nothing else in it.
+function New-FakeExe([string]$Path, [uint32]$Stamp, [uint32]$Size) {
+    $b = New-Object byte[] 512
+    $b[0] = 0x4D; $b[1] = 0x5A
+    [BitConverter]::GetBytes([int]0x80).CopyTo($b, 0x3C)
+    $b[0x80] = 0x50; $b[0x81] = 0x45
+    [BitConverter]::GetBytes([uint16]0x8664).CopyTo($b, 0x84)
+    [BitConverter]::GetBytes($Stamp).CopyTo($b, 0x88)
+    [BitConverter]::GetBytes([uint16]0xF0).CopyTo($b, 0x80 + 20)
+    [BitConverter]::GetBytes([uint16]0x20B).CopyTo($b, 0x80 + 24)
+    [BitConverter]::GetBytes($Size).CopyTo($b, 0x80 + 24 + 56)
+    [System.IO.File]::WriteAllBytes($Path, $b)
+}
+
+# The supported build, read from the mod's own sources (src/Game/Addresses.cs).
+$addresses = [System.IO.File]::ReadAllText((Join-Path $repo 'src/Game/Addresses.cs'))
+$stampHex = [regex]::Match($addresses, 'PeTimeDateStamp\s*=\s*0x([0-9A-Fa-f]+)').Groups[1].Value
+$sizeHex = [regex]::Match($addresses, 'PeSizeOfImage\s*=\s*0x([0-9A-Fa-f]+)').Groups[1].Value
+$goodStamp = [Convert]::ToUInt32($stampHex, 16)
+$goodSize = [Convert]::ToUInt32($sizeHex, 16)
+
+$gameCount = 0
+function New-Game([uint32]$Stamp = $goodStamp, [uint32]$Size = $goodSize) {
+    $script:gameCount++
+    $g = Join-Path $WorkDir ("game$($script:gameCount)")
+    New-Item -ItemType Directory $g | Out-Null
+    New-FakeExe (Join-Path $g $exeName) $Stamp $Size
+    return $g
+}
+
+# Every file and folder under a game folder, with the files' SHA-256, as one string.
+function Snapshot([string]$Dir) {
+    $base = (Resolve-Path -LiteralPath $Dir).Path
+    $lines = Get-ChildItem -LiteralPath $base -Recurse -Force | Sort-Object FullName | ForEach-Object {
+        $rel = $_.FullName.Substring($base.Length).Replace('\', '/')
+        if ($_.PSIsContainer) { "$rel/" } else { "$rel $(Get-Sha256 $_.FullName)" }
+    }
+    return ($lines -join "`n")
+}
+
+function Read-Manifest([string]$Game) { return (Get-Content -LiteralPath (Join-Path $Game 'MirageNet/install.json') -Raw | ConvertFrom-Json) }
+
+# A release-style package: the two files at the root, the scripts in scripts\, no sources.
+$package = Join-Path $WorkDir 'package'
+New-Item -ItemType Directory (Join-Path $package 'scripts') | Out-Null
+foreach ($f in @('common.ps1', 'install.ps1', 'uninstall.ps1')) { Copy-Item -LiteralPath (Join-Path $scripts $f) (Join-Path (Join-Path $package 'scripts') $f) }
+Copy-Item -LiteralPath $builtDll (Join-Path $package 'MirageNet.dll')
+Copy-Item -LiteralPath $loaderConfig (Join-Path $package $configName)
+$install = Join-Path (Join-Path $package 'scripts') 'install.ps1'
+$uninstall = Join-Path (Join-Path $package 'scripts') 'uninstall.ps1'
+$dllHash = Get-Sha256 $builtDll
+$configHash = Get-Sha256 $loaderConfig
+$foreignConfig = "<?xml version=`"1.0`"?>`r`n<configuration><!-- another mod's settings --></configuration>`r`n"
+
+Case 'the installer checks the same exe build as src/Game/Addresses.cs' {
+    Check 'Addresses.cs constants found' ($stampHex -and $sizeHex) ''
+    Check 'TimeDateStamp' ($goodStamp -eq $script:SupportedTimeDateStamp) ('Addresses.cs 0x{0:X8}, scripts\common.ps1 0x{1:X8}' -f $goodStamp, $script:SupportedTimeDateStamp)
+    Check 'SizeOfImage' ($goodSize -eq $script:SupportedSizeOfImage) ('Addresses.cs 0x{0:X8}, scripts\common.ps1 0x{1:X8}' -f $goodSize, $script:SupportedSizeOfImage)
+    $g = New-Game
+    $b = Get-ExeBuild (Join-Path $g $exeName)
+    Check 'the fake exe reads as the supported build' ($b -and $b.Supported) ''
+}
+
+Case 'install from a release package, and its install record' {
+    $g = New-Game
+    $r = Run $install @{ GameDir = $g }
+    Check 'install succeeds' (-not $r.Error) $r.Error
+    Check 'MirageNet.dll installed' ((Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll')) -and (Get-Sha256 (Join-Path $g 'MirageNet.dll')) -eq $dllHash) ''
+    Check 'config installed' ((Test-Path -LiteralPath (Join-Path $g $configName)) -and (Get-Sha256 (Join-Path $g $configName)) -eq $configHash) ''
+    Check 'no temporary files left' (@(Get-ChildItem -LiteralPath $g -Recurse -Filter '*.miragenet-tmp').Count -eq 0) ''
+    Check 'no backup made' (@(Get-ChildItem -LiteralPath $g -Filter '*.bak-*').Count -eq 0) ''
+    $m = Read-Manifest $g
+    $files = @($m.files)
+    Check 'record format' ($m.format -eq 1) ''
+    Check 'record lists two files' ($files.Count -eq 2) "($($files.Count))"
+    Check 'record has the DLL hash' (@($files | Where-Object { $_.path -eq 'MirageNet.dll' -and $_.sha256 -eq $dllHash }).Count -eq 1) ''
+    Check 'record has the config hash' (@($files | Where-Object { $_.path -eq $configName -and $_.sha256 -eq $configHash }).Count -eq 1) ''
+    $id = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($builtDll).ProductVersion
+    Check 'record has the build id' ($m.buildId -and $m.buildId -eq $id) "(record '$($m.buildId)', DLL '$id')"
+    Check 'record says release package' ($m.installedFrom -eq 'release package') ''
+    Check 'record has no backup' ($null -eq $m.configBackup) ''
+    $json = Get-Content -LiteralPath (Join-Path $g 'MirageNet/install.json') -Raw
+    Check 'record has the install time' ($json -match '"installedAt":\s*"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"') $json
+    Check 'record has the exe build' ($m.gameExe.supported -eq $true -and $m.gameExe.timeDateStamp -eq ('0x{0:X8}' -f $goodStamp)) ''
+    Check 'record holds no full paths' (-not $json.Contains($WorkDir)) ''
+}
+
+Case 'reinstall over itself, then uninstall' {
+    $g = New-Game
+    $r1 = Run $install @{ GameDir = $g }
+    $r2 = Run $install @{ GameDir = $g }
+    Check 'both installs succeed' (-not $r1.Error -and -not $r2.Error) "$($r1.Error) $($r2.Error)"
+    Check 'no backup of our own config' (@(Get-ChildItem -LiteralPath $g -Filter '*.bak-*').Count -eq 0) ''
+    Check 'record still lists two files' (@((Read-Manifest $g).files).Count -eq 2) ''
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
+    Check 'summary says the folder is as before' ($u.Output -match 'as it was before MirageNet was installed') $u.Output
+}
+
+Case 'an existing foreign config is backed up, then restored by uninstall' {
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
+    $foreignHash = Get-Sha256 (Join-Path $g $configName)
+    $before = Snapshot $g
+    $r = Run $install @{ GameDir = $g }
+    Check 'install succeeds' (-not $r.Error) $r.Error
+    $baks = @(Get-ChildItem -LiteralPath $g -Filter '*.bak-*')
+    Check 'one backup made' ($baks.Count -eq 1) "($($baks.Count))"
+    if ($baks.Count -eq 1) {
+        Check 'backup holds the foreign config' ((Get-Sha256 $baks[0].FullName) -eq $foreignHash) ''
+        Check 'backup recorded' ((Read-Manifest $g).configBackup -eq $baks[0].Name) ''
+    }
+    Check 'config is now MirageNet''s' ((Get-Sha256 (Join-Path $g $configName)) -eq $configHash) ''
+    $r2 = Run $install @{ GameDir = $g }
+    Check 'a reinstall keeps the backup recorded' (-not $r2.Error -and $baks.Count -eq 1 -and (Read-Manifest $g).configBackup -eq $baks[0].Name) $r2.Error
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'folder is back as before' ((Snapshot $g) -eq $before) (Snapshot $g)
+    Check 'summary names the restore' ($u.Output -match 'Restored:') $u.Output
+}
+
+Case '-WhatIf changes nothing' {
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
+    $before = Snapshot $g
+    $r = Run $install @{ GameDir = $g; WhatIf = $true }
+    Check 'install -WhatIf succeeds' (-not $r.Error) $r.Error
+    Check 'install -WhatIf lists the changes' ($r.Output -match 'What if: back up' -and $r.Output -match 'What if: add MirageNet.dll') $r.Output
+    Check 'install -WhatIf changed nothing' ((Snapshot $g) -eq $before) ''
+    $null = Run $install @{ GameDir = $g }
+    $installed = Snapshot $g
+    $u = Run $uninstall @{ GameDir = $g; WhatIf = $true; Purge = $true }
+    Check 'uninstall -WhatIf succeeds' (-not $u.Error) $u.Error
+    Check 'uninstall -WhatIf lists the changes' ($u.Output -match 'What if: remove MirageNet.dll' -and $u.Output -match 'What if: restore') $u.Output
+    Check 'uninstall -WhatIf changed nothing' ((Snapshot $g) -eq $installed) ''
+}
+
+Case 'a wrong exe build is refused; -Force installs anyway' {
+    $g = New-Game ($goodStamp + 1) $goodSize
+    $before = Snapshot $g
+    $r = Run $install @{ GameDir = $g }
+    Check 'refused' ([bool]$r.Error) ''
+    Check 'message names the supported build' ($r.Error -match '15194255' -and $r.Error -match 'July 2024' -and $r.Error -match 'Epic') $r.Error
+    Check 'nothing changed' ((Snapshot $g) -eq $before) ''
+    $r2 = Run $install @{ GameDir = $g; Force = $true }
+    Check '-Force installs' (-not $r2.Error -and (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll'))) $r2.Error
+    Check 'record marks the exe unsupported' ((Read-Manifest $g).gameExe.supported -eq $false) ''
+    $g2 = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g2 $exeName), 'not an exe')
+    Check 'a file that is not an exe is refused' ([bool](Run $install @{ GameDir = $g2 }).Error) ''
+    $g3 = Join-Path $WorkDir 'no-game-here'
+    New-Item -ItemType Directory $g3 | Out-Null
+    $r3 = Run $install @{ GameDir = $g3 }
+    Check 'a folder without the exe is refused' ($r3.Error -match 'does not contain') $r3.Error
+}
+
+Case 'uninstall keeps a MirageNet.dll that does not match the record' {
+    $g = New-Game
+    $null = Run $install @{ GameDir = $g }
+    $dll = Join-Path $g 'MirageNet.dll'
+    $s = [System.IO.File]::Open($dll, 'Append'); $s.WriteByte(0); $s.Dispose()
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'DLL kept' (Test-Path -LiteralPath $dll) ''
+    Check 'config removed' (-not (Test-Path -LiteralPath (Join-Path $g $configName))) ''
+    Check 'summary names the kept DLL' ($u.Output -match 'Kept:\s+MirageNet.dll') $u.Output
+    Check 'no "as before" claim' ($u.Output -notmatch 'as it was before') $u.Output
+}
+
+Case 'uninstall without an install record (manual install)' {
+    $g = New-Game
+    Copy-Item -LiteralPath $builtDll (Join-Path $g 'MirageNet.dll')
+    Copy-Item -LiteralPath $loaderConfig (Join-Path $g $configName)
+    [System.IO.File]::WriteAllText((Join-Path $g "$configName.bak-20240101-000000"), $foreignConfig)
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'MirageNet assembly removed' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll'))) ''
+    Check 'loader config removed' (-not (Test-Path -LiteralPath (Join-Path $g $configName))) ''
+    Check 'backup not restored without -RestoreBackup, and said so' ((Test-Path -LiteralPath (Join-Path $g "$configName.bak-20240101-000000")) -and $u.Output -match '-RestoreBackup') $u.Output
+    $u2 = Run $uninstall @{ GameDir = $g; RestoreBackup = $true }
+    Check '-RestoreBackup restores it' (-not $u2.Error -and (Test-Path -LiteralPath (Join-Path $g $configName)) -and -not (Test-Path -LiteralPath (Join-Path $g "$configName.bak-20240101-000000"))) $u2.Error
+    $g2 = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g2 'MirageNet.dll'), 'some other file')
+    [System.IO.File]::WriteAllText((Join-Path $g2 $configName), $foreignConfig)
+    $u3 = Run $uninstall @{ GameDir = $g2 }
+    Check 'a DLL that is not MirageNet is kept' (-not $u3.Error -and (Test-Path -LiteralPath (Join-Path $g2 'MirageNet.dll'))) $u3.Error
+    Check 'a foreign config is kept' (Test-Path -LiteralPath (Join-Path $g2 $configName)) ''
+}
+
+Case 'settings and logs are kept unless -Purge' {
+    $g = New-Game
+    $null = Run $install @{ GameDir = $g }
+    New-Item -ItemType Directory (Join-Path $g 'MirageNet/logs') | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $g 'MirageNet/MirageNet.ini'), "[test]`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $g 'MirageNet/logs/MirageNet.log'), "log`r`n")
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'settings kept' (Test-Path -LiteralPath (Join-Path $g 'MirageNet/MirageNet.ini')) $u.Error
+    Check 'install record removed' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet/install.json'))) ''
+    Check 'summary names the kept folder' ($u.Output -match 'Kept:\s+MirageNet') $u.Output
+    $null = Run $install @{ GameDir = $g }
+    $u2 = Run $uninstall @{ GameDir = $g; Purge = $true }
+    Check '-Purge succeeds' (-not $u2.Error) $u2.Error
+    Check '-Purge removes MirageNet\' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet'))) ''
+    Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
+}
+
+if (-not $SkipBuildCases) {
+    Case 'install from the sources builds first' {
+        $g = New-Game
+        $r = Run (Join-Path $scripts 'install.ps1') @{ GameDir = $g }
+        Check 'install succeeds' (-not $r.Error) $r.Error
+        $m = Read-Manifest $g
+        Check 'record says sources' ($m.installedFrom -eq 'sources') ''
+        Check 'record has the version' ($m.version -match '^\d+\.\d+\.\d+') "('$($m.version)')"
+        Check 'record has the build id' ($m.buildId -and $r.Output.Contains("build $($m.buildId)")) "('$($m.buildId)')"
+        $null = Run (Join-Path $scripts 'uninstall.ps1') @{ GameDir = $g }
+    }
+
+    Case 'a failed build leaves the game folder untouched' {
+        $src = Join-Path $WorkDir 'broken-source'
+        New-Item -ItemType Directory $src | Out-Null
+        foreach ($d in @('scripts', 'src', 'loader')) { Copy-Item -LiteralPath (Join-Path $repo $d) (Join-Path $src $d) -Recurse }
+        [System.IO.File]::WriteAllText((Join-Path $src 'src/Broken.cs'), "namespace MirageNet { class Broken { int x = } }`r`n")
+        $g = New-Game
+        $before = Snapshot $g
+        $r = Run (Join-Path (Join-Path $src 'scripts') 'install.ps1') @{ GameDir = $g }
+        Check 'install fails' ($r.Error -match 'build failed') $r.Error
+        Check 'nothing changed' ((Snapshot $g) -eq $before) ''
+    }
+}
+
+if ($env:OS -eq 'Windows_NT') {
+    Case 'install and uninstall refuse while the game runs' {
+        $g = New-Game
+        $proc = Join-Path $WorkDir 'proc'
+        New-Item -ItemType Directory $proc | Out-Null
+        $fake = Join-Path $proc ($script:GameProcessName + '.exe')
+        Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\PING.EXE') $fake
+        $p = Start-Process -FilePath $fake -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+        try {
+            $r = Run $install @{ GameDir = $g }
+            Check 'install refused' ($r.Error -match 'running') $r.Error
+            $u = Run $uninstall @{ GameDir = $g }
+            Check 'uninstall refused' ($u.Error -match 'running') $u.Error
+            Check 'nothing changed' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll'))) ''
+        }
+        finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit() }
+    }
+} else {
+    Write-Host '- install and uninstall refuse while the game runs: skipped (Windows only)'
+}
+
+if ($Keep) { Write-Host "Work folder kept: $WorkDir" } else { Remove-Item -LiteralPath $WorkDir -Recurse -Force }
+Write-Host ''
+if ($script:failed -eq 0) { Write-Host "test-install: all checks passed ($($script:passed))" -ForegroundColor Green; exit 0 }
+Write-Host "test-install: $($script:failed) check(s) FAILED, $($script:passed) passed" -ForegroundColor Red
+exit 1
