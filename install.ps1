@@ -11,11 +11,9 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $exeName = $script:GameExeName
 
+# Always build: an existing DLL may be from before the last update of this folder.
 $dll = Join-Path $root 'bin\MirageNet.dll'
-if (-not (Test-Path -LiteralPath $dll)) {
-    Write-Host 'MirageNet.dll not built yet; building...'
-    & (Join-Path $root 'build.ps1')
-}
+& (Join-Path $root 'build.ps1')
 
 if (Get-Process -Name 'KINGDOM HEARTS Birth by Sleep FINAL MIX' -ErrorAction SilentlyContinue) {
     throw 'Close Birth by Sleep before installing.'
