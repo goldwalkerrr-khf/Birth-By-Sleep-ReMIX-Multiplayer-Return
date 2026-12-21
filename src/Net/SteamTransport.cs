@@ -158,9 +158,42 @@ namespace MirageNet.Net
         }
     }
 
+    /// <summary>The Steam calls <see cref="SteamLobby"/> makes, so its call handling can be tested without Steam.</summary>
+    public interface ISteamLobbyApi
+    {
+        ulong CreateLobby(int type, int maxMembers);
+        ulong RequestLobbyList(string key, string value);
+        ulong JoinLobby(ulong lobby);
+        void LeaveLobby(ulong lobby);
+        byte[] PollCall(ulong call, int callbackId, int size);
+        bool SetLobbyData(ulong lobby, string key, string value);
+        string LobbyData(ulong lobby, string key);
+        ulong LobbyOwner(ulong lobby);
+        ulong LobbyByIndex(int i);
+        int LobbyMemberLimit(ulong lobby);
+        List<ulong> LobbyMembers(ulong lobby);
+        string PersonaName();
+    }
+
     /// <summary>Steam lobby lifecycle driven by polled call results (no callbacks required).</summary>
     public sealed class SteamLobby
     {
+        private sealed class SteamworksApi : ISteamLobbyApi
+        {
+            public ulong CreateLobby(int type, int maxMembers) { return SteamApi.CreateLobby(type, maxMembers); }
+            public ulong RequestLobbyList(string key, string value) { return SteamApi.RequestLobbyList(key, value); }
+            public ulong JoinLobby(ulong lobby) { return SteamApi.JoinLobby(lobby); }
+            public void LeaveLobby(ulong lobby) { SteamApi.LeaveLobby(lobby); }
+            public byte[] PollCall(ulong call, int callbackId, int size) { return SteamApi.PollCall(call, callbackId, size); }
+            public bool SetLobbyData(ulong lobby, string key, string value) { return SteamApi.SetLobbyData(lobby, key, value); }
+            public string LobbyData(ulong lobby, string key) { return SteamApi.LobbyData(lobby, key); }
+            public ulong LobbyOwner(ulong lobby) { return SteamApi.LobbyOwner(lobby); }
+            public ulong LobbyByIndex(int i) { return SteamApi.LobbyByIndex(i); }
+            public int LobbyMemberLimit(ulong lobby) { return SteamApi.LobbyMemberLimit(lobby); }
+            public List<ulong> LobbyMembers(ulong lobby) { return SteamApi.LobbyMembers(lobby); }
+            public string PersonaName() { return SteamApi.PersonaName(); }
+        }
+
         public const string KeyMarker = "mn";
         public const string KeyProto = "mn_proto";
         public const string KeyBuild = "mn_build";
@@ -168,12 +201,23 @@ namespace MirageNet.Net
         public const string KeyHost = "mn_host";
         public const string KeyMode = "mn_mode";
 
-        private enum Pending { None, Create, List, Join }
+        private enum Pending { None, Create, Join }
 
-        private Pending _pending;
+        private Pending _pending;   // the create or join in progress
         private ulong _call;
+        private ulong _listCall;    // tracked apart, so a refresh never drops a create or join
+        // Creates and joins cancelled while in progress: polled until done, then any lobby they produced is left.
+        private readonly List<KeyValuePair<ulong, Pending>> _cancelled = new List<KeyValuePair<ulong, Pending>>();
         private string _createName;
         private string _createMode;
+        private readonly ISteamLobbyApi _api;
+
+        public SteamLobby() : this(new SteamworksApi()) { }
+
+        public SteamLobby(ISteamLobbyApi api)
+        {
+            _api = api;
+        }
 
         public ulong LobbyId { get; private set; }
         public bool IsOwner { get; private set; }
@@ -183,48 +227,54 @@ namespace MirageNet.Net
         public event Action<List<LobbyInfo>> ListReady;
         public event Action<string> Failed;
 
-        public bool Busy { get { return _pending != Pending.None; } }
+        public bool Busy { get { return _pending != Pending.None || _listCall != 0; } }
 
         public void BeginCreate(bool publicLobby, int maxMembers, string name, string mode)
         {
             Leave();
             _createName = name;
             _createMode = mode;
-            _call = SteamApi.CreateLobby(publicLobby ? SteamApi.LobbyTypePublic : SteamApi.LobbyTypeFriendsOnly, maxMembers);
+            _call = _api.CreateLobby(publicLobby ? SteamApi.LobbyTypePublic : SteamApi.LobbyTypeFriendsOnly, maxMembers);
             _pending = _call == 0 ? Pending.None : Pending.Create;
             if (_call == 0) Fail("Steam refused to create a lobby");
         }
 
         public void BeginList()
         {
-            _call = SteamApi.RequestLobbyList(KeyProto, Session.ProtocolVersion.ToString());
-            _pending = _call == 0 ? Pending.None : Pending.List;
-            if (_call == 0) Fail("Steam refused the lobby search");
+            _listCall = _api.RequestLobbyList(KeyProto, Session.ProtocolVersion.ToString());
+            if (_listCall == 0) Fail("Steam refused the lobby search");
         }
 
         public void BeginJoin(ulong lobby)
         {
             Leave();
-            _call = SteamApi.JoinLobby(lobby);
+            _call = _api.JoinLobby(lobby);
             _pending = _call == 0 ? Pending.None : Pending.Join;
             if (_call == 0) Fail("Steam refused to join the lobby");
         }
 
         public void SetMode(string mode)
         {
-            if (LobbyId != 0 && IsOwner) SteamApi.SetLobbyData(LobbyId, KeyMode, mode);
+            if (LobbyId != 0 && IsOwner) _api.SetLobbyData(LobbyId, KeyMode, mode);
         }
 
         public List<ulong> Members()
         {
-            return LobbyId == 0 ? new List<ulong>() : SteamApi.LobbyMembers(LobbyId);
+            return LobbyId == 0 ? new List<ulong>() : _api.LobbyMembers(LobbyId);
         }
 
+        /// <summary>Leaves the current lobby and cancels a create or join still in progress.</summary>
         public void Leave()
         {
+            if (_pending != Pending.None)
+            {
+                _cancelled.Add(new KeyValuePair<ulong, Pending>(_call, _pending));
+                _pending = Pending.None;
+                Log.Info("Cancelled a pending Steam lobby request");
+            }
             if (LobbyId != 0)
             {
-                try { SteamApi.LeaveLobby(LobbyId); } catch { }
+                try { _api.LeaveLobby(LobbyId); } catch { }
                 Log.Info("Left the Steam lobby");
             }
             LobbyId = 0;
@@ -233,57 +283,33 @@ namespace MirageNet.Net
 
         public void Poll()
         {
+            PollCancelled();
+            PollList();
             if (_pending == Pending.None) return;
             switch (_pending)
             {
                 case Pending.Create:
                 {
-                    byte[] r = SteamApi.PollCall(_call, SteamApi.CallbackLobbyCreated, 16);
+                    byte[] r = _api.PollCall(_call, SteamApi.CallbackLobbyCreated, 16);
                     if (r == null) return;
                     _pending = Pending.None;
                     if (r.Length == 0 || BitConverter.ToInt32(r, 0) != 1) { Fail("lobby creation failed (Steam result " + (r.Length == 0 ? "?" : BitConverter.ToInt32(r, 0).ToString()) + ")"); return; }
                     LobbyId = BitConverter.ToUInt64(r, 8);
                     IsOwner = true;
-                    SteamApi.SetLobbyData(LobbyId, KeyMarker, "1");
-                    SteamApi.SetLobbyData(LobbyId, KeyProto, Session.ProtocolVersion.ToString());
-                    SteamApi.SetLobbyData(LobbyId, KeyBuild, GameBuild.Fingerprint.ToString("X8"));
-                    SteamApi.SetLobbyData(LobbyId, KeyName, _createName ?? "Mirage Arena");
-                    SteamApi.SetLobbyData(LobbyId, KeyHost, SteamApi.PersonaName());
-                    SteamApi.SetLobbyData(LobbyId, KeyMode, _createMode ?? "Lobby");
+                    _api.SetLobbyData(LobbyId, KeyMarker, "1");
+                    _api.SetLobbyData(LobbyId, KeyProto, Session.ProtocolVersion.ToString());
+                    _api.SetLobbyData(LobbyId, KeyBuild, GameBuild.Fingerprint.ToString("X8"));
+                    _api.SetLobbyData(LobbyId, KeyName, _createName ?? "Mirage Arena");
+                    _api.SetLobbyData(LobbyId, KeyHost, _api.PersonaName());
+                    _api.SetLobbyData(LobbyId, KeyMode, _createMode ?? "Lobby");
                     Log.Info("Created a Steam lobby");
                     var h = Created;
                     if (h != null) h(LobbyId);
                     break;
                 }
-                case Pending.List:
-                {
-                    byte[] r = SteamApi.PollCall(_call, SteamApi.CallbackLobbyMatchList, 4);
-                    if (r == null) return;
-                    _pending = Pending.None;
-                    var list = new List<LobbyInfo>();
-                    int count = r.Length == 0 ? 0 : BitConverter.ToInt32(r, 0);
-                    for (int i = 0; i < count; i++)
-                    {
-                        ulong id = SteamApi.LobbyByIndex(i);
-                        if (id == 0) continue;
-                        list.Add(new LobbyInfo
-                        {
-                            Id = id,
-                            Name = SteamApi.LobbyData(id, KeyName),
-                            HostName = SteamApi.LobbyData(id, KeyHost),
-                            Mode = SteamApi.LobbyData(id, KeyMode),
-                            Build = SteamApi.LobbyData(id, KeyBuild),
-                            Members = SteamApi.LobbyMembers(id).Count,
-                            MaxMembers = SteamApi.LobbyMemberLimit(id),
-                        });
-                    }
-                    var h = ListReady;
-                    if (h != null) h(list);
-                    break;
-                }
                 case Pending.Join:
                 {
-                    byte[] r = SteamApi.PollCall(_call, SteamApi.CallbackLobbyEnter, 24);
+                    byte[] r = _api.PollCall(_call, SteamApi.CallbackLobbyEnter, 24);
                     if (r == null) return;
                     _pending = Pending.None;
                     if (r.Length == 0) { Fail("could not join the lobby"); return; }
@@ -292,20 +318,66 @@ namespace MirageNet.Net
                     if (response != 1) { Fail("lobby refused entry (code " + response + "; full or closed?)"); return; }
                     LobbyId = lobby;
                     IsOwner = false;
-                    string build = SteamApi.LobbyData(lobby, KeyBuild);
+                    string build = _api.LobbyData(lobby, KeyBuild);
                     if (build.Length > 0 && build != GameBuild.Fingerprint.ToString("X8"))
                     {
                         Leave();
                         Fail("the host runs a different game build (" + build + ")");
                         return;
                     }
-                    ulong owner = SteamApi.LobbyOwner(lobby);
+                    ulong owner = _api.LobbyOwner(lobby);
                     Log.Info("Entered a Steam lobby");
                     var h = Entered;
                     if (h != null) h(lobby, owner);
                     break;
                 }
             }
+        }
+
+        private void PollCancelled()
+        {
+            for (int i = _cancelled.Count - 1; i >= 0; i--)
+            {
+                bool create = _cancelled[i].Value == Pending.Create;
+                byte[] r = create
+                    ? _api.PollCall(_cancelled[i].Key, SteamApi.CallbackLobbyCreated, 16)
+                    : _api.PollCall(_cancelled[i].Key, SteamApi.CallbackLobbyEnter, 24);
+                if (r == null) continue;
+                _cancelled.RemoveAt(i);
+                ulong lobby = 0;
+                if (create && r.Length >= 16 && BitConverter.ToInt32(r, 0) == 1) lobby = BitConverter.ToUInt64(r, 8);
+                if (!create && r.Length >= 24 && BitConverter.ToUInt32(r, 16) == 1) lobby = BitConverter.ToUInt64(r, 0);
+                if (lobby == 0) continue;
+                try { _api.LeaveLobby(lobby); } catch { }
+                Log.Info("Left a Steam lobby whose request was cancelled");
+            }
+        }
+
+        private void PollList()
+        {
+            if (_listCall == 0) return;
+            byte[] r = _api.PollCall(_listCall, SteamApi.CallbackLobbyMatchList, 4);
+            if (r == null) return;
+            _listCall = 0;
+            var list = new List<LobbyInfo>();
+            int count = r.Length == 0 ? 0 : BitConverter.ToInt32(r, 0);
+            for (int i = 0; i < count; i++)
+            {
+                ulong id = _api.LobbyByIndex(i);
+                if (id == 0) continue;
+                list.Add(new LobbyInfo
+                {
+                    Id = id,
+                    Name = _api.LobbyData(id, KeyName),
+                    HostName = _api.LobbyData(id, KeyHost),
+                    Mode = _api.LobbyData(id, KeyMode),
+                    Build = _api.LobbyData(id, KeyBuild),
+                    Members = _api.LobbyMembers(id).Count,
+                    MaxMembers = _api.LobbyMemberLimit(id),
+                });
+            }
+            var h = ListReady;
+            if (h != null) h(list);
         }
 
         private void Fail(string why)

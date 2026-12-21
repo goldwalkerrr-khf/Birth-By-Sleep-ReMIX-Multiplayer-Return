@@ -40,6 +40,8 @@ internal static class NetTests
         Run("Packed buffers: exact round trips (dense, sparse, edges)", SlotCodecTests.RoundTrips);
         Run("Packed buffers: a lobby buffer is less than half size", SlotCodecTests.LobbyBufferIsSmall);
         Run("Packed buffers: malformed input is rejected", SlotCodecTests.RejectsBadInput);
+        Run("Steam lobby: leaving cancels a pending create or join", SteamLobbyTests.LeaveCancelsPendingCalls);
+        Run("Steam lobby: refreshing the list keeps a pending create or join", SteamLobbyTests.RefreshKeepsPendingCalls);
         Console.WriteLine();
         Console.WriteLine(_failures == 0
             ? "ALL " + _passed + " TESTS PASSED"
