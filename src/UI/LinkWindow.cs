@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -262,12 +263,15 @@ namespace MirageNet.UI
             {
                 var lobby = _steamList.SelectedItem as LobbyInfo;
                 if (lobby == null) { Append("Select a lobby first (or accept a friend's Steam invite)."); return; }
+                if (!ConfirmJoin(lobby.Reason)) return;
                 ulong id = lobby.Id;
                 NetService.Enqueue(() => NetService.JoinSteam(id));
             }));
             _steamStatus.Dock = DockStyle.Bottom;
             _steamStatus.Height = 20;
             _steamList.Dock = DockStyle.Fill;
+            _steamList.DrawMode = DrawMode.OwnerDrawFixed;
+            _steamList.DrawItem += DrawSessionRow;
             page.Controls.Add(_steamList);
             page.Controls.Add(_steamStatus);
             page.Controls.Add(buttons);
@@ -284,11 +288,14 @@ namespace MirageNet.UI
             {
                 var host = _lanList.SelectedItem as LanHostInfo;
                 if (host == null) { Append("Scan, then select a session first."); return; }
+                if (!ConfirmJoin(host.Reason)) return;
                 string address = host.EndPoint.Address.ToString();
                 int port = host.EndPoint.Port;
                 NetService.Enqueue(() => NetService.JoinUdp(address, port));
             }));
             _lanList.Dock = DockStyle.Fill;
+            _lanList.DrawMode = DrawMode.OwnerDrawFixed;
+            _lanList.DrawItem += DrawSessionRow;
             page.Controls.Add(_lanList);
             page.Controls.Add(buttons);
             return page;
@@ -337,6 +344,29 @@ namespace MirageNet.UI
             var b = new Button { Text = text, AutoSize = true, Height = 26 };
             b.Click += (s, e) => onClick();
             return b;
+        }
+
+        /// <summary>Session rows: the ones that can't be joined are greyed (their text says why).</summary>
+        private static void DrawSessionRow(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            object item = ((ListBox)sender).Items[e.Index];
+            var lobby = item as LobbyInfo;
+            var lan = item as LanHostInfo;
+            bool joinable = lobby != null ? lobby.Compatible : lan == null || lan.Compatible;
+            e.DrawBackground();
+            Color color = (e.State & DrawItemState.Selected) != 0 ? SystemColors.HighlightText : joinable ? e.ForeColor : SystemColors.GrayText;
+            TextRenderer.DrawText(e.Graphics, item.ToString(), e.Font, e.Bounds, color,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            e.DrawFocusRectangle();
+        }
+
+        /// <summary>Joining a session that looks incompatible is allowed (the host's check is the real answer), after a warning.</summary>
+        private bool ConfirmJoin(string reason)
+        {
+            if (string.IsNullOrEmpty(reason)) return true;
+            return MessageBox.Show(this, "This session can't be joined from here: " + reason + ".\r\n\r\nTry anyway? The host checks again and will most likely refuse.",
+                "Mirage Link", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         // ------------------------------------------------------------------ behaviour
@@ -393,14 +423,14 @@ namespace MirageNet.UI
             {
                 _shownLobbies = lobbies;
                 _steamList.Items.Clear();
-                foreach (LobbyInfo l in lobbies) _steamList.Items.Add(l);
+                foreach (LobbyInfo l in lobbies.OrderBy(x => x.Compatible ? 0 : 1)) _steamList.Items.Add(l); // joinable first
             }
             List<LanHostInfo> lan = NetService.LanHosts;
             if (!ReferenceEquals(lan, _shownLan))
             {
                 _shownLan = lan;
                 _lanList.Items.Clear();
-                foreach (LanHostInfo h in lan) _lanList.Items.Add(h);
+                foreach (LanHostInfo h in lan.OrderBy(x => x.Compatible ? 0 : 1)) _lanList.Items.Add(h); // joinable first
             }
 
             UpdatePlayers(v);
