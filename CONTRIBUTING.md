@@ -1,7 +1,8 @@
 # Contributing to MirageNet
 
 Thanks for helping. MirageNet only works if the repository stays legally clean and nobody's personal data ends up in
-it, so please read the two rule sections first.
+it, so please read the two rule sections first. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Rule 1: nothing from the game
 
@@ -40,6 +41,7 @@ it, so please read the two rule sections first.
 
 ## Reporting a bug or test result
 
+Use the issue forms (**Bug report**, **Test result** or **Feature request**); they ask for the details below.
 Include:
 * the MirageNet version (window title) and what you did, step by step;
 * the relevant part of `<game>\MirageNet\logs\MirageNet.log` (or `MirageNet.instance2.log` for the test copy);
@@ -62,3 +64,18 @@ Include:
 * MirageNet's research mode logs which multiplayer classes run and records their objects; see
   `src/Game/Research.cs`.
 * Record findings in `docs/RE-NOTES.md`, and update `docs/ROADMAP.md` when a milestone moves.
+
+## Pull requests
+
+* Branch from `main`, keep each pull request to one change, and fill in the pull request checklist.
+* The `build` workflow runs `tools\check-repo.ps1` and `build.ps1 -Test` on Windows; it must pass before a merge.
+  Reviews are requested automatically from the code owners in `.github/CODEOWNERS`.
+* Commit with your private GitHub e-mail address (Rule 2) or the shared `MirageNet contributors
+  <noreply@miragenet.invalid>` identity the history uses.
+* A change to the network protocol bumps `Session.ProtocolVersion` and says so in the pull request: every player must
+  update.
+
+## Getting credited
+
+Add your GitHub handle to [CONTRIBUTORS.md](CONTRIBUTORS.md) in your pull request if you want to be named. It's
+opt-in, handles only.

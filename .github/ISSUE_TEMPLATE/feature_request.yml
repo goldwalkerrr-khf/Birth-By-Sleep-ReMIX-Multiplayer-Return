@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a feature or a piece of PSP multiplayer to bring back.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters, and how the PSP version did it (if it did)
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I checked docs/ROADMAP.md and the open issues first.
+        - label: This doesn't need game files or extracted data in the repository.
+          required: true
