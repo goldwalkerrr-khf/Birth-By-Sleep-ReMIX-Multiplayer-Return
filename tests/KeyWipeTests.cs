@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Text;
 using MirageNet.Net;
 
@@ -53,6 +54,75 @@ internal static class KeyWipeTests
         finally
         {
             UdpCrypto.TestDerived = null;
+        }
+    }
+
+    private const byte TAccept = 2, TRefuse = 9, TProof = 11;
+    private static int _nextPort = 49700;
+
+    /// <summary>
+    /// A guest whose attempt fails after it derived its keys (the host refuses its PROOF, the host never answers it, or
+    /// the host's proof in ACCEPT is wrong) has that key set's key and IV arrays zeroed when the attempt is removed.
+    /// Over loopback, scripted clock in 25 ms steps.
+    /// </summary>
+    public static void GuestKeysZeroedOnFailure()
+    {
+        var failed = new List<string>();
+        Action<Action> each = run =>
+        {
+            try { run(); }
+            catch (Exception ex) { failed.Add(ex.Message); }
+        };
+        each(() => GuestFails("refused", "nope", null, "wrong session password"));
+        each(() => GuestFails("timeout", "secret", (buf, len) => buf[3] == TProof, "not answering"));
+        each(() => GuestFails("wrong host proof", "secret", (buf, len) =>
+        {
+            if (buf[3] == TAccept) buf[len - 1] ^= 1; // the last byte of the host's proof
+            return false;
+        }, "could not prove"));
+        Check(failed.Count == 0, string.Join("; ", failed.ToArray()));
+    }
+
+    private static void GuestFails(string what, string guestPassword, Func<byte[], int, bool> filter, string expected)
+    {
+        var seen = new List<UdpCrypto.Keys>();
+        bool derivedNonZero = true;
+        UdpCrypto.TestDerived = k =>
+        {
+            if (AllZero(k.GuestToHostKey)) derivedNonZero = false;
+            seen.Add(k);
+        };
+        long fakeNow = 0;
+        UdpTransport.TestClock = () => fakeNow;
+        UdpTransport.TestDropFilter = filter;
+        int port = _nextPort++;
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        host.SetHostPassword("secret");
+        guest.SetGuestPassword(guestPassword);
+        string closed = null;
+        guest.Disconnected += (h, r) => closed = r;
+        try
+        {
+            guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            for (; fakeNow <= 16000 && closed == null; fakeNow += 25)
+            {
+                guest.Poll();
+                host.Poll();
+            }
+            Check(closed != null && closed.Contains(expected), what + ": the guest did not fail as expected: " + (closed ?? "still waiting"));
+            Check(seen.Count >= 1 && derivedNonZero, what + ": the guest derived no key set");
+            UdpCrypto.Keys g = seen[0]; // the guest derives at CHALLENGE, before the host can at PROOF
+            Check(AllZero(g.GuestToHostKey) && AllZero(g.HostToGuestKey), what + ": the guest's derived keys are not zeroed");
+            Check(AllZero(g.GuestToHostIv) && AllZero(g.HostToGuestIv), what + ": the guest's derived IVs are not zeroed");
+        }
+        finally
+        {
+            UdpCrypto.TestDerived = null;
+            UdpTransport.TestClock = null;
+            UdpTransport.TestDropFilter = null;
+            host.Dispose();
+            guest.Dispose();
         }
     }
 }

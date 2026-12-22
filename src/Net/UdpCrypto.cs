@@ -483,6 +483,16 @@ namespace MirageNet.Net
             _keys = null;
             return ch;
         }
+
+        /// <summary>
+        /// Zeroes the key and IV arrays derived at the challenge, if any, and forgets them. The transport calls this when
+        /// the attempt is removed (refused, timed out, a wrong host proof, closed); after it OnAccept returns null.
+        /// </summary>
+        public void Clear()
+        {
+            if (_keys != null) _keys.Clear();
+            _keys = null;
+        }
     }
 
     /// <summary>

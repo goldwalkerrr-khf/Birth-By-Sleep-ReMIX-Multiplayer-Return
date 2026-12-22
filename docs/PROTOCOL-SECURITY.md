@@ -424,7 +424,9 @@ control.
 15. **The handshake budget was set from Mono measurements** on one machine (section 8). On Windows' .NET Framework
     the same budget probably costs less; on a slow PC it may cost more.
 16. **Keys in memory.** Keys are dropped as soon as they aren't needed and their arrays zeroed (the key and IV
-    arrays a handshake derives as soon as the channel has its own copies, on both sides), but copies inside
+    arrays a handshake derives: on both sides as soon as the channel has its own copies, on the host when a proof is
+    wrong, and on the guest when its attempt ends without a connection: refused, timed out, a wrong host proof or
+    closed), but copies inside
     BouncyCastle and the runtime stay until the garbage collector reclaims them (section 5). Someone who can read the
     game process's memory can read the keys anyway while the connection is up.
 
@@ -476,8 +478,9 @@ In `tests/` (`MirageNet.Tests.exe`; see [TESTING.md](TESTING.md)):
   UTF-16) appears in any datagram, and every connection datagram is version 2; a wrong password is refused in under
   2.5 s without reaching the session, and within 1 s of a lost REFUSE (wrong password or lockout, scripted clock;
   `LostRefuseTests.cs`, which also checks that repeats stay within the refusal budget and the bounds of the
-  recent-refusals table, and that it holds twice the most refusals the handshake limits allow within 5 s); changed
-  and replayed records are dropped by the record layer and the
+  recent-refusals table, and that it holds twice the most refusals the handshake limits allow within 5 s); the key
+  and IV arrays a handshake derives are zeroed, on both sides once connected and on the guest after a refused, timed
+  out or wrong-host-proof attempt (`KeyWipeTests.cs`); changed and replayed records are dropped by the record layer and the
   connection stays up; an old build's CONNECT gets the version-1 different-build refusal; a no-password session is
   shown as "not verified"; a guest with a password refuses a host without one; a short HELLO gets no answer, and a
   padded one without a cookie only a smaller COOKIE;

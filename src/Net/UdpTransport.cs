@@ -1314,6 +1314,8 @@ namespace MirageNet.Net
             if (c.ConnId != 0 && _byConnId.TryGetValue(c.ConnId, out mapped) && mapped == c) _byConnId.Remove(c.ConnId);
             if (c.Channel != null) c.Channel.Close(); // keys zeroed (best effort; the library keeps its own copies)
             c.Channel = null;
+            if (c.Guest != null) c.Guest.Clear(); // a guest's attempt that never connected: its derived keys are zeroed
+            c.Guest = null;
             if (!c.Announced) return; // a host-side handshake that never connected: nobody knew about it
             var h = Disconnected;
             if (h != null) h(c.Handle, reason);
