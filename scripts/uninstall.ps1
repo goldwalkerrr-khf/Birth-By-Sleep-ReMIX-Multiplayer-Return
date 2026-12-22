@@ -124,6 +124,16 @@ if ($backup) {
         $restored.Add("$configName (from $backup)")
     }
 }
+# With a record, a backup the installer made that the record doesn't name (left by an install whose record was lost)
+# is not restored, only listed, so the summary never says the folder is as before while one is left. Once the record
+# is gone, -RestoreBackup restores the newest one.
+if ($manifest) {
+    $hint = ''
+    if ($restored.Count -eq 0 -and ($configIsMine -or -not (Test-Path -LiteralPath $config))) { $hint = '; run uninstall.cmd -RestoreBackup to restore it' }
+    $unnamed = @(Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File |
+        Where-Object { (Test-BackupName $_.Name) -and $_.Name -ne $backup } | Sort-Object Name)
+    foreach ($f in $unnamed) { $kept.Add("$($f.Name) (backup the install record doesn't name, not restored$hint)") }
+}
 
 # MirageNet\: the install record goes; settings, logs and research dumps stay unless -Purge.
 if (Test-Path -LiteralPath $dataDir) {

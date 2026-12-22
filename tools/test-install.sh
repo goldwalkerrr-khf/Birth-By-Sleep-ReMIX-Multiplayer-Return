@@ -351,6 +351,42 @@ case_collision_backup() {
     [[ $(snapshot "$G") == "$before" ]]; check 'folder is back as before' $? "$(snapshot "$G")"
 }
 
+case_lost_record() {
+    local before bak m
+    new_game
+    printf '%s' "$FOREIGN" > "$G/$CONFIG_NAME"
+    before=$(snapshot "$G")
+    run "$INSTALL" --game-dir "$G"
+    local -a baks=("$G/$CONFIG_NAME".bak-*)
+    bak=${baks[0]##*/}
+    mv -- "$G/MirageNet" "$WORK/moved-data-${G##*/}"
+    run "$INSTALL" --game-dir "$G"
+    check 'a reinstall without the MirageNet folder succeeds' "$RC" "$OUT"
+    read_manifest "$G/MirageNet/install.json"
+    [[ $MANIFEST_BACKUP == "$bak" ]]; check 'the earlier backup is recorded again' $? "($MANIFEST_BACKUP) $OUT"
+    local -a baks2=("$G/$CONFIG_NAME".bak-*)
+    ((${#baks2[@]} == 1)); check 'no second backup made' $? "${baks2[*]}"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ $OUT == *'Restored:'* ]]; check 'uninstall restores it' $? "$OUT"
+    [[ $(snapshot "$G") == "$before" ]]; check 'folder is back as before' $? "$(snapshot "$G")"
+    # A record that doesn't name the backup (as an earlier version's reinstall left it): the backup is listed as kept,
+    # and the summary doesn't say the folder is as before.
+    new_game
+    printf '%s' "$FOREIGN" > "$G/$CONFIG_NAME"
+    before=$(snapshot "$G")
+    run "$INSTALL" --game-dir "$G"
+    local -a baks3=("$G/$CONFIG_NAME".bak-*)
+    bak=${baks3[0]##*/}
+    m=$(manifest_of "$G")
+    printf '%s\n' "${m/\"configBackup\": \"$bak\"/\"configBackup\": null}" > "$G/MirageNet/install.json"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ -f $G/$bak && $OUT =~ Kept:\ +"$bak" ]]; check 'an unrecorded backup is listed as kept' $? "$OUT"
+    [[ $OUT != *'as it was before'* ]]; check 'the summary does not say the folder is as before' $? "$OUT"
+    [[ $OUT == *--restore-backup* ]]; check 'says how to restore it' $? "$OUT"
+    run "$UNINSTALL" --game-dir "$G" --restore-backup
+    ((RC == 0)) && [[ $(snapshot "$G") == "$before" ]]; check '--restore-backup then restores it' $? "$OUT $(snapshot "$G")"
+}
+
 case_what_if() {
     local before installed
     new_game
@@ -793,6 +829,7 @@ run_case 'reinstall over itself, then uninstall' case_reinstall
 run_case 'an existing foreign config is backed up, then restored by uninstall' case_foreign_config
 run_case 'uninstall ignores a backup name in the record that points outside the game folder' case_outside_backup
 run_case 'a backup with the "-2" suffix is restored' case_collision_backup
+run_case 'a reinstall after the MirageNet folder was removed records the earlier backup again' case_lost_record
 run_case '--what-if changes nothing' case_what_if
 run_case 'a wrong exe build is refused; --force installs anyway' case_wrong_build
 run_case 'uninstall keeps a MirageNet.dll that does not match the record' case_changed_dll

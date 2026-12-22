@@ -153,6 +153,19 @@ if [[ -n $BACKUP ]]; then
         RESTORED+=("$CONFIG_NAME (from $BACKUP)")
     fi
 fi
+# With a record, a backup the installer made that the record doesn't name (left by an install whose record was lost)
+# is not restored, only listed, so the summary never says the folder is as before while one is left. Once the record
+# is gone, --restore-backup restores the newest one.
+if ((MANIFEST_OK)); then
+    hint=''
+    if ((${#RESTORED[@]} == 0)) && { ((CONFIG_IS_MINE)) || [[ ! -e $CONFIG ]]; }; then hint='; run uninstall.sh --restore-backup to restore it'; fi
+    for f in "$GAME_DIR/$CONFIG_NAME".bak-*; do
+        name=${f##*/}
+        if [[ -f $f ]] && valid_backup_name "$name" && [[ $name != "$BACKUP" ]]; then
+            KEPT+=("$name (backup the install record doesn't name, not restored$hint)")
+        fi
+    done
+fi
 
 # MirageNet/: the install record goes; settings, logs and research dumps stay unless --purge.
 if [[ -d $DATA_DIR ]]; then

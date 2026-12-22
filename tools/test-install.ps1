@@ -268,6 +268,39 @@ Case 'uninstall ignores a backup name in the record that points outside the game
     Remove-Item -LiteralPath $outside -Force
 }
 
+Case 'a reinstall after the MirageNet folder was removed records the earlier backup again' {
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
+    $before = Snapshot $g
+    $null = Run $install @{ GameDir = $g }
+    $bak = @(Get-ChildItem -LiteralPath $g -Filter '*.bak-*')[0].Name
+    Move-Item -LiteralPath (Join-Path $g 'MirageNet') (Join-Path $WorkDir ('moved-data-' + (Split-Path -Leaf $g)))
+    $r = Run $install @{ GameDir = $g }
+    Check 'a reinstall without the MirageNet folder succeeds' (-not $r.Error) $r.Error
+    Check 'the earlier backup is recorded again' ((Read-Manifest $g).configBackup -eq $bak) $r.Output
+    Check 'no second backup made' (@(Get-ChildItem -LiteralPath $g -Filter '*.bak-*').Count -eq 1) ''
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall restores it' (-not $u.Error -and $u.Output -match 'Restored:') "$($u.Error) $($u.Output)"
+    Check 'folder is back as before' ((Snapshot $g) -eq $before) (Snapshot $g)
+    # A record that doesn't name the backup (as an earlier version's reinstall left it): the backup is listed as kept,
+    # and the summary doesn't say the folder is as before.
+    $g2 = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g2 $configName), $foreignConfig)
+    $before2 = Snapshot $g2
+    $null = Run $install @{ GameDir = $g2 }
+    $bak2 = @(Get-ChildItem -LiteralPath $g2 -Filter '*.bak-*')[0].Name
+    $manifestFile = Join-Path $g2 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.configBackup = $null
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $u2 = Run $uninstall @{ GameDir = $g2 }
+    Check 'an unrecorded backup is listed as kept' (-not $u2.Error -and (Test-Path -LiteralPath (Join-Path $g2 $bak2)) -and $u2.Output -match ('Kept:\s+' + [regex]::Escape($bak2))) "$($u2.Error) $($u2.Output)"
+    Check 'the summary does not say the folder is as before' ($u2.Output -notmatch 'as it was before') $u2.Output
+    Check 'says how to restore it' ($u2.Output -match '-RestoreBackup') $u2.Output
+    $u3 = Run $uninstall @{ GameDir = $g2; RestoreBackup = $true }
+    Check '-RestoreBackup then restores it' (-not $u3.Error -and (Snapshot $g2) -eq $before2) "$($u3.Error) $(Snapshot $g2)"
+}
+
 Case '-WhatIf changes nothing' {
     $g = New-Game
     [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
