@@ -31,9 +31,21 @@ and global handshake rates and the 256-bit SRP private values (it prints the mea
 source unable to drain the reply budgets, the lockout table on a scripted clock, a source scan for `System.Random`,
 key epochs with a lowered limit) and of the third (`Hardening3Tests`: a guest joining while 16, 32 and 64 addresses flood
 cookie-valid HELLOs, the guest's timeout and its text, the fair-turn table's order and bounds, LAN scans under a slow
-spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes). Attacks that
-depend on timing run on a scripted clock (`UdpTransport.TestClock`,
-`Session.TestClock`) and are bounded by counts. Add tests there for anything that can be tested without the game.
+spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes).
+
+Of these tests, the ones that depend on timing are bounded by counts, but only some run on a scripted clock
+(`UdpTransport.TestClock`, `Session.TestClock`): the cookie binding, the cookie key rotation, a guest keeping its first
+cookie (which still waits 300 ms of real time per check), one address's handshake rate, the unfinished handshakes
+from 8 addresses, the lockout table sweep, the guest joining beside 16, 32 and 64 addresses, the guest's timeout and
+its text, and the two scans beside a 2/s sender. The others run on the real clock: spoofed HELLOs on a live host
+(300 ms windows), the old-build refusal and LAN discovery reply budgets (their bounds come from the elapsed seconds),
+junk and one source against the discovery replies (a 4 s loop), malformed proofs and exactly five wrong passwords
+(later attempts wait for the per-address handshake rate), and "a wrong password is refused at once", which must finish
+within 2.5 s including the guest's set-up and the SRP handshake, so a heavily loaded machine can fail it without a
+fault in the code. Four UDP tests also run on `UdpTransport.TestClock`: a segment lost at the maximum retransmit
+timeout, the send window, a pause before the first poll, and the wide ACKs.
+
+Add tests to `tests/` for anything that can be tested without the game.
 
 ### Running some of the tests
 
