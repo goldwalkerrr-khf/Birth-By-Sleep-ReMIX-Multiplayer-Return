@@ -136,6 +136,33 @@ internal static class MatchChecksTests
         while ((bool)take.Invoke(q, args)) { }
     }
 
+    public static void MatchMessageQueueIsBounded()
+    {
+        Drain();
+        try
+        {
+            byte[] start = MatchWire.StartMessage(Settings, new byte[] { 0, 2, 4 }, new byte[] { 0, 1, 2 });
+            Check(start.Length == 17, "the longest match message (a 3-player Start) is " + start.Length + " bytes");
+            MatchNet.OnEvent(1, start);
+            Check(Queued() == 1, "a full Start is queued");
+            var longer = new byte[start.Length + 1];
+            Buffer.BlockCopy(start, 0, longer, 0, start.Length);
+            MatchNet.OnEvent(1, longer);
+            var huge = new byte[4096];
+            huge[0] = MatchWire.Tag;
+            huge[1] = MatchWire.Recruit;
+            MatchNet.OnEvent(1, huge);
+            Check(Queued() == 1, "longer messages are not queued (" + Queued() + " queued)");
+            for (int i = 0; i < 200; i++) MatchNet.OnEvent(1, MatchWire.ReadyMessage(i % 2 == 0));
+            int n = Queued();
+            Check(n == 64, n + " messages queued, expected the cap of 64");
+        }
+        finally
+        {
+            Drain();
+        }
+    }
+
     private static bool Banner(IDictionary<byte, long> shown, byte slot, long now)
     {
         return (bool)Call(typeof(MatchRules), "BannerAllowed", shown, slot, now);

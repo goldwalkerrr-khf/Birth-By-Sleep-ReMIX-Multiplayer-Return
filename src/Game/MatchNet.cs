@@ -353,10 +353,17 @@ namespace MirageNet.Game
 
         // =============================================================== network thread
 
-        /// <summary>Session event (network thread). Only match messages are queued.</summary>
+        /// <summary>Match messages waiting for the game thread; newer ones beyond this are dropped.</summary>
+        internal const int MaxQueued = 64;
+
+        /// <summary>
+        /// Session event (network thread). Only match messages are queued, none longer than the longest one
+        /// (<see cref="MatchWire.MaxMessageBytes"/>), and at most <see cref="MaxQueued"/> at a time.
+        /// </summary>
         public static void OnEvent(byte fromSlot, byte[] payload)
         {
-            if (MatchWire.IsMatch(payload)) Inbox.Enqueue(new KeyValuePair<byte, byte[]>(fromSlot, payload));
+            if (!MatchWire.IsMatch(payload) || payload.Length > MatchWire.MaxMessageBytes || Inbox.Count >= MaxQueued) return;
+            Inbox.Enqueue(new KeyValuePair<byte, byte[]>(fromSlot, payload));
         }
 
         // =============================================================== UI thread
