@@ -59,8 +59,8 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
 | `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`, `Hardening2Tests.cs` and `Hardening3Tests.cs`: one regression test per finding of the three protocol reviews, attacks over raw sockets) |
-| `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
-| `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails |
+| `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data (names read from `git ls-files -z` unquoted, as UTF-8) |
+| `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails, files with non-ASCII or quoted names are checked |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |
 | `tools/test-install.sh` | The same for the Linux scripts (fake `HOME` and Steam roots), plus install records shared with the PowerShell scripts |
 | `tools/test-release.ps1` | Test for the version check and the stable release ZIP (with BouncyCastle and its notice), on temporary copies |

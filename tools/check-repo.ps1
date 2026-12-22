@@ -16,14 +16,40 @@ $forbiddenExtensions = @('.iso', '.cso', '.chd', '.pbp', '.elf', '.prx', '.bin',
 $maxBytes = 1MB
 $allowedEmails = @('noreply@anthropic.com', 'noreply@miragenet.invalid')
 
-# Files that would be committed: tracked + untracked-but-not-ignored. Outside git: everything except bin/, deps/ (the
-# third-party package scripts/build.ps1 downloads) and .git/.
+# Runs git ls-files in the current folder and returns the paths it lists. -z and core.quotePath=false make git print
+# every name as it is (UTF-8, NUL-separated); by default it prints names with non-ASCII bytes, quotes or control
+# characters quoted with octal escapes, which match no file. The output is read as UTF-8 whatever the console's code
+# page is.
+function Get-GitPaths([string]$ListArgs) {
+    $git = Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $git.Path
+    $psi.Arguments = '-c core.quotePath=false ls-files -z ' + $ListArgs
+    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw "git ls-files $ListArgs failed (exit $($p.ExitCode))." }
+    return @($out.Split([char]0) | Where-Object { $_ })
+}
+
+# Files that would be committed: tracked + untracked-but-not-ignored. Tracked files deleted from the work tree are
+# skipped; any other listed path that can't be found is reported, so no file goes unchecked without a message.
+# Outside git: everything except bin/, deps/ (the third-party package scripts/build.ps1 downloads) and .git/.
 # -Force everywhere: without it, PowerShell on Linux and macOS skips dotfiles (.gitattributes) and Windows hidden files.
 $files = @()
+$missing = @()
 $inGit = $false
 try { $null = git rev-parse --is-inside-work-tree 2>$null; $inGit = ($LASTEXITCODE -eq 0) } catch { }
 if ($inGit) {
-    $files = @(git ls-files --cached --others --exclude-standard) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    $deleted = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($d in (Get-GitPaths '--deleted')) { [void]$deleted.Add($d) }
+    $listed = @(Get-GitPaths '--cached --others --exclude-standard' | Where-Object { -not $deleted.Contains($_) })
+    $files = @($listed | Where-Object { Test-Path -LiteralPath $_ })
+    $missing = @($listed | Where-Object { -not (Test-Path -LiteralPath $_) })
 } else {
     $files = Get-ChildItem -Recurse -File -Force | Where-Object { $_.FullName.Substring($Root.Length) -notmatch '(^|[\\/])(bin|deps|\.git)[\\/]' } |
         ForEach-Object { $_.FullName.Substring($Root.Length).TrimStart('\', '/') }
@@ -43,6 +69,7 @@ $patterns = @(
 )
 
 $problems = New-Object System.Collections.Generic.List[string]
+foreach ($f in $missing) { $problems.Add("$f : listed by git but not found, so it could not be checked") }
 foreach ($f in $files) {
     $path = Join-Path $Root $f
     $ext = [System.IO.Path]::GetExtension($f).ToLowerInvariant()

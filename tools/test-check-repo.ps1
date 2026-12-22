@@ -1,7 +1,9 @@
 # Test for tools\check-repo.ps1, run against small fixture folders (no game files needed):
 #   - a clean fixture with dotfiles (.gitattributes, .editorconfig) passes, inside a git work tree and outside one;
 #   - a planted e-mail address or Windows profile path makes it fail, also in a dotfile;
-#   - outside git, bin\ is skipped and dotfiles are still checked.
+#   - outside git, bin\ is skipped and dotfiles are still checked;
+#   - in a git work tree, files with non-ASCII names (and, outside Windows, names with a double quote) are checked too,
+#     a listed file that can't be opened is reported, and a tracked file deleted from the work tree is skipped.
 #   tools\test-check-repo.ps1                  run every case
 #   tools\test-check-repo.ps1 -WorkDir <dir>   work in <dir>, which must not exist yet (default: a new temp folder)
 #   tools\test-check-repo.ps1 -Keep            keep the work folder for inspection
@@ -120,6 +122,65 @@ Case 'git work tree: a third-party DLL or NuGet package outside the ignored fold
     $root2 = New-Fixture -Git
     Write-Text (Join-Path $root2 'lib/example.1.0.0.nupkg') "not a real package`n"
     Expect-Fail $root2 "file type '.nupkg'" 'lib/example.1.0.0.nupkg'
+}
+
+# Non-ASCII names are built from character codes, so this file stays ASCII (Windows PowerShell 5.1 reads a file
+# without a BOM in the ANSI code page). git prints such names quoted with octal escapes unless told otherwise. The
+# output is matched on the ASCII part of each name: the console code page between the two processes may not carry
+# every character.
+$uUmlaut = [string][char]0x00DC
+$kana = [string][char]0x30BB + [string][char]0x30FC + [string][char]0x30D6
+
+Case 'git work tree: a forbidden file type with a non-ASCII name fails' {
+    $root = New-Fixture -Git
+    $name = 'research/' + $uUmlaut + 'bersicht.iso'
+    Write-Text (Join-Path $root $name) "not a real disc image`n"
+    Expect-Fail $root "file type '.iso'" 'research/'
+    $root2 = New-Fixture -Git
+    $name2 = 'research/' + $kana + '.bin'
+    Write-Text (Join-Path $root2 $name2) "not a real save`n"
+    Expect-Fail $root2 "file type '.bin'" 'research/'
+}
+
+Case 'git work tree: a planted e-mail address in a file with a non-ASCII name fails, and a clean one passes' {
+    $root = New-Fixture -Git
+    $name = 'docs/' + $kana + '.md'
+    Write-Text (Join-Path $root $name) "Questions to $plantedEmail please.`n"
+    Expect-Fail $root 'e-mail address' 'docs/'
+    $root2 = New-Fixture -Git
+    Write-Text (Join-Path $root2 ('docs/' + $uUmlaut + 'bersicht.md')) "# Overview`n"
+    $r = Invoke-CheckRepo $root2
+    Check 'check-repo passes and counts the file' ($r.Code -eq 0 -and $r.Output -match 'check-repo: OK \(5 files checked') "(exit $($r.Code)): $($r.Output.Trim())"
+}
+
+# Windows does not allow '"' in file names; elsewhere git quotes such a name too.
+if ([System.IO.Path]::DirectorySeparatorChar -eq '/') {
+    Case 'git work tree: a forbidden file type with a double quote in its name fails' {
+        $root = New-Fixture -Git
+        $name = 'research/save "one".dat'
+        Write-Text (Join-Path $root $name) "not a real save`n"
+        Expect-Fail $root "file type '.dat'" $name
+    }
+    # PowerShell reads '\' as a folder separator here, so this name can't be opened: it is reported, not skipped.
+    Case 'git work tree: a listed file that can''t be opened is reported' {
+        $root = New-Fixture -Git
+        [System.IO.File]::WriteAllText($root + '/notes\one.md', "notes`n")
+        Expect-Fail $root 'listed by git but not found' 'notes'
+    }
+}
+
+Case 'git work tree: a tracked file deleted from the work tree is skipped' {
+    $root = New-Fixture -Git
+    Write-Text (Join-Path $root 'old.md') "old`n"
+    Push-Location -LiteralPath $root
+    try {
+        $ErrorActionPreference = 'Continue'
+        & git add -- old.md 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
+    } finally { $ErrorActionPreference = 'Stop'; Pop-Location }
+    [System.IO.File]::Delete((Join-Path $root 'old.md'))
+    $r = Invoke-CheckRepo $root
+    Check 'check-repo passes without the deleted file' ($r.Code -eq 0 -and $r.Output -match 'check-repo: OK \(4 files checked') "(exit $($r.Code)): $($r.Output.Trim())"
 }
 
 Case 'outside git: a clean fixture with dotfiles passes, and bin\ and deps\ are skipped' {
