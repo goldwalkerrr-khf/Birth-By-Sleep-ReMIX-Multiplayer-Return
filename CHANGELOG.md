@@ -80,9 +80,13 @@ must update.
 - A player who left a match kept appearing present to the others: an empty buffer is no longer taken as match data.
 - After a match, nothing of it is left behind: the player numbers, the host flag and the player's number in the match
   info are reset, so a later solo match starts clean.
-- The game's info banner shows at most one notice about the same player every 3 seconds (recruiting, joining,
-  stepping into or out of the circle, leaving), and a new recruitment from a player whose last one ended under
-  2 seconds earlier is taken at its next repeat, so the circle light and the banner change at a steady pace.
+- The game's info banner shows at most one notice of each kind about the same player every 3 seconds (recruiting,
+  joining, stepping into or out of the circle, leaving); a notice the game could not show is tried again rather than
+  counted. A new recruitment from a player whose last one ended under 2 seconds earlier is taken at its next repeat,
+  so the circle light and the banner change at a steady pace.
+- A joined player no longer waits without end when the recruiter's start never arrives: after 10 seconds without
+  any message from the recruiter (which repeats its recruitment every 3 seconds) the joiner leaves the match and
+  says why.
 
 ### Protocol
 
@@ -132,7 +136,8 @@ must update.
   before they reach game memory; a joiner starts only with the settings it was accepted with.
 - Arena match buffers are taken only with 0 to 12 enemy records, and the host's buffer only with an arena phase of
   0 to 5, before they reach game memory.
-- Arena match messages longer than the longest one (17 bytes) are not queued, and at most 64 wait at a time.
+- Only readable arena match messages from session slots are queued, none longer than the longest one (17 bytes),
+  and at most 16 per player at a time, so each player keeps room in the queue.
 - A guest passes session events and state on only once it has joined, and only from session slots.
 - Text in the game's windows and banners carries no `%` (shown as `?`).
 

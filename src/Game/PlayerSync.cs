@@ -138,10 +138,9 @@ namespace MirageNet.Game
         /// buffer before the sender's arena exists or after it left the match; 1/2, 6 and 7 belong to the race, the
         /// board and versus) and is not taken, so a player who left stops counting as present, as on PSP.
         /// Both kinds need an enemy record count (+0x20C) of 0..<see cref="MaxEnemyRecords"/>, the rule the enemies'
-        /// reader follows. The keyblade id (+0x9C) and the deck bytes (+0xBA..+0x162) are not range-checked:
-        /// ASSUMPTION: the notes give no size for the game's keyblade and command tables, and the local writer fills
-        /// these bytes from the save and the deck as they are, so every byte value is one a player's own buffer can
-        /// hold.
+        /// reader follows. The keyblade id (+0x9C) and the deck bytes (+0xBA..+0x162) are not range-checked yet: the
+        /// sizes of the game's keyblade and command tables (the ones the match preload reads) are not known, so there is
+        /// no range to check them against. Open item: check them once those sizes are in docs/RE-NOTES.md.
         /// </summary>
         public static bool AcceptMatchBuffer(byte[] buffer)
         {
