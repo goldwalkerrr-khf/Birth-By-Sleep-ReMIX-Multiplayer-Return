@@ -43,8 +43,9 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/Session.cs` | Transport-independent session: handshake, slots, roster, chat, state and event relay, heartbeats |
 | `src/Net/SessionCompat.cs` | `WhyNotJoinable`: the join check for listed sessions |
 | `src/Net/Transport.cs` | `ITransport`, `Delivery` and `Channels` |
-| `src/Net/UdpCrypto.cs` | The LAN and direct-IP cryptography ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)): `HostHandshake` and `GuestHandshake` (SRP-6a with a password, X25519 without), the HKDF key schedule bound to the transcript, `SecureChannel` (AES-256-GCM records, packet numbers) and `ReplayWindow`; every primitive is BouncyCastle's |
-| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket: the stateless cookie round trip and the encrypted handshake (HELLO, COOKIE, HELLO with the cookie, CHALLENGE, PROOF, ACCEPT), records sealed with `UdpCrypto.SecureChannel`, handshake limits, the reply budget, the refusal to older builds |
+| `src/Net/UdpCrypto.cs` | The LAN and direct-IP cryptography ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)): `HostHandshake` and `GuestHandshake` (SRP-6a with a password, X25519 without), the HKDF key schedule bound to the transcript, `SecureChannel` (AES-256-GCM records, packet numbers, key epochs) and `ReplayWindow`, SRP with 256-bit private values; every primitive is BouncyCastle's |
+| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket: the stateless cookie round trip and the encrypted handshake (HELLO, COOKIE, HELLO with the cookie, CHALLENGE, PROOF, ACCEPT), records sealed with `UdpCrypto.SecureChannel`, handshake limits, the reply budgets, the refusal to older builds |
+| `src/Net/RateLimit.cs` | Token buckets for work a host does for others (handshakes, discovery replies, refusals): one for all sources and one per source address |
 | `src/Net/SteamTransport.cs` | `SteamTransport`, `SteamLobby` (with `ISteamLobbyApi` for tests) and `LobbyInfo` |
 | `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
 | `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
@@ -52,7 +53,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/MatchWire.cs` | The arena-match session events (recruit, join, accept, ready, start, ...) |
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
-| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`: one regression test per finding of the protocol review, attacks over raw sockets) |
+| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs` and `Hardening2Tests.cs`: one regression test per finding of the two protocol reviews, attacks over raw sockets) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
 | `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |

@@ -94,6 +94,7 @@ namespace MirageNet.Net
         private readonly LinkedList<string> _attemptOrder = new LinkedList<string>();
         private long _nextLockoutSweepMs;
         internal long LockoutWork;
+        internal int LockoutSweeps; // sweeps run, for the tests
         private int _hostConnection = -1;
         private long _joinStartedMs;
         private long _lastHelloMs = -100000;
@@ -168,7 +169,7 @@ namespace MirageNet.Net
             if (udp != null) udp.SetGuestPassword(local.Password);
             s._hostConnection = hostConnection;
             s.State = SessionState.Connecting;
-            s._joinStartedMs = s._clock.ElapsedMilliseconds;
+            s._joinStartedMs = s.Now;
             s.SessionName = "";
             return s;
         }
@@ -179,7 +180,17 @@ namespace MirageNet.Net
             _hostConnection = connection;
         }
 
-        private long Now { get { return _clock.ElapsedMilliseconds; } }
+        private long Now
+        {
+            get
+            {
+                Func<long> clock = TestClock;
+                return clock != null ? clock() : _clock.ElapsedMilliseconds;
+            }
+        }
+
+        /// <summary>Test hook: replaces the session clock in milliseconds (null in production).</summary>
+        internal static Func<long> TestClock;
 
         /// <summary>
         /// How this session is protected, for the UI: over UDP "encrypted, password-verified" or "encrypted, not
@@ -552,6 +563,7 @@ namespace MirageNet.Net
         {
             if (now < _nextLockoutSweepMs) return;
             _nextLockoutSweepMs = now + LockoutSweepMs;
+            LockoutSweeps++;
             LinkedListNode<string> n = _attemptOrder.First;
             while (n != null)
             {

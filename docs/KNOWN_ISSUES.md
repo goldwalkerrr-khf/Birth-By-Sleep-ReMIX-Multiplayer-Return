@@ -52,14 +52,17 @@ the messages MirageNet shows.
 * **UDP connection limit (LAN and direct IP):** the host accepts as many connections as it has guest slots, plus four,
   counting connections that finished the encrypted handshake (joined, joining or just refused by the session).
   Unfinished handshakes don't count, and a sender has to prove it receives at its address (a cookie round trip)
-  before the host does any work for it. Someone who can complete handshakes from many real addresses can still slow
-  joins down ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#10-open-risks-and-questions-for-review)).
+  before the host does any work for it. The host starts at most 8 handshakes a second (one address: 0.5 a second
+  after 4 at once), so a join may take a few resends while someone floods it; someone who can complete handshakes
+  from many real addresses can still slow joins down
+  ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#10-open-risks-and-questions-for-review)).
 * **Timeouts:** a UDP connection that is silent for 10 seconds, a Steam peer silent for 20 seconds, or a session peer
   that misses heartbeats for 12 seconds is dropped. A connection that hasn't finished joining in 10 seconds is dropped
   by the host, and a guest gives up joining after 20 seconds.
-* **Wrong passwords:** five wrong passwords within a minute lock the sender's IP address out for a minute. Players
-  sharing one router or public IP address share that count. Someone on the network path who changes join attempts
-  can also cause wrong-password counts ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#10-open-risks-and-questions-for-review)).
+* **Wrong passwords:** five wrong passwords within a minute lock the sender's IP address out for a minute (a damaged
+  password proof counts too). Players sharing one router or public IP address share that count. Someone on the network
+  path who changes join attempts can also cause wrong-password counts
+  ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#10-open-risks-and-questions-for-review)).
 * **LAN and direct-IP sessions without a password are encrypted but not verified:** nothing proves who is on the
   other end, so someone on the network path could sit in the middle and read or change the traffic. The Mirage Link
   window shows "encrypted, not verified (no password)". Set `[Network] Password` to get "encrypted,

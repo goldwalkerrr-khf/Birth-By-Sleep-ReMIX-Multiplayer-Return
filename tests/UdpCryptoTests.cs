@@ -319,7 +319,7 @@ internal static class UdpCryptoTests
     }
 
     /// <summary>The nonce is iv(4) | packet number (8, big-endian), the AAD the header plus the packet number; each record
-    /// gets a new packet number, and the channel refuses to go past PacketNumberLimit (2^24).</summary>
+    /// gets a new packet number, and at PacketNumberLimit (2^24) the sender moves to the next key epoch.</summary>
     public static void RecordNonces()
     {
         byte[] k1 = UdpCrypto.RandomBytes(32), k2 = UdpCrypto.RandomBytes(32), iv1 = UdpCrypto.RandomBytes(4), iv2 = UdpCrypto.RandomBytes(4);
@@ -343,15 +343,25 @@ internal static class UdpCryptoTests
         n += gcm.DoFinal(pt, n);
         Check(n == 3 && pt[0] == 1 && pt[2] == 3, "independent decryption");
 
+        // At the limit the sender moves to key epoch 1: packet numbers start again at 0, the field's top byte is 1.
         a.NextPacketNumber = UdpCrypto.PacketNumberLimit - 1;
-        Check(!a.Exhausted, "exhausted too early");
         byte[] last = a.Seal(Header, payload, 0, payload.Length);
-        Check(b.Open(last, last.Length) != null, "the last packet number opens");
-        Check(a.Exhausted, "not exhausted at the limit");
-        bool threw = false;
-        try { a.Seal(Header, payload, 0, payload.Length); }
-        catch (InvalidOperationException) { threw = true; }
-        Check(threw, "sealed past the packet number limit");
+        Check(b.Open(last, last.Length) != null, "the last packet number of epoch 0 opens");
+        byte[] first = a.Seal(Header, payload, 0, payload.Length);
+        Check(first[Header.Length] == 1 && first[Header.Length + 7] == 0 && a.SendEpoch == 1, "epoch 1 starts at packet number 0");
+        Check(b.Open(first, first.Length) != null && b.ReceiveEpoch == 1, "the receiver follows to epoch 1");
+        // Epoch 1's key is HKDF over epoch 0's key (salt: its iv), labelled with the epoch number.
+        byte[] k1e1, iv1e1;
+        UdpCrypto.NextEpoch(k1, iv1, 1, out k1e1, out iv1e1);
+        nonce = new byte[12];
+        Buffer.BlockCopy(iv1e1, 0, nonce, 0, 4);
+        Buffer.BlockCopy(first, Header.Length, nonce, 4, 8);
+        Buffer.BlockCopy(first, 0, aad, 0, 16);
+        gcm.Init(false, new AeadParameters(new KeyParameter(k1e1), 128, nonce, aad));
+        pt = new byte[gcm.GetOutputSize(first.Length - 16)];
+        n = gcm.ProcessBytes(first, 16, first.Length - 16, pt, 0);
+        n += gcm.DoFinal(pt, n);
+        Check(n == 3 && pt[0] == 1 && pt[2] == 3, "independent decryption in epoch 1");
     }
 
     /// <summary>The replay window on its own, against a list of what it has seen.</summary>

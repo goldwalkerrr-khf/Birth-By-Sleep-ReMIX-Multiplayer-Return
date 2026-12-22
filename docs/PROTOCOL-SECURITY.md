@@ -5,7 +5,8 @@ doesn't. It is written for review: it should be enough, together with the code i
 implementation without any other material. Reports go through [SECURITY.md](../SECURITY.md).
 
 Code: `src/Net/UdpCrypto.cs` (handshake and records), `src/Net/UdpTransport.cs` (messages, cookie, states, limits),
-`src/Net/Session.cs` (lockout, status text), `src/Net/NetService.cs` (refusal without the library). Every
+`src/Net/RateLimit.cs` (the token buckets of section 8), `src/Net/Session.cs` (lockout, status text),
+`src/Net/NetService.cs` (refusal without the library). Every
 cryptographic primitive is taken from BouncyCastle.Cryptography 2.7.0 (net461, MIT), fetched by pinned SHA-256 at
 build time (`src/Core/Dependencies.cs`). MirageNet implements no primitive itself; it composes them, which is what
 review should focus on.
@@ -60,7 +61,7 @@ review should focus on.
 
 | Use | Choice (BouncyCastle class) |
 |---|---|
-| Password authentication and key agreement | SRP-6a (`Srp6Client`, `Srp6Server`, `Srp6VerifierGenerator`), RFC 5054 2048-bit group (`Srp6StandardGroups.rfc5054_2048`), SHA-256 |
+| Password authentication and key agreement | SRP-6a (`Srp6Client`, `Srp6Server`, `Srp6VerifierGenerator`), RFC 5054 2048-bit group (`Srp6StandardGroups.rfc5054_2048`), SHA-256, 256-bit private values a and b |
 | Key agreement without a password | X25519 (`X25519PrivateKeyParameters`, `X25519Agreement`), ephemeral on both sides |
 | Key schedule and proofs | HKDF-SHA256 (`HkdfBytesGenerator`, RFC 5869) |
 | Transcript hash | SHA-256 (`Sha256Digest`) |
@@ -73,6 +74,22 @@ SRP details: identity I = ASCII `MirageNet-v2` (fixed; there are no user names),
 password as typed, salt 16 random bytes made fresh each time a host starts hosting, x = SHA-256(salt | SHA-256(I |
 ":" | P)), v = g^x mod N, k and u as BouncyCastle's SRP-6a computes them (SHA-256 over padded values). The premaster
 secret S is padded to 256 bytes and hashed: K = SHA-256(PAD(S)). BouncyCastle refuses A = 0 and B = 0 (mod N).
+
+**Private values a and b: 256 bits, a deliberate trade at RFC 5054's floor.** RFC 5054 (section 2.5) asks for SRP
+private values of at least 256 bits. BouncyCastle's default draws them as long as the group (about 2048 bits).
+MirageNet uses BouncyCastle's own extension point (`SelectPrivateValue`, overridden in `UdpCrypto.SrpServer` and
+`UdpCrypto.SrpClient`) to draw exactly 256 bits from the OS generator with the top bit set
+(`UdpCrypto.SrpPrivateExponent`). The 2048-bit group gives about 112 bits of security; a 256-bit exponent keeps
+discrete-logarithm attacks on a or b (Pollard's kangaroo, about 2^128 steps) above that. What it buys is the host's
+cost per handshake, measured on Mono 6 on the development machine (median of 9 runs, test "SRP private values are 256
+bits"; Windows' .NET Framework is likely faster, not measured here):
+
+| | full-size a and b (before) | 256-bit a and b (now) |
+|---|---|---|
+| host, per password handshake (B at HELLO, S at PROOF) | 61 ms | 12-13 ms |
+| guest, per password handshake | 60 ms | 15 ms |
+
+The RFC 5054 vectors still pass: they set a and b through the same extension point.
 
 The published test vectors for each part pass in the test program (RFC 5054 appendix B, which uses the 1024-bit group
 and SHA-1, plus a check of the 2048-bit group's prime; RFC 5869 cases A.1-A.3; RFC 7748 section 6.1; GCM
@@ -109,14 +126,25 @@ receives datagrams at its source address and port:
 - A HELLO shorter than 320 bytes gets no answer. A HELLO whose cookie is missing, stale, or made for another address,
   port or nonce gets a fresh COOKIE (44 bytes, smaller than the 320-byte HELLO) and nothing else; nothing is stored.
 - The guest answers a COOKIE by sending the HELLO again with the cookie in it (message 1), and keeps resending that.
-  The COOKIE is not authenticated: a forged one only earns the guest another COOKIE from the host.
+  It keeps the first cookie it got: a later COOKIE (usually the answer to an earlier copy of its HELLO) replaces it
+  only once the one it has is 5 s old and may have expired. The COOKIE is not authenticated: a forged one only earns
+  the guest another COOKIE from the host.
 
-**Transcript.** th = SHA-256("MirageNet v2 transcript" | len(m1) | m1 | len(m2) | m2 | len(gp) | gp), where m1 and m2
-are the exact datagrams of messages 1 and 2 (header, cookie and padding included) as each side sent or received them,
-gp is the guest's public value from message 3, and each length is a u32 little-endian. The host chooses the mode and
-the connection id in message 2, so both are in the transcript. The cookie exchange (message 0 and 0') is not hashed
-on its own: message 0 carries nothing that message 1 doesn't repeat (the same nonce and crand), and the cookie itself
-is part of m1. The cookie only proves reachability; it isn't secret and needs no binding beyond what m1 gives it.
+**Transcript.** th = SHA-256("MirageNet v2 transcript" | len(m1) | m1 | len(m2) | m2 | len(gp) | gp), where m1 is the
+exact datagram of message 1 with its 32-byte cookie field (bytes 28-59) set to zero, m2 the exact datagram of message
+2, both as each side sent or received them, gp is the guest's public value from message 3, and each length is a u32
+little-endian. Every other byte of message 1 is in m1: the header (its connection id included), the nonce, crand and
+the padding, so a change to any of them on the path fails the handshake. The host chooses the mode and the connection
+id in message 2, so both are in the transcript. The cookie exchange (message 0 and 0') is not hashed on its own:
+message 0 carries nothing that message 1 doesn't repeat (the same nonce and crand).
+
+Why the cookie is zeroed: it only proves that the guest receives at its address and port; it isn't secret and binds
+nothing the transcript needs. And the two sides can't be sure to agree on it: a guest whose round trip is longer than
+its 250 ms resend sends its cookie-less HELLO twice, and if the host's cookie key rotates between the two copies, the
+guest gets two different COOKIEs. The host builds its handshake on the first HELLO with a valid cookie that arrives,
+while the guest may have sent the other one. With the cookie in m1 the transcripts then differed, M1 didn't match,
+and the right password was refused as wrong and counted toward the lockout (review finding R2-1). Zeroing the field on
+both sides makes the transcript independent of which cookie got the guest in.
 
 **Key schedule.** IKM = K (password) or the raw 32-byte X25519 shared secret (no password). Salt = crand | hrand. Each
 output is HKDF-SHA256(IKM, salt, info = label | th):
@@ -135,7 +163,7 @@ HKDF outputs take their place, and each side proves it holds K for this exact tr
 
 **Steps.**
 1. The guest sends HELLO without a cookie, takes the cookie from the COOKIE, and resends HELLO with it every 250 ms
-   until a CHALLENGE comes (a new COOKIE replaces the cookie).
+   until a CHALLENGE comes (a later COOKIE replaces the cookie only once it is 5 s old).
 2. With a valid cookie, the host checks the lockout and the limits of section 8, then makes hrand and either b and B
    (password) or an X25519 key pair, assigns the connection id, sends CHALLENGE and keeps its exact bytes. A repeated
    HELLO (same address, same nonce, valid cookie) gets the same CHALLENGE again; nothing is recomputed.
@@ -146,7 +174,11 @@ HKDF outputs take their place, and each side proves it holds K for this exact tr
    the keys, and compares M1 in constant time.
    - Wrong in a password session: the host forgets the attempt, counts a wrong password for the guest's address,
      and sends REFUSE "wrong session password". The guest shows it at once.
-   - Wrong without a password, or a malformed proof: REFUSE "the handshake failed (damaged or changed on the way)".
+   - Malformed in a password session (the wrong length, or A = 0 mod N): the same, counted as a wrong password, but
+     with REFUSE "the handshake failed (damaged or changed on the way)". The host paid for B either way, and only a
+     sender that receives at the address can send a PROOF (it needs the connection id).
+   - Wrong or malformed without a password: REFUSE "the handshake failed (damaged or changed on the way)"; nothing
+     is counted (there is no lockout without a password).
    - Right, but the connection cap is reached: REFUSE "the host is full".
    - Right: the connection is up on the host, which sends ACCEPT with M2 and keeps its bytes for repeats of PROOF.
 5. The guest compares M2 in constant time. Wrong: it closes with "the host could not prove the session password".
@@ -164,21 +196,35 @@ shows them.
 ## 5. Records
 
 ```
-header (8) | packet number (u64, big-endian) | ciphertext | tag (16)
+header (8) | packet number field (u64, big-endian: epoch (8 bits) | packet number (56 bits)) | ciphertext | tag (16)
 ```
 
-- Per direction: its own key and 4-byte nonce prefix. Nonce = prefix (4) | packet number (8, big-endian).
-- Associated data: the header and the packet number (16 bytes). The type and connection id are therefore protected.
-- Packet numbers start at 0 and go up by one for every record sent, resends included. A connection that reaches
-  2^24 records in either direction is closed ("used up its packet numbers; join again"); there is no rekeying.
-  Why 2^24: records are at most 1400 bytes, so one key encrypts at most 2^24 x 89 < 2^31 AES blocks (s). The
-  birthday-type term of AES-GCM's confidentiality bound with 96-bit nonces, about s^2/2^128, stays below 2^-66; the
-  forgery bound per attempt stays near 2^-128 times the record length in blocks. At 100 records a second each way
-  the limit is reached after about 46 hours of one connection.
+- Per direction: its own key and 4-byte nonce prefix, for the current key epoch. Nonce = prefix (4) | the packet
+  number field (8, big-endian).
+- Associated data: the header and the packet number field (16 bytes). The type, the connection id and the epoch are
+  therefore protected.
+- Packet numbers start at 0 in each epoch and go up by one for every record sent, resends included.
+- **Key epochs instead of a record limit.** Each direction starts in epoch 0 with the key and prefix of section 4.
+  After 2^24 records in an epoch (`UdpCrypto.PacketNumberLimit`), the sender moves to the next epoch e + 1 and starts
+  again at packet number 0:
+  key(e + 1) = HKDF-SHA256(IKM = key(e), salt = prefix(e), info = "MirageNet v2 rekey key" | e + 1 (u32), 32 bytes);
+  prefix(e + 1) = HKDF-SHA256(IKM = key(e), salt = prefix(e), info = "MirageNet v2 rekey iv" | e + 1 (u32), 4 bytes).
+  The field's top byte is the epoch mod 256. The receiver opens a record of epoch e + 1 with the derived next key;
+  only when its tag checks out does the receiver move to e + 1 (with a fresh replay window). It keeps epoch e's key
+  for records that arrive late, but only until the new epoch is a replay window old (a packet number of 64 or more
+  has been accepted in it); then e's key is erased. Records of any other epoch are dropped. The old key can't be
+  computed from the new one.
+- Why 2^24 records per key: records are at most 1400 bytes, so one key encrypts at most 2^24 x 89 < 2^31 AES blocks
+  (s). The birthday-type term of AES-GCM's confidentiality bound with 96-bit nonces, about s^2/2^128, stays below
+  2^-66; the forgery bound per attempt stays near 2^-128 times the record length in blocks. Each epoch has its own
+  key, so the bound applies per epoch, and a connection has no length limit: at 400 records a second in one direction
+  an epoch lasts about 11.6 hours, and the change of epoch costs two HKDF calls and no round trip. (Before the review,
+  a connection was closed at 2^24 records instead: review finding R2-6.)
 - Receiving: a record is opened only if its connection id belongs to a connected connection from the same address
-  and port. The receiver keeps the highest packet number seen and a 64-bit window below it. A packet number already
-  seen, or 64 or more below the highest, is dropped before decryption. The window moves only after the tag checks.
-  Any failure drops the datagram silently and counts it (`RejectedRecords`); the connection stays up.
+  and port. Per epoch, the receiver keeps the highest packet number seen and a 64-bit window below it. A packet number
+  already seen, or 64 or more below the highest, is dropped before decryption. The window and the epoch move only
+  after the tag checks. Any failure drops the datagram silently and counts it (`RejectedRecords`); the connection
+  stays up.
 - Overhead: 24 bytes per datagram. The largest unreliable payload drops to 1364 bytes.
 - Reflection: each direction has its own key, so a record sent back to its sender fails the tag.
 
@@ -208,7 +254,8 @@ control.
 - Older builds (header version 1, no encryption): while hosting, their CONNECT gets a version-1 REFUSE in their own
   format, which they show as "host refused the connection: different MirageNet build (the host's is newer and
   encrypted); install the same release". The refusal is larger than the 12-byte CONNECT (about 100 bytes), so it is
-  rationed (section 8: the reply budget), and a transport that isn't hosting sends none.
+  rationed (section 8: the refusal budget), and a transport that isn't hosting sends none. Only a datagram that is
+  exactly such a CONNECT (12 bytes, connection id 0, a nonzero nonce) gets one.
 - A new guest that joins an old host gets no answer (the old host ignores version 2) and times out with "no answer
   from host". LAN discovery stays version 1 in both directions, and its reply carries the session protocol (now 4),
   so the browser already greys out sessions of the other version.
@@ -220,24 +267,43 @@ control.
   (section 4). Spoofed HELLOs therefore start no handshake, create no lockout entry and take no place under any
   limit below: only a sender that receives at its address gets further.
 - **Wrong passwords:** five wrong password proofs from one IP address within 60 s lock that address out for 60 s.
+  In a password session a malformed proof counts as a wrong one (section 4, step 4).
   The lockout is asked at HELLO (refused before any exponentiation) and again at PROOF (a handshake opened before the
   lock started is refused without its proof being checked), so exactly five proofs per address and window are
   checked. The count is per IP address, so players behind one router share it.
-- **Lockout table:** only a wrong password proof adds an entry; a lookup never does. It holds at most 4096 addresses
-  (the least recently failed one makes room) and is swept for quiet entries every 10 s, not on every insert.
-- **Cost per handshake:** a password handshake costs the host two 2048-bit exponentiations (B at HELLO, S at PROOF);
-  a no-password one two X25519 operations.
-- **Limits** (after the cookie): at most 4 unfinished handshakes per IP address (more get no answer), at most 16 in
-  all (the oldest gives way to a new one), and at most 32 new handshakes per second in all (more get no answer).
+- **Lockout table:** only a wrong (or, with a password, malformed) proof adds an entry; a lookup never does. It holds
+  at most 4096 addresses (the least recently failed one makes room) and is swept for quiet entries every 10 s, not on
+  every insert.
+- **Cost per handshake:** a password handshake costs the host three 256-bit exponentiations in the 2048-bit group
+  (B at HELLO; v^u and S at PROOF): about 12-13 ms on Mono (section 3). A no-password one costs two X25519
+  operations, under 0.1 ms.
+- **Rate limits** are token buckets (`RateLimit`): a burst, then a steady rate. Each kind of work has one bucket for
+  all sources and one per source address, and a request is served only if both have a token. The per-source table
+  only grows when a token is taken (so the shared bucket bounds it) and forgets sources whose bucket has refilled; it
+  is swept only when it reaches 256 entries.
+- **Handshake limits** (after the cookie): at most 4 unfinished handshakes per IP address (more get no answer), at
+  most 16 in all (the oldest gives way to a new one), and new handshakes within 8 a second for all addresses (burst 8)
+  and 0.5 a second per address (burst 4). Over a limit the HELLO gets no answer and the guest's resend tries again.
   The connection cap (`MaxPlayers` - 1 + 4) counts finished connections only: unfinished handshakes can't fill it.
   A HELLO or a proof that finds the cap full gets "the host is full"; since only finished connections count, that
   means it really is full, and the guest stops.
+- **Why 8 a second.** With 256-bit exponents, 8 password handshakes a second are about 10% of one core in crypto on
+  Mono. Measured at saturation (40 loopback addresses running full password handshakes as fast as the host answers,
+  no lockout, the host's poll loop timed over 10 s, Mono 6): the host served 8.7 handshakes a second and its network
+  thread was busy 19-20% of the time in most runs; one run in three on the same machine measured about 50%, which
+  matches the same work on a slower core. At 12 and 16 a second the same measurement gave 27-30% and 31-34%, above
+  the 25% aimed for. The per-address rate is set so that 8 addresses take at most half of the steady budget (4 of 8 a
+  second), leaving the rest to real guests; a test checks that a guest still joins under that load.
 - **Amplification:** a HELLO shorter than 320 bytes gets no answer, the COOKIE (44 bytes) and the CHALLENGE (305
   bytes) are smaller than the HELLO they answer, and a CHALLENGE goes only to a sender that returned a valid cookie.
   Two replies are larger than their request: the version-1 refusal to older builds (12 bytes in, about 100 out) and
-  LAN discovery replies. While hosting, both share one reply budget: a burst of 40, refilled at 20 a second; beyond
-  it requests are dropped unanswered. A spoofer can therefore make the host send at most about 20 such replies a
-  second, a few KB/s, to a victim.
+  LAN discovery replies (a 13-byte query, about 100-200 bytes out). While hosting, each has its own budget: a burst of
+  40, then 20 a second for all sources, and a burst of 4, then 2 a second per source address. Only a valid request
+  takes a token: a datagram that is exactly a version-1 CONNECT (section 7) for a refusal, and a well-formed query for
+  a discovery reply (the token is taken when the reply is sent, after `NetService` has parsed the query). Junk takes
+  nothing, so it can't use up either budget, and one source can't use up the shared one. A spoofer can still make the
+  host send at most 20 replies of each kind a second (a few KB/s) to victims, and at most 2 a second to any one
+  address after a burst of 4.
 
 ## 9. Decisions
 
@@ -254,6 +320,9 @@ control.
 | 9 | Group size | 2048-bit |
 | 10 | DTLS instead of this record layer? | No |
 | 11 | How the library ships | Fetched by pinned hash at build time; not in the repository; the release ZIP and the installers carry it |
+| 12 | Size of the SRP private values a and b | 256 bits, RFC 5054's floor, through BouncyCastle's `SelectPrivateValue` (section 3); about a fifth of the host's cost with full-size values |
+| 13 | Long connections | Key epochs: each direction derives its next key after 2^24 records (section 5); no forced reconnect |
+| 14 | Cookie in the transcript? | No: m1 is message 1 with the cookie field zeroed; every other byte of it stays in (section 4) |
 
 ## 10. Open risks and questions for review
 
@@ -266,14 +335,21 @@ control.
    path this needs the guest's nonce, which comes from the OS generator and is only sent to the host. It can't make
    a guest connect to the wrong host, and A2 can block traffic anyway. Kept.
 4. **A changed handshake counts as a wrong password.** The host can't tell a changed HELLO, CHALLENGE or PROOF from a
-   wrong password, so an attacker on the path can lock a guest's address out by tampering with five joins. No worse
-   than dropping its traffic; off the path it is not possible (cookie, unguessable connection ids and nonces).
-5. **Attackers at real addresses.** An attacker that receives at its addresses can pass the cookie. From each address
-   it gets at most 4 unfinished handshakes and 5 password checks a minute; from many addresses it can use the 32
-   handshakes a second (each a 2048-bit exponentiation on the host's network thread) and push the 16 unfinished
-   slots around, which slows real joins. Players behind the same router as the attacker share its per-address limits.
-6. **Spoofed requests can use up the reply budget**, so for a while a real older build gets no refusal (it times
-   out) and a real LAN scan may miss the host. Nothing else depends on it.
+   wrong password (and, with a password, counts a malformed proof too), so an attacker on the path can lock a guest's
+   address out by tampering with five joins. No worse than dropping its traffic; off the path it is not possible
+   (cookie, unguessable connection ids and nonces).
+5. **Attackers at real addresses.** An attacker that receives at its addresses passes the cookie. Per address it gets
+   at most 4 unfinished handshakes at a time and new ones at 0.5 a second after a burst of 4; with a password, its
+   fifth failed proof (wrong or malformed) locks the address out for 60 s. Each handshake costs the host about 12-13
+   ms of its network thread on Mono (section 8). With many addresses an attacker can still use the whole budget of 8
+   handshakes a second (measured at about 20% of the host's network thread on Mono) and push the 16 unfinished slots
+   around: a real guest then competes with it for the budget and its join may take some resends. 8 addresses take at
+   most half of the steady budget; 16 or more can take all of it. Players behind the same router as the attacker share
+   its per-address limits.
+6. **Spoofed requests can use the reply budgets**, which only valid requests take from: an attacker that sends real
+   discovery queries or old-build CONNECTs from many spoofed addresses can use up the shared 20 a second, so for a
+   while a real older build gets no refusal (it times out) and a real LAN scan may miss the host. One source address
+   can only take its own 2 a second. Nothing else depends on these replies.
 7. **Online guessing** is limited per IP address; an attacker with many addresses gets five guesses a minute for
    each. A weak password stays weak. A full lockout table (4096 addresses) forgets the least recently failed address
    first, so an attacker with thousands of addresses could make the host forget an older lock sooner.
@@ -289,12 +365,21 @@ control.
     Wine's implementation. The game runs on Windows, but players also use Proton.
 12. **Library trust.** BouncyCastle is trusted as fetched: the package and DLL hashes are pinned and checked at build,
     install and start (where a mismatch turns LAN and direct IP off), but nobody here audited BouncyCastle itself.
+13. **256-bit SRP private values** (section 3) sit exactly at RFC 5054's floor. They are a deliberate trade for the
+    host's CPU against attackers at real addresses; the group itself (2048 bits, about 112-bit security) stays the
+    weaker part. Please check.
+14. **Key epochs** (section 5) are MirageNet's own construction from HKDF; the previous epoch's key is kept until the
+    new epoch is 64 records old, for late records. Please check.
+15. **The handshake budget was set from Mono measurements** on one machine (section 8). On Windows' .NET Framework
+    the same budget probably costs less; on a slow PC it may cost more.
 
 ## 11. Review findings and fixes
 
-An independent review of the first implementation found the cryptographic design sound and reported the following.
-Each fix has a test in `tests/HardeningTests.cs` (or the installer tests) that runs the attack; each test failed on
-the code before its fix and passes after it.
+An independent review of the first implementation found the cryptographic design sound and reported the following
+(rows 1-6 and i1-i5). A second review of the fixed code confirmed those fixes and reported rows R2-1 to R2-7. Each fix
+has a test in `tests/HardeningTests.cs` (first review), `tests/Hardening2Tests.cs` (second review) or the installer
+tests that runs the attack; each test failed on the code before its fix and passes after it, unless the row says it
+is a guard (a test that passes on both and fails when the fix is taken out).
 
 | # | Severity | Finding | Fix | Test |
 |---|---|---|---|---|
@@ -308,7 +393,14 @@ the code before its fix and passes after it.
 | i2 | Info | A REFUSE reason reached the UI and the log unbounded and with control characters | Cut to 100 characters, control characters removed | "a REFUSE reason is capped and loses control characters" |
 | i3 | Info | A new `RNGCryptoServiceProvider` was made (and never disposed) for each `SecureRandom` | One generator per process, used under a lock | covered by the handshake tests |
 | i4 | Info | The guest gives up at the first bad CHALLENGE, ACCEPT or REFUSE | Kept; documented (section 10, item 3) | - |
-| i5 | Info | The 2^48 record limit was not justified | Lowered to 2^24 with the bound in section 5 | "the record limit per direction is conservative" |
+| i5 | Info | The 2^48 record limit was not justified | Lowered to 2^24 with the bound in section 5 (later replaced by key epochs, R2-6) | "the record limit per direction is conservative" (2^24 records per key) |
+| R2-1 | Medium | A guest with a round trip over about 250 ms sends its cookie-less HELLO twice; when the cookie key rotated between the copies it got two COOKIEs, the host built its transcript on one cookie-HELLO and the guest on the other, and the right password was refused as wrong and counted toward the lockout | m1 is message 1 with the cookie field zeroed, on both sides (section 4, with the reason); the guest also keeps its first cookie until it is 5 s old | "a cookie key rotation during a slow join still lets the right password in"; "... still connects without a password"; guards: "a HELLO changed on the path (crand, padding, connection id) fails the handshake" (only the cookie is left out; it fails before the fix because the hand-built guest zeroes the cookie), "a guest keeps its first cookie until it may have expired" |
+| R2-2 | Medium | CPU from real addresses: a password HELLO cost the host about 29 ms (a full-size b); a malformed PROOF (A = 0 mod N, wrong length) freed its slot uncounted; one address could use the whole 32-a-second budget, and 8 addresses kept the host's network thread 99% busy | Malformed proofs count toward the lockout in password sessions; a per-address handshake bucket (0.5 a second, burst 4); 256-bit SRP private values (section 3); the global budget lowered to 8 a second after measuring (section 8) | "malformed proofs count toward the password lockout"; "one address gets at most its own handshake rate" (a scripted clock: at most 4 + 0.5 x 10 in 10 s, 264 before); "unfinished handshakes from 8 addresses stay within their rates; a guest still joins" (at most 8 x 9 in 10 s, 319 before); "SRP private values are 256 bits" (prints the cost: 61 ms before, 12-13 ms after) |
+| R2-3 | Low | Junk datagrams drained the shared reply budget: a token was taken before the datagram was read, so 100 junk datagrams a second left a real LAN scan 2 answers of 8 | Separate budgets for discovery replies and refusals; a token is taken only for a valid query (when the reply is sent) or an exact version-1 CONNECT; a per-source bucket (2 a second, burst 4) in each | "junk and one flooding source don't drain the LAN discovery replies"; "old-build refusals have their own budget, taken only by a valid CONNECT" |
+| R2-4 | Info | After a hand install (INSTALL.txt step b), install.cmd or install.sh recorded MirageNet's own BouncyCastle DLL as pre-existing, so uninstall left it and a new pin stopped the install | The DLL counts as pre-existing only when there is neither a MirageNet.dll nor an install record (or the record already marks it); otherwise it is MirageNet's own and is replaced, also when a release changes the pin | test-install.ps1 and test-install.sh: "a hand install or an older pin: the BouncyCastle DLL is MirageNet's own and is replaced" |
+| R2-5 | Info | Some tests guarded less than they seemed: the System.Random check only looked at fields by reflection, the off-path test searched 600000 seeds, and the lockout bound relied only on a counter the code increments itself | A source scan of `src/` for System.Random (the test loss filter is the one allowed use); the seed search cut to the last 20 s; a lockout test on a scripted session clock that counts the dictionary's own entries and the sweeps | "no System.Random in the sources except the test loss filter" (a guard); "an off-path attacker can't predict a connection id ..."; "the lockout table is swept on schedule and stays bounded (scripted clock)" |
+| R2-6 | Info | 2^24 records per direction meant a forced disconnect after about 12 hours at 400 records a second | Key epochs: each direction moves to a new HKDF-derived key after 2^24 records, signalled by the epoch byte in the authenticated packet number field; the previous epoch is accepted only until the new one is 64 records old (section 5) | "key epochs replace the record limit (50 and 100 records per key)" and "a connection runs through dozens of key epochs without a drop" (an internal hook lowers the limit); "record nonces, packet numbers and the key epoch at the limit" (the real limit, with an independent decryption) |
+| R2-7 | Info | Section 10 item 5 understated the cost per handshake and overstated the limits | Corrected (section 10, items 5 and 6) | - |
 
 ## 12. Tests
 
@@ -322,7 +414,8 @@ In `tests/` (`MirageNet.Tests.exe`; see [TESTING.md](TESTING.md)):
   connection stays up; an old build's CONNECT gets the version-1 different-build refusal; a no-password session is
   shown as "not verified"; a guest with a password refuses a host without one; a short HELLO gets no answer, and a
   padded one without a cookie only a smaller COOKIE;
-- the review findings above (`HardeningTests.cs`);
+- the review findings above (`HardeningTests.cs` and `Hardening2Tests.cs`); attacks that depend on timing run on a
+  scripted clock and are bounded by counts, not by time;
 - the log check, extended: the password and anything that looks like 16 or more bytes of hex never reach the log;
 - the 20% packet-loss test and the rest of the network tests, all over encrypted connections.
 

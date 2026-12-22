@@ -16,16 +16,20 @@ refuses other bytes), and the LAN and direct-IP cryptography (`UdpCryptoTests`: 
 BouncyCastle parts it uses (RFC 5054 SRP-6a, RFC 5869 HKDF-SHA256, RFC 7748 X25519, the GCM specification's AES-256
 cases); the password handshake with a right, wrong and missing password and the refused downgrade to a host without
 one; the no-password handshake marked "not verified"; proofs and keys bound to the transcript; replayed, reflected,
-changed and truncated records dropped; the nonce layout, packet numbers and the record limit; the replay window
-against a model), and the same over real sockets (the "UDP security" tests: nothing readable or the password on the
-wire, a wrong password refused at once, changed and replayed records dropped, an older build refused cleanly, the
-"not verified" status of a no-password session, the downgrade refusal, no answer to an unpadded first datagram;
-the log test also checks for the password and long hex values), and the review findings (`HardeningTests`, one
-regression test each, listed in [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#11-review-findings-and-fixes): the
-cookie round trip, spoofed HELLOs that must not fill the cap, block a player or start handshake work, the bounded
-lockout table counted in operations rather than time, unguessable ids, the reply budget, the refusal without
-BouncyCastle, exactly five checked passwords per window, cleaned refusal reasons). Add tests there for anything
-that can be tested without the game.
+changed and truncated records dropped; the nonce layout, packet numbers and the key epoch at the limit; the replay
+window against a model), and the same over real sockets (the "UDP security" tests: nothing readable or the password on
+the wire, a wrong password refused at once, changed and replayed records dropped, an older build refused cleanly, the
+"not verified" status of a no-password session, the downgrade refusal, no answer to an unpadded first datagram; the
+log test also checks for the password and long hex values), and the review findings (`HardeningTests`, one regression
+test each, listed in [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#11-review-findings-and-fixes): the cookie round trip,
+spoofed HELLOs that must not fill the cap, block a player or start handshake work, the bounded lockout table counted
+in operations rather than time, unguessable ids, the reply budget, the refusal without BouncyCastle, exactly five
+checked passwords per window, cleaned refusal reasons) and of the second review (`Hardening2Tests`: a cookie key
+rotation during a slow join, every HELLO field but the cookie in the transcript, malformed proofs counted, per-address
+and global handshake rates and the 256-bit SRP private values (it prints the measured handshake cost), junk and one
+source unable to drain the reply budgets, the lockout table on a scripted clock, a source scan for `System.Random`,
+key epochs with a lowered limit). Attacks that depend on timing run on a scripted clock (`UdpTransport.TestClock`,
+`Session.TestClock`) and are bounded by counts. Add tests there for anything that can be tested without the game.
 
 ### Running some of the tests
 
@@ -82,7 +86,7 @@ input:
 * `SlotCodec.TryDecode`: random bytes and damaged packed buffers (anything that decodes must also re-encode exactly);
 * the session's host and guest message handlers, fed through a fake transport's `Received` event, with random bytes,
   random bytes after a real message type, and damaged valid messages, on random channels and connections;
-* the crypto decoders (fewer cases where a password handshake costs two 2048-bit exponentiations): the guest's
+* the crypto decoders (fewer cases where a password handshake costs several 2048-bit-group exponentiations): the guest's
   challenge decoder in both modes, the host's proof decoder (a damaged password proof of the right length must
   count as a wrong password, never as a success), the host proof check and `SecureChannel.Open` (nothing damaged is
   ever accepted, and the channel still works afterwards).

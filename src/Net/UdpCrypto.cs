@@ -46,10 +46,14 @@ namespace MirageNet.Net
         /// <summary>Bytes a record adds after the 8-byte datagram header: packet number and tag.</summary>
         public const int RecordOverhead = PacketNumberLen + TagLen;
         /// <summary>
-        /// A channel never seals packet number 2^24 or later; the connection closes before that. With records of at most
-        /// 1400 bytes that is under 2^31 AES blocks per key (docs/PROTOCOL-SECURITY.md, section 5).
+        /// Records sealed under one key: after 2^24 a direction moves to the next key epoch (a rekey, no reconnect).
+        /// With records of at most 1400 bytes that is under 2^31 AES blocks per key (docs/PROTOCOL-SECURITY.md, section 5).
         /// </summary>
         public const ulong PacketNumberLimit = 1UL << 24;
+        /// <summary>Test hook: records per key epoch instead of PacketNumberLimit (0 in production).</summary>
+        internal static ulong TestRecordsPerKey;
+        /// <summary>Bits of an SRP private value (a and b): RFC 5054's minimum (section 2.5: at least 256 bits).</summary>
+        public const int SrpExponentBits = 256;
         /// <summary>The SRP identity I: there are no user names, one password per session.</summary>
         public const string SrpIdentity = "MirageNet-v2";
 
@@ -86,6 +90,49 @@ namespace MirageNet.Net
         internal static SecureRandom OsRandom()
         {
             return new SecureRandom(new CryptoApiRandomGenerator(SharedOs));
+        }
+
+        internal static ulong RecordsPerKey
+        {
+            get { ulong t = TestRecordsPerKey; return t != 0 && t < PacketNumberLimit ? t : PacketNumberLimit; }
+        }
+
+        /// <summary>
+        /// An SRP private exponent: SrpExponentBits bits from the OS random source with the top bit set, so it is always
+        /// that long. BouncyCastle's default is as long as the group (2048 bits), which costs a host about five times as
+        /// much per handshake for no gain beyond the group's own strength (docs/PROTOCOL-SECURITY.md, section 3).
+        /// </summary>
+        internal static BigInteger SrpPrivateExponent()
+        {
+            byte[] r = RandomBytes(SrpExponentBits / 8);
+            r[0] |= 0x80;
+            var e = new BigInteger(1, r);
+            Array.Clear(r, 0, r.Length);
+            return e;
+        }
+
+        /// <summary>The host's SRP-6a side with a SrpExponentBits-bit private value b.</summary>
+        internal sealed class SrpServer : Srp6Server
+        {
+            protected override BigInteger SelectPrivateValue() { return SrpPrivateExponent(); }
+        }
+
+        /// <summary>The guest's SRP-6a side with a SrpExponentBits-bit private value a.</summary>
+        internal sealed class SrpClient : Srp6Client
+        {
+            protected override BigInteger SelectPrivateValue() { return SrpPrivateExponent(); }
+        }
+
+        /// <summary>
+        /// The next key epoch of one direction: key and iv from HKDF over the current key, salted with the current iv,
+        /// with the epoch number in the label. The old key can't be computed from the new one.
+        /// </summary>
+        internal static void NextEpoch(byte[] key, byte[] iv, uint epoch, out byte[] nextKey, out byte[] nextIv)
+        {
+            byte[] n = BitConverter.GetBytes(epoch);
+            if (!BitConverter.IsLittleEndian) Array.Reverse(n);
+            nextKey = Hkdf(key, iv, Info("MirageNet v2 rekey key", n), KeyLen);
+            nextIv = Hkdf(key, iv, Info("MirageNet v2 rekey iv", n), IvLen);
         }
 
         /// <summary>HMAC-SHA256 (BouncyCastle), for the stateless handshake cookie.</summary>
@@ -266,7 +313,7 @@ namespace MirageNet.Net
             byte[] body;
             if (cred.Mode == HandshakeMode.Password)
             {
-                _srp = new Srp6Server();
+                _srp = new UdpCrypto.SrpServer();
                 _srp.Init(UdpCrypto.SrpGroup, cred.Verifier, new Sha256Digest(), UdpCrypto.OsRandom());
                 byte[] b = UdpCrypto.Encode(_srp.GenerateServerCredentials());
                 body = new byte[1 + UdpCrypto.RandLen + UdpCrypto.SaltLen + UdpCrypto.SrpPublicLen];
@@ -375,7 +422,7 @@ namespace MirageNet.Net
                 byte[] b = UdpCrypto.Slice(body, off + 1 + UdpCrypto.RandLen + UdpCrypto.SaltLen, UdpCrypto.SrpPublicLen);
                 try
                 {
-                    var client = new Srp6Client();
+                    var client = new UdpCrypto.SrpClient();
                     client.Init(UdpCrypto.SrpGroup, new Sha256Digest(), UdpCrypto.OsRandom());
                     guestPublic = UdpCrypto.Encode(client.GenerateClientCredentials(salt, Encoding.ASCII.GetBytes(UdpCrypto.SrpIdentity),
                                                                                     UdpCrypto.PasswordBytes(_password)));
@@ -433,26 +480,58 @@ namespace MirageNet.Net
     }
 
     /// <summary>
-    /// One connection's AES-256-GCM records: header(8) | packet number (u64, big-endian) | ciphertext | tag(16). The
-    /// nonce is the direction's 4-byte iv followed by the packet number; the header and packet number are the AAD.
-    /// Each direction has its own key, so a record sent back to its sender does not open.
+    /// One connection's AES-256-GCM records: header(8) | packet number field (u64, big-endian) | ciphertext | tag(16). The
+    /// field's top byte is the sender's key epoch (mod 256), the low 56 bits the packet number within that epoch. The
+    /// nonce is the epoch's 4-byte iv followed by the whole field; the header and the field are the AAD. Each direction
+    /// has its own key, so a record sent back to its sender does not open. After RecordsPerKey records a direction moves
+    /// to its next epoch (UdpCrypto.NextEpoch); the receiver follows when a record of the next epoch opens, and keeps the
+    /// previous epoch only until the new one is a replay window (64 records) old, for records that arrive out of order.
     /// </summary>
     public sealed class SecureChannel
     {
-        private readonly KeyParameter _sendKey, _recvKey;
-        private readonly byte[] _sendIv, _recvIv;
+        private const ulong PnMask = (1UL << 56) - 1;
+
+        private sealed class Epoch
+        {
+            public uint Number;
+            public byte[] Key, Iv;
+            public KeyParameter Param;
+            public ReplayWindow Window = new ReplayWindow();
+
+            public Epoch(uint number, byte[] key, byte[] iv)
+            {
+                Number = number;
+                Key = (byte[])key.Clone();
+                Iv = (byte[])iv.Clone();
+                Param = new KeyParameter(Key);
+            }
+
+            public Epoch Next()
+            {
+                byte[] k, iv;
+                UdpCrypto.NextEpoch(Key, Iv, Number + 1, out k, out iv);
+                var e = new Epoch(Number + 1, k, iv);
+                Array.Clear(k, 0, k.Length);
+                return e;
+            }
+
+            public void Clear()
+            {
+                Array.Clear(Key, 0, Key.Length);
+                Array.Clear(Iv, 0, Iv.Length);
+            }
+        }
+
         private readonly GcmBlockCipher _enc = new GcmBlockCipher(new AesEngine());
         private readonly GcmBlockCipher _dec = new GcmBlockCipher(new AesEngine());
-        private readonly ReplayWindow _window = new ReplayWindow();
         private readonly object _sendLock = new object(), _recvLock = new object();
+        private Epoch _send, _recv, _recvPrevious, _recvNext;
         private ulong _nextPn;
 
         internal SecureChannel(byte[] sendKey, byte[] sendIv, byte[] recvKey, byte[] recvIv, HandshakeMode mode)
         {
-            _sendKey = new KeyParameter(sendKey);
-            _recvKey = new KeyParameter(recvKey);
-            _sendIv = (byte[])sendIv.Clone();
-            _recvIv = (byte[])recvIv.Clone();
+            _send = new Epoch(0, sendKey, sendIv);
+            _recv = new Epoch(0, recvKey, recvIv);
             Mode = mode;
         }
 
@@ -467,21 +546,22 @@ namespace MirageNet.Net
             get { return Verified ? "encrypted, password-verified" : "encrypted, not verified (no password)"; }
         }
 
-        /// <summary>The packet number the next Seal uses.</summary>
+        /// <summary>The packet number (within the current send epoch) the next Seal uses.</summary>
         public ulong NextPacketNumber
         {
             get { lock (_sendLock) return _nextPn; }
             internal set { lock (_sendLock) _nextPn = value; }
         }
 
-        /// <summary>True once every packet number below PacketNumberLimit is used: the connection must close.</summary>
-        public bool Exhausted { get { return NextPacketNumber >= UdpCrypto.PacketNumberLimit; } }
+        /// <summary>The key epochs this side sends and receives in (0 after the handshake), for the tests.</summary>
+        internal uint SendEpoch { get { lock (_sendLock) return _send.Number; } }
+        internal uint ReceiveEpoch { get { lock (_recvLock) return _recv.Number; } }
 
-        private static byte[] Nonce(byte[] iv, ulong pn)
+        private static byte[] Nonce(byte[] iv, ulong field)
         {
             var n = new byte[12];
             Buffer.BlockCopy(iv, 0, n, 0, 4);
-            for (int i = 0; i < 8; i++) n[4 + i] = (byte)(pn >> (56 - 8 * i));
+            for (int i = 0; i < 8; i++) n[4 + i] = (byte)(field >> (56 - 8 * i));
             return n;
         }
 
@@ -491,13 +571,19 @@ namespace MirageNet.Net
             if (header == null || header.Length != 8) throw new ArgumentException("header");
             lock (_sendLock)
             {
-                if (_nextPn >= UdpCrypto.PacketNumberLimit) throw new InvalidOperationException("packet numbers used up; close the connection");
-                ulong pn = _nextPn++;
+                if (_nextPn >= UdpCrypto.RecordsPerKey)
+                {
+                    Epoch next = _send.Next();
+                    _send.Clear();
+                    _send = next;
+                    _nextPn = 0;
+                }
+                ulong field = ((ulong)(byte)_send.Number << 56) | _nextPn++;
                 var rec = new byte[8 + UdpCrypto.PacketNumberLen + len + UdpCrypto.TagLen];
                 Buffer.BlockCopy(header, 0, rec, 0, 8);
-                for (int i = 0; i < 8; i++) rec[8 + i] = (byte)(pn >> (56 - 8 * i));
+                for (int i = 0; i < 8; i++) rec[8 + i] = (byte)(field >> (56 - 8 * i));
                 byte[] aad = UdpCrypto.Slice(rec, 0, 16);
-                _enc.Init(true, new AeadParameters(_sendKey, UdpCrypto.TagLen * 8, Nonce(_sendIv, pn), aad));
+                _enc.Init(true, new AeadParameters(_send.Param, UdpCrypto.TagLen * 8, Nonce(_send.Iv, field), aad));
                 int n = _enc.ProcessBytes(payload, off, len, rec, 16);
                 _enc.DoFinal(rec, 16 + n);
                 return rec;
@@ -506,36 +592,59 @@ namespace MirageNet.Net
 
         /// <summary>
         /// Opens the datagram data[0, len). Returns the payload, or null for anything damaged, replayed, too old or
-        /// not for this direction. The replay window moves only after the tag checked out.
+        /// not for this direction. The replay window moves, and the epoch changes, only after the tag checked out.
         /// </summary>
         public byte[] Open(byte[] data, int len)
         {
             if (data == null || len < 8 + UdpCrypto.RecordOverhead || len > data.Length) return null;
-            ulong pn = 0;
-            for (int i = 0; i < 8; i++) pn = (pn << 8) | data[8 + i];
-            if (pn >= UdpCrypto.PacketNumberLimit) return null;
+            ulong field = 0;
+            for (int i = 0; i < 8; i++) field = (field << 8) | data[8 + i];
+            byte epochByte = (byte)(field >> 56);
+            ulong pn = field & PnMask;
+            if (pn >= UdpCrypto.RecordsPerKey) return null;
             lock (_recvLock)
             {
-                if (!_window.MightAccept(pn)) return null;
-                byte[] aad = UdpCrypto.Slice(data, 0, 16);
-                try
+                if (_recvPrevious != null && !_recv.Window.Young)
                 {
-                    _dec.Init(false, new AeadParameters(_recvKey, UdpCrypto.TagLen * 8, Nonce(_recvIv, pn), aad));
-                    var pt = new byte[len - 16 - UdpCrypto.TagLen];
-                    int n = _dec.ProcessBytes(data, 16, len - 16, pt, 0);
-                    n += _dec.DoFinal(pt, n);
-                    if (n != pt.Length) return null;
-                    _window.Accept(pn);
-                    return pt;
+                    _recvPrevious.Clear(); // the new epoch is a window old: nothing of the previous one is still due
+                    _recvPrevious = null;
                 }
-                catch (InvalidCipherTextException)
-                {
-                    return null;
-                }
-                catch (ArgumentException)
-                {
-                    return null;
-                }
+                if (epochByte == (byte)_recv.Number) return OpenIn(_recv, data, len, field, pn);
+                if (epochByte == (byte)(_recv.Number - 1))
+                    return _recvPrevious != null ? OpenIn(_recvPrevious, data, len, field, pn) : null;
+                if (epochByte != (byte)(_recv.Number + 1)) return null;
+                if (_recvNext == null) _recvNext = _recv.Next();
+                byte[] plain = OpenIn(_recvNext, data, len, field, pn);
+                if (plain == null) return null;
+                if (_recvPrevious != null) _recvPrevious.Clear();
+                _recvPrevious = _recv;
+                _recv = _recvNext;
+                _recvNext = null;
+                return plain;
+            }
+        }
+
+        private byte[] OpenIn(Epoch e, byte[] data, int len, ulong field, ulong pn)
+        {
+            if (!e.Window.MightAccept(pn)) return null;
+            byte[] aad = UdpCrypto.Slice(data, 0, 16);
+            try
+            {
+                _dec.Init(false, new AeadParameters(e.Param, UdpCrypto.TagLen * 8, Nonce(e.Iv, field), aad));
+                var pt = new byte[len - 16 - UdpCrypto.TagLen];
+                int n = _dec.ProcessBytes(data, 16, len - 16, pt, 0);
+                n += _dec.DoFinal(pt, n);
+                if (n != pt.Length) return null;
+                e.Window.Accept(pn);
+                return pt;
+            }
+            catch (InvalidCipherTextException)
+            {
+                return null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
             }
         }
     }
@@ -557,6 +666,9 @@ namespace MirageNet.Net
             if (back >= Size) return false;
             return (_bits & (1UL << (int)back)) == 0;
         }
+
+        /// <summary>True until a packet number of Size or more was accepted (the window is younger than its size).</summary>
+        public bool Young { get { return !_any || _highest < Size; } }
 
         public void Accept(ulong pn)
         {

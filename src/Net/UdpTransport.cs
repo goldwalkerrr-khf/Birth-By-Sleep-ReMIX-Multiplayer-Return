@@ -53,6 +53,7 @@ namespace MirageNet.Net
         private const byte FReliable = 1, FFirst = 2, FLast = 4;
 
         private const int HeaderSize = 8;
+        private const int HelloCookieOffset = HeaderSize + 4 + UdpCrypto.RandLen; // header, nonce, crand
         private const int MaxDatagram = 1400;
         private const int FragmentPayload = 1100;
         public const int MaxUnreliablePayload = MaxDatagram - HeaderSize - 4 - UdpCrypto.RecordOverhead;
@@ -66,16 +67,22 @@ namespace MirageNet.Net
         private const int LongPollGapMs = 100;
         private const int PingIntervalMs = 500;
         private const int SIO_UDP_CONNRESET = -1744830452;
-        // Damping for handshakes, which cost the host up to two 2048-bit exponentiations each. Only a HELLO with a valid
-        // cookie gets this far (the sender receives at its address). At most this many unfinished handshakes per remote
-        // address (over it the HELLO gets no answer; the guest's resend tries again), this many in all (the oldest one
-        // makes room), and this many new ones per second in all. Unfinished handshakes don't count toward MaxConnections.
+        // Damping for handshakes, which cost the host three 256-bit exponentiations in the 2048-bit group each (with a
+        // password; about 13 ms on Mono, docs/PROTOCOL-SECURITY.md section 8). Only a HELLO with a valid cookie gets
+        // this far (the sender receives at its address). At most this many unfinished handshakes per remote address
+        // (over it the HELLO gets no answer; the guest's resend tries again), this many in all (the oldest one makes
+        // room), and new ones within two token buckets: HandshakeRatePerSecond for all addresses (about a fifth of the
+        // network thread at saturation), and HandshakeRatePerAddress per address, so 8 addresses take at most half.
+        // Unfinished handshakes don't count toward MaxConnections.
         private const int MaxPendingPerAddress = 4;
         private const int MaxPendingTotal = 16;
-        private const int MaxHandshakesPerSecond = 32;
-        // While hosting, connectionless datagrams (LAN discovery) and refusals to older builds share one reply budget:
-        // ReplyBurst at once, refilled at ReplyRatePerSecond. Over it they are dropped unanswered.
-        private const double ReplyRatePerSecond = 20, ReplyBurst = 40;
+        internal const double HandshakeRatePerSecond = 8, HandshakeBurst = 8;
+        internal const double HandshakeRatePerAddress = 0.5, HandshakeBurstPerAddress = 4;
+        // While hosting, LAN discovery replies and refusals to older builds each have their own budget (a burst, then a
+        // rate), and each source address its own small share of it. Only a valid query or CONNECT takes from a budget;
+        // over it, the datagram is dropped unanswered.
+        internal const double ReplyRatePerSecond = 20, ReplyBurst = 40;
+        internal const double ReplyRatePerSource = 2, ReplyBurstPerSource = 4;
         private const int MaxReasonBytes = 100;
         private const string OlderBuildRefusal = "different MirageNet build (the host's is newer and encrypted); install the same release";
 
@@ -220,7 +227,8 @@ namespace MirageNet.Net
             public SecureChannel Channel;        // set once connected; every datagram after that goes through it
             public GuestHandshake Guest;         // guest, until connected
             public HostHandshake Host;           // host, until connected
-            public byte[] Hello, Challenge;      // the exact first two datagrams (the transcript), until connected
+            public byte[] Hello, Challenge;      // the first two datagrams (host: the HELLO with its cookie zeroed), until connected
+            public long CookieMs = -1;           // guest: when the cookie in Hello came (-1: none yet)
             public byte[] Proof, Accept;         // kept to resend: the guest's PROOF, the host's ACCEPT
             public bool Announced;               // Connected was raised (guests: from the start), so Disconnected is too
 
@@ -255,10 +263,9 @@ namespace MirageNet.Net
         private bool _pollGapWasLong;
         private string _guestPassword = "";
         private HostCredentials _hostCredentials = HostCredentials.For(null);
-        private long _handshakeWindowMs;
-        private int _handshakesInWindow;
-        private double _replyTokens = ReplyBurst;
-        private long _replyRefillMs;
+        private readonly RateLimit _handshakeLimit = new RateLimit(HandshakeRatePerSecond, HandshakeBurst, HandshakeRatePerAddress, HandshakeBurstPerAddress);
+        private readonly RateLimit _discoveryLimit = new RateLimit(ReplyRatePerSecond, ReplyBurst, ReplyRatePerSource, ReplyBurstPerSource);
+        private readonly RateLimit _refusalLimit = new RateLimit(ReplyRatePerSecond, ReplyBurst, ReplyRatePerSource, ReplyBurstPerSource);
         private byte[] _cookieKey, _previousCookieKey;
         private long _cookieKeyMs;
         private ulong _cookieSlot;
@@ -282,7 +289,10 @@ namespace MirageNet.Net
         /// </summary>
         public Func<IPAddress, string> AdmissionCheck;
 
-        /// <summary>A guest's password proof was wrong (the address, for the lockout). The guest was refused.</summary>
+        /// <summary>
+        /// A guest's password proof failed (the address, for the lockout): a wrong password, or, with a password, a proof
+        /// that isn't one at all. The guest was refused.
+        /// </summary>
         public event Action<IPAddress> WrongPassword;
 
         /// <summary>
@@ -340,7 +350,7 @@ namespace MirageNet.Net
             _socket.Blocking = false;
             LocalPort = ((IPEndPoint)_socket.LocalEndPoint).Port;
             _lastPollMs = Now;
-            _replyRefillMs = _cookieKeyMs = Now;
+            _cookieKeyMs = Now;
             _cookieKey = UdpCrypto.RandomBytes(32);
             _previousCookieKey = UdpCrypto.RandomBytes(32);
         }
@@ -420,9 +430,14 @@ namespace MirageNet.Net
             } while (pos < count);
         }
 
+        /// <summary>
+        /// Sends a connectionless datagram. While hosting these are discovery replies: each takes from the discovery
+        /// budget (all sources, and remote's own share), and over it nothing is sent.
+        /// </summary>
         public void SendUnconnected(IPEndPoint remote, byte[] data, int offset, int count)
         {
             if (count > MaxUnreliablePayload) throw new ArgumentException("unconnected payload too large");
+            if (AcceptIncoming && !_discoveryLimit.Take(remote.Address, Now)) return;
             BeginPacket(TUnconnected, 0, UnconnectedVersion);
             _out.Raw(data, offset, count);
             Flush(remote);
@@ -503,11 +518,6 @@ namespace MirageNet.Net
                     SendHandshake(c.State == ConnState.Connecting ? c.Hello : c.Proof, c);
                     continue;
                 }
-                if (c.Channel.Exhausted)
-                {
-                    Remove(c, "the connection used up its packet numbers; join again");
-                    continue;
-                }
                 if (now - c.LastRecvMs > IdleTimeoutMs)
                 {
                     Remove(c, "connection timed out");
@@ -555,15 +565,16 @@ namespace MirageNet.Net
             return v;
         }
 
-        /// <summary>Takes one token of the reply budget (see ReplyRatePerSecond); false when it is used up.</summary>
-        private bool TakeReplyToken()
+        /// <summary>
+        /// The HELLO as both sides put it in the transcript: the exact datagram with its cookie field zeroed. The cookie
+        /// only shows that the guest receives at its address; a guest may get a new one while the host already answered
+        /// an earlier copy, so it can't be part of what both sides must agree on. Every other byte is.
+        /// </summary>
+        internal static byte[] TranscriptHello(byte[] hello)
         {
-            long now = Now;
-            _replyTokens = Math.Min(ReplyBurst, _replyTokens + (now - _replyRefillMs) * ReplyRatePerSecond / 1000.0);
-            _replyRefillMs = now;
-            if (_replyTokens < 1) return false;
-            _replyTokens -= 1;
-            return true;
+            var t = (byte[])hello.Clone();
+            Array.Clear(t, HelloCookieOffset, CookieLen);
+            return t;
         }
 
         /// <summary>A reason from the network, for the UI and the log: at most MaxReasonBytes, no control characters.</summary>
@@ -625,7 +636,7 @@ namespace MirageNet.Net
         /// <summary>Sends the packet in _out as one of connection c's records (sealed with its channel).</summary>
         private void Flush(Conn c)
         {
-            if (c.Channel == null || c.Channel.Exhausted) return; // Poll closes an exhausted connection
+            if (c.Channel == null) return;
             Emit(_out.Buffer, _out.Length, c.Remote, c.Channel);
         }
 
@@ -790,13 +801,15 @@ namespace MirageNet.Net
             {
                 if (type == TUnconnected)
                 {
-                    if (AcceptIncoming && !TakeReplyToken()) return; // hosting: discovery answers share the reply budget
+                    // The handler parses it; only a reply (SendUnconnected) takes from the discovery budget.
                     var h = UnconnectedReceived;
                     if (h != null) h(from, _recvBuffer, HeaderSize, length - HeaderSize);
                 }
-                else if (type == THello && length >= HeaderSize + 4 && AcceptIncoming && TakeReplyToken())
+                else if (type == THello && AcceptIncoming && length == HeaderSize + 4 && connId == 0)
                 {
-                    RefuseOlderBuild(from, r.U32()); // an unencrypted build's CONNECT
+                    // An unencrypted build's CONNECT: exactly a header with connection id 0 and a nonzero nonce.
+                    uint nonce = r.U32();
+                    if (nonce != 0 && _refusalLimit.Take(from.Address, Now)) RefuseOlderBuild(from, nonce);
                 }
                 return;
             }
@@ -809,7 +822,7 @@ namespace MirageNet.Net
                     if (length < MinHelloLength || !AcceptIncoming) return; // see MinHelloLength: no answer, so no amplification
                     uint nonce = r.U32();
                     RotateCookieKeys();
-                    if (!CookieValid(from, nonce, _recvBuffer, HeaderSize + 4 + UdpCrypto.RandLen))
+                    if (!CookieValid(from, nonce, _recvBuffer, HelloCookieOffset))
                     {
                         // Stateless: nothing is stored, looked up or computed beyond the HMAC until the cookie comes back.
                         BeginPacket(TCookie, 0);
@@ -817,7 +830,7 @@ namespace MirageNet.Net
                         Flush(from);
                         return;
                     }
-                    HandleHello(from, nonce, Copy(_recvBuffer, HeaderSize + 4, UdpCrypto.RandLen), Copy(_recvBuffer, 0, length));
+                    HandleHello(from, nonce, Copy(_recvBuffer, HeaderSize + 4, UdpCrypto.RandLen), TranscriptHello(Copy(_recvBuffer, 0, length)));
                     return;
                 }
                 case TCookie:
@@ -826,8 +839,13 @@ namespace MirageNet.Net
                     if (length != HeaderSize + 4 + CookieLen) return;
                     Conn pending = FindGuestHandshake(from, nonce);
                     if (pending == null || pending.State != ConnState.Connecting) return;
-                    // Unauthenticated, like the first HELLO: a wrong cookie only earns another COOKIE from the host.
+                    // Unauthenticated, like the first HELLO: a wrong cookie only earns another COOKIE from the host. A guest
+                    // keeps the cookie it has while that can't have expired yet (a cookie lives at least CookieRotateMs);
+                    // a second COOKIE then answers an older copy of the HELLO. The transcript doesn't depend on it.
+                    long now = Now;
+                    if (pending.CookieMs >= 0 && now - pending.CookieMs < CookieRotateMs) return;
                     pending.Hello = BuildHello(pending, Copy(_recvBuffer, HeaderSize + 4, CookieLen));
+                    pending.CookieMs = now;
                     SendHandshake(pending.Hello, pending);
                     return;
                 }
@@ -978,13 +996,7 @@ namespace MirageNet.Net
             }
             if (pendingHere >= MaxPendingPerAddress) return;
             long now = Now;
-            if (now - _handshakeWindowMs >= 1000)
-            {
-                _handshakeWindowMs = now;
-                _handshakesInWindow = 0;
-            }
-            if (_handshakesInWindow >= MaxHandshakesPerSecond) return;
-            _handshakesInWindow++;
+            if (!_handshakeLimit.Take(from.Address, now)) return; // over budget: no answer; the guest's resend tries again
             if (pendingAll >= MaxPendingTotal) Remove(oldest, "handshake displaced"); // never announced: nobody is told
 
             var c = new Conn
@@ -1013,7 +1025,7 @@ namespace MirageNet.Net
             Conn c = FindGuestHandshake(from, nonce);
             if (c == null || c.State != ConnState.Connecting) return; // a repeat: our PROOF is already on its way
             byte[] proof;
-            string error = c.Guest.OnChallenge(c.Hello, challenge, challenge, offset, count, out proof);
+            string error = c.Guest.OnChallenge(TranscriptHello(c.Hello), challenge, challenge, offset, count, out proof);
             if (error != null)
             {
                 Remove(c, error);
@@ -1053,16 +1065,14 @@ namespace MirageNet.Net
             if (result != ProofResult.Ok)
             {
                 Remove(c, "handshake failed");
-                if (result == ProofResult.WrongPassword)
+                // With a password, a proof that isn't one (wrong length, A = 0 mod N) counts toward the lockout like a
+                // wrong one: either way the host paid for the exponentiations, and only the address's owner can send it.
+                if (result == ProofResult.WrongPassword || c.Host.Mode == HandshakeMode.Password)
                 {
                     var wp = WrongPassword;
                     if (wp != null) wp(from.Address);
-                    Refuse(from, nonce, "wrong session password");
                 }
-                else
-                {
-                    Refuse(from, nonce, "the handshake failed (damaged or changed on the way)");
-                }
+                Refuse(from, nonce, result == ProofResult.WrongPassword ? "wrong session password" : "the handshake failed (damaged or changed on the way)");
                 return;
             }
             if (ConnectedCount() >= MaxConnections)

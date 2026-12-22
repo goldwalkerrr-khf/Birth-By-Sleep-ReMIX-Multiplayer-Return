@@ -71,12 +71,17 @@ must update.
   takes no connection slot until the sender returns a cookie that proves it receives at its address. Unfinished
   handshakes don't count toward the connection limit. Connection ids and nonces come from the OS random generator.
   A first datagram must be padded to 320 bytes, every handshake reply is smaller than what it answers, and the two
-  larger replies (to older builds, and to LAN discovery) share a budget of 20 a second, so the host can't be used to
-  amplify traffic.
-- Records per connection and direction are limited to 2^24 (a long session reconnects after about two days), and
-  reasons received from the network are cut to 100 characters without control characters.
-- An independent review of the protocol found the design sound and six availability and packaging issues, all
-  fixed with regression tests; the list is in
+  larger replies (to older builds, and to LAN discovery) each have a budget of 20 a second, 2 per source address,
+  taken only by a valid request, so the host can't be used to amplify traffic and junk can't silence it.
+- Handshake work is limited to 8 new handshakes a second, 0.5 a second per address (burst 4); in a password session
+  a malformed proof counts toward the lockout like a wrong one. SRP's private values are 256 bits (RFC 5054's
+  minimum), which makes a password handshake about five times cheaper for the host.
+- A slow join no longer fails with "wrong session password" when the host's cookie key changes during it: the
+  cookie is left out of the handshake transcript.
+- Long sessions never have to reconnect: each direction moves to a new key every 2^24 records. Reasons received from
+  the network are cut to 100 characters without control characters.
+- Two independent reviews of the protocol found the design sound and reported availability, packaging and test
+  issues, all fixed with regression tests; the list is in
   [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md#11-review-findings-and-fixes).
 - `MirageNet.ini` still stores the password in plain text.
 

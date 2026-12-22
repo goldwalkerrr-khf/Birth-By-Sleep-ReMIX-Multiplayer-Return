@@ -61,6 +61,20 @@ internal static class NetTests
         Add("Hardening: exactly five wrong passwords per window, even with handshakes held open", HardeningTests.LockoutExactlyFive);
         Add("Hardening: a REFUSE reason is capped and loses control characters", HardeningTests.RefuseReasonSanitised);
         Add("Hardening: the record limit per direction is conservative", HardeningTests.RecordLimitConservative);
+        Add("Hardening 2: a cookie key rotation during a slow join still lets the right password in", Hardening2Tests.CookieRotationPassword);
+        Add("Hardening 2: a cookie key rotation during a slow join still connects without a password", Hardening2Tests.CookieRotationNoPassword);
+        Add("Hardening 2: a HELLO changed on the path (crand, padding, connection id) fails the handshake", Hardening2Tests.HelloFieldsStayInTranscript);
+        Add("Hardening 2: a guest keeps its first cookie until it may have expired", Hardening2Tests.GuestKeepsFirstCookie);
+        Add("Hardening 2: malformed proofs count toward the password lockout", Hardening2Tests.MalformedProofsCounted);
+        Add("Hardening 2: one address gets at most its own handshake rate", Hardening2Tests.OneAddressHandshakeRate);
+        Add("Hardening 2: unfinished handshakes from 8 addresses stay within their rates; a guest still joins", Hardening2Tests.PendingChurnBounded);
+        Add("Hardening 2: SRP private values are 256 bits (prints the handshake cost)", Hardening2Tests.SrpExponentsAre256Bits);
+        Add("Hardening 2: junk and one flooding source don't drain the LAN discovery replies", Hardening2Tests.JunkDoesNotDrainDiscovery);
+        Add("Hardening 2: old-build refusals have their own budget, taken only by a valid CONNECT", Hardening2Tests.RefusalBudgetSeparate);
+        Add("Hardening 2: the lockout table is swept on schedule and stays bounded (scripted clock)", Hardening2Tests.LockoutSweptOnSchedule);
+        Add("Hardening 2: no System.Random in the sources except the test loss filter", Hardening2Tests.NoSystemRandomInSources);
+        Add("Hardening 2: key epochs replace the record limit (50 and 100 records per key)", Hardening2Tests.KeyEpochsLowLimit);
+        Add("Hardening 2: a connection runs through dozens of key epochs without a drop", Hardening2Tests.KeyEpochsEndToEnd);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
@@ -134,7 +148,7 @@ internal static class NetTests
         Add("UdpCrypto: no-password handshake is encrypted, not verified", UdpCryptoTests.NoPasswordHandshake);
         Add("UdpCrypto: proofs and keys are bound to the transcript", UdpCryptoTests.TranscriptBinding);
         Add("UdpCrypto: replayed, reflected and changed records are dropped", UdpCryptoTests.RecordTamperAndReplay);
-        Add("UdpCrypto: record nonces, packet numbers and the record limit", UdpCryptoTests.RecordNonces);
+        Add("UdpCrypto: record nonces, packet numbers and the key epoch at the limit", UdpCryptoTests.RecordNonces);
         Add("UdpCrypto: replay window rules", UdpCryptoTests.ReplayWindowRules);
         Add("UdpCrypto: constant-time compare, OS random, transcript framing", UdpCryptoTests.Helpers);
 

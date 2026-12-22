@@ -78,25 +78,32 @@ internal static class HardeningTests
 
     /// <summary>
     /// What a guest at s's own address gets for a HELLO with this nonce: it answers a COOKIE by repeating the HELLO
-    /// with the cookie (a build without cookies answers the first HELLO directly). Returns the CHALLENGE or REFUSE.
+    /// with the cookie, every 250 ms until the host answers, as a guest does (the host may be over a rate budget for a
+    /// while; a build without cookies answers the first HELLO directly). Returns the CHALLENGE or REFUSE.
     /// </summary>
     private static byte[] Handshake(Socket s, IPEndPoint host, uint nonce, Action pump)
     {
         s.SendTo(Hello(nonce, null), host);
-        byte[] reply = ReceiveFor(s, nonce, pump);
+        byte[] reply = ReceiveFor(s, nonce, pump, 2000);
         byte[] cookie = CookieOf(reply);
         if (cookie == null) return reply;
-        s.SendTo(Hello(nonce, cookie), host);
-        return ReceiveFor(s, nonce, pump);
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 5000)
+        {
+            s.SendTo(Hello(nonce, cookie), host);
+            reply = ReceiveFor(s, nonce, pump, 250);
+            if (reply != null) return reply;
+        }
+        return null;
     }
 
     /// <summary>The next answer for this nonce; answers to earlier HELLOs still queued on s are skipped.</summary>
-    private static byte[] ReceiveFor(Socket s, uint nonce, Action pump)
+    private static byte[] ReceiveFor(Socket s, uint nonce, Action pump, int timeoutMs)
     {
         var sw = Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < 2000)
+        while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            byte[] r = Receive(s, 2000 - (int)sw.ElapsedMilliseconds, pump);
+            byte[] r = Receive(s, timeoutMs - (int)sw.ElapsedMilliseconds, pump);
             if (r == null) return null;
             if (r.Length >= 12 && BitConverter.ToUInt32(r, 8) == nonce) return r;
         }
@@ -267,7 +274,7 @@ internal static class HardeningTests
             uint seen = BitConverter.ToUInt32(challenge, 12);
             int now = Environment.TickCount, found = int.MinValue;
             var four = new byte[4];
-            for (int s = now; s >= now - 600000; s--)
+            for (int s = now; s >= now - 20000; s--) // the transport was made moments ago
             {
                 new Random(s).NextBytes(four);
                 if (BitConverter.ToUInt32(four, 0) == seen) { found = s; break; }
@@ -520,6 +527,7 @@ internal static class HardeningTests
     {
         var req = new byte[12];
         req[0] = (byte)'M'; req[1] = (byte)'N'; req[2] = 1; req[3] = 1;
+        req[8] = 0x2A; // an old build's CONNECT: connection id 0, a nonzero nonce
         return req;
     }
 
