@@ -39,6 +39,12 @@ namespace MirageNet.Net
         /// <summary>Session slots run 0..5 (<see cref="Session.MaxSlots"/>).</summary>
         public const int MaxSessionSlots = 6;
 
+        /// <summary>The longest match message: a Start with <see cref="MaxMembers"/> members (17 bytes).</summary>
+        public const int MaxMessageBytes = 3 + SettingsBytes + 2 * MaxMembers;
+
+        /// <summary>settings[0] of an arena match, the only type recruited between players (terminal state 0xB).</summary>
+        public const byte ArenaType = 1;
+
         public sealed class Message
         {
             public byte Kind;
@@ -134,6 +140,30 @@ namespace MirageNet.Net
             }
             message = m;
             return true;
+        }
+
+        /// <summary>
+        /// True if <paramref name="settings"/> are ones a recruiter sends (MatchNet.BeginRecruiting): an arena match
+        /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3).
+        /// The other bytes (options, the match index at +5 and the rest) are the terminal's own, copied unchanged;
+        /// docs/RE-NOTES.md gives no range for them, so any value a terminal can write is passed on.
+        /// </summary>
+        public static bool ValidSettings(byte[] settings)
+        {
+            if (settings == null || settings.Length != SettingsBytes) return false;
+            return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers;
+        }
+
+        /// <summary>
+        /// True if a joiner may start with <paramref name="start"/>: its settings are valid and equal to the ones it
+        /// was accepted with (<paramref name="accepted"/>), and it lists no more members than they allow.
+        /// </summary>
+        public static bool ValidStart(Message start, byte[] accepted)
+        {
+            if (start == null || start.Kind != Start || !ValidSettings(start.Settings) || accepted == null) return false;
+            for (int i = 0; i < SettingsBytes; i++)
+                if (i >= accepted.Length || start.Settings[i] != accepted[i]) return false;
+            return start.MemberSlots != null && start.MemberSlots.Length <= start.Settings[4];
         }
 
         public static string KindName(byte kind)

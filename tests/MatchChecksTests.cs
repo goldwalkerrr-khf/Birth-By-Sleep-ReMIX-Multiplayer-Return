@@ -1,0 +1,119 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using MirageNet.Game;
+using MirageNet.Net;
+
+/// <summary>
+/// Arena match data from other players is checked against what a recruiter or a player's own writer can produce
+/// before it reaches the game's memory: match settings, match buffers and the host block, the match message queue,
+/// the in-game banners, and the text shown in the game's windows. New checks are called through reflection, so these
+/// tests also build against the code before them (and fail there).
+/// </summary>
+internal static class MatchChecksTests
+{
+    private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static object Call(Type type, string name, params object[] args)
+    {
+        var types = new Type[args.Length];
+        for (int i = 0; i < args.Length; i++) types[i] = args[i] == null ? typeof(byte[]) : args[i].GetType();
+        MethodInfo m = null;
+        foreach (MethodInfo c in type.GetMethods(Any))
+        {
+            if (c.Name != name || c.GetParameters().Length != args.Length) continue;
+            m = c;
+            break;
+        }
+        Check(m != null, type.Name + "." + name + " (" + args.Length + " arguments) is missing");
+        try { return m.Invoke(null, args); }
+        catch (TargetInvocationException ex) { throw ex.InnerException; }
+    }
+
+    private static bool ValidSettings(byte[] s) { return (bool)Call(typeof(MatchWire), "ValidSettings", s); }
+
+    private static readonly byte[] Settings = { 1, 1, 1, 0, 3, 7, 0, 0 };
+
+    private static byte[] With(byte[] s, int index, byte value)
+    {
+        var r = (byte[])s.Clone();
+        r[index] = value;
+        return r;
+    }
+
+    public static void SettingsAreThoseARecruiterSends()
+    {
+        Check(ValidSettings(Settings), "a recruiter's settings (arena, 3 players)");
+        Check(ValidSettings(With(Settings, 4, 2)), "2 players");
+        Check(!ValidSettings(With(Settings, 0, 0)), "type 0 (only arena matches are recruited)");
+        Check(!ValidSettings(With(Settings, 0, 2)), "type 2");
+        Check(!ValidSettings(With(Settings, 4, 1)), "1 player (the recruiter raises it to 3)");
+        Check(!ValidSettings(With(Settings, 4, 4)), "4 players (the arena reads 3)");
+        Check(!ValidSettings(With(Settings, 4, 255)), "255 players");
+        Check(!ValidSettings(new byte[7]), "7 bytes");
+        Check(!ValidSettings(null), "none");
+
+        // A joiner starts only with the settings it was accepted with, and no more members than they allow.
+        MatchWire.Message start;
+        Check(MatchWire.TryRead(MatchWire.StartMessage(Settings, new byte[] { 0, 2, 4 }, new byte[] { 0, 1, 2 }), out start), "start");
+        Check((bool)Call(typeof(MatchWire), "ValidStart", start, Settings), "the accepted settings");
+        Check(!(bool)Call(typeof(MatchWire), "ValidStart", start, With(Settings, 5, 8)), "another match index than accepted");
+        byte[] two = With(Settings, 4, 2);
+        Check(MatchWire.TryRead(MatchWire.StartMessage(two, new byte[] { 0, 2, 4 }, new byte[] { 0, 1, 2 }), out start), "start for 2");
+        Check(!(bool)Call(typeof(MatchWire), "ValidStart", start, two), "3 members in a 2-player match");
+        Check(MatchWire.TryRead(MatchWire.StartMessage(two, new byte[] { 0, 2 }, new byte[] { 0, 1 }), out start), "start for 2 with 2");
+        Check((bool)Call(typeof(MatchWire), "ValidStart", start, two), "2 members in a 2-player match");
+        Check(!(bool)Call(typeof(MatchWire), "ValidStart", start, null), "no accepted settings");
+        byte[] bad = With(Settings, 0, 3);
+        Check(MatchWire.TryRead(MatchWire.StartMessage(bad, new byte[] { 0, 2 }, new byte[] { 0, 1 }), out start), "start of type 3");
+        Check(!(bool)Call(typeof(MatchWire), "ValidStart", start, bad), "settings outside the range even when equal");
+    }
+
+    private static byte[] MatchBuffer(byte payload)
+    {
+        var b = new byte[NetLib.SlotBytes];
+        b[0x01] = payload;
+        b[0x9A] = 1;
+        b[0x9B] = 5;
+        b[0x44] = 2; // host block: the host's phase
+        return b;
+    }
+
+    private static IEnumerable Inbox()
+    {
+        FieldInfo f = typeof(MatchNet).GetField("Inbox", Any);
+        Check(f != null, "MatchNet.Inbox is missing");
+        return (IEnumerable)f.GetValue(null);
+    }
+
+    private static int Queued()
+    {
+        int n = 0;
+        foreach (object o in Inbox()) n++;
+        return n;
+    }
+
+    private static void Drain()
+    {
+        object q = Inbox();
+        MethodInfo take = q.GetType().GetMethod("TryDequeue");
+        var args = new object[1];
+        while ((bool)take.Invoke(q, args)) { }
+    }
+
+    private static bool Banner(IDictionary<byte, long> shown, byte slot, long now)
+    {
+        return (bool)Call(typeof(MatchRules), "BannerAllowed", shown, slot, now);
+    }
+
+    private static bool RecruitTaken(IDictionary<byte, long> ended, byte slot, long now)
+    {
+        return (bool)Call(typeof(MatchRules), "RecruitAllowed", ended, slot, now);
+    }
+}

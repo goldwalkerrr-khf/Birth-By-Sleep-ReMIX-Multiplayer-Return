@@ -114,6 +114,7 @@ internal static class NetTests
         Add("Arena match: the match goes on through the map change and ends back in the lobby", MatchTests.MatchSurvivesTheMapChange);
         Add("Arena match: the input lock is released only when nothing else would", MatchTests.InputLockIsReleasedOnlyWhenNothingElseWould);
         Add("Lobby: another character waits for its model", MatchTests.OtherCharactersWaitForTheirModel);
+        Add("Arena match settings are checked against the values a recruiter can send", MatchChecksTests.SettingsAreThoseARecruiterSends);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
         Add("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Add("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);

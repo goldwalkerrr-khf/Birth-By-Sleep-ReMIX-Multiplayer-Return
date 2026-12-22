@@ -49,7 +49,7 @@ namespace MirageNet.Game
             ConnMembersSet = 0x18, ConnRecruiting = 0x1A, ConnMatch = 0x1B;
         private const uint FlagRecruiter = 0x08, FlagInGroup = 0x10, FlagInCircle = 0x20, FlagMembersSet = 0x40;
 
-        private const int ArenaType = 1;            // settings[0] of an arena match (terminal state 0xB)
+        private const int ArenaType = MatchWire.ArenaType; // settings[0] of an arena match (terminal state 0xB)
         private const int ArenaPlayers = 3;         // settings[4] online (the terminal writes 1 while the lobby's online bit is clear)
 
         private const int JoinTimeoutMs = 10000;
@@ -1120,6 +1120,11 @@ namespace MirageNet.Game
                 }
                 byte from = e.Key;
                 if (from == view.LocalSlot) continue;
+                if (m.Settings != null && m.Kind != MatchWire.Start && !MatchWire.ValidSettings(m.Settings))
+                {
+                    Log.Info("MatchNet: dropped a " + MatchWire.KindName(m.Kind) + " from session slot " + from + " with settings a recruiter does not send");
+                    continue;
+                }
                 switch (m.Kind)
                 {
                     case MatchWire.Recruit: Recruiting[from] = m.Settings; break;
@@ -1146,7 +1151,13 @@ namespace MirageNet.Game
                         }
                         break;
                     case MatchWire.Start:
-                        if (_phase == Phase.Joined && from == _recruiter) StartAsJoiner(lobby, view, m);
+                        if (_phase != Phase.Joined || from != _recruiter) break;
+                        if (!MatchWire.ValidStart(m, _settings))
+                        {
+                            Log.Info("MatchNet: dropped a start whose settings differ from the accepted ones or allow fewer members");
+                            break;
+                        }
+                        StartAsJoiner(lobby, view, m);
                         break;
                 }
             }
