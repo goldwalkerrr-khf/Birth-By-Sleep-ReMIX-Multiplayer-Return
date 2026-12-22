@@ -34,7 +34,8 @@ OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWA
 "Insaniquarium - Remastered Mod by undecuple", <https://github.com/undecuple/insaniquarium-remastered>, MIT.
 Adapted here: the word filter (`src/Net/WordFilter.cs`, `src/Net/WordList.cs`, from `mods/coop/wordfilter.h` and
 `wordfilter.cpp`) and its tests (`tests/WordFilterTests.cs`, from `hosttests/wordfilter_test.cpp`).
-Also adapted: the compatibility check for listed sessions (`src/Net/SessionCompat.cs`, from `mods/coop/coop.cpp`).
+Also adapted: the compatibility check for listed sessions (`src/Net/SessionCompat.cs`, from `mods/coop/coop.cpp`),
+and the settings file update (`Settings.Update` in `src/Core/Settings.cs`, from `core/core.cpp` `UpdateSettings`).
 
 ```
 MIT License
