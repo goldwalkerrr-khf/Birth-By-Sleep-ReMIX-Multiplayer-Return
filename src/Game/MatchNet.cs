@@ -62,7 +62,10 @@ namespace MirageNet.Game
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr GimmickFn(int id);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ScriptMessageFn(long id, IntPtr text, byte value);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ShowMessageFn(IntPtr lobby, byte one, uint message, int zero, float delay);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int CircleFn(IntPtr lobby);
 
+        private static CircleFn _enterCircle;      // sub_14034F8F0: the centre circle's "enter" reaction (match states 1, 2, 4)
+        private static CircleFn _circleCallback;   // kept alive for the patched reaction call
         private static LobbyFn _startMatch;        // sub_14034EF90 (PSP 0x08A3ACA0): start from the lobby (state 5 online)
         private static JoinFn _joinMatch;          // sub_14034DD90 (PSP 0x08A3ABD0): join a recruiter (state 3)
         private static PlayerFn _unfreeze;         // sub_1402527A0: release the player from the waiting pose (state 0x1C)
@@ -87,7 +90,11 @@ namespace MirageNet.Game
         /// <summary>True while this player could join one (online lobby, nothing else going on).</summary>
         public static volatile bool CanJoin;
         public static volatile string Status = "";
-        private static int _joinRequest = -1; // session slot chosen in Mirage Link (-1 none)
+        private static int _joinRequest = -1; // session slot chosen in Mirage Link or in-game (-1 none)
+        private static bool _joinFromCircle;   // the request came from the circle: enter it once accepted
+        private static int _offered = -1;      // recruiter whose match the lit circle offers (-1 none)
+        private static bool _litForOffer;      // MatchNet lit the circle for that offer
+        private static bool _enterOnAccept;    // the current join came from the circle
 
         // ---- state (game thread)
         private static Phase _phase = Phase.Idle;
@@ -129,7 +136,42 @@ namespace MirageNet.Game
             // first match frame would crash. Skip it: each player keeps their own prizes. In single player the flag
             // is never set, so nothing changes there.
             CodePatch.Replace("prize network sync (arena matches)", 0x1D0819, Hex("E8 A2 CE FD FF"), Hex("31 C0 90 90 90"));
+
+            // The centre circle's reaction (player reaction dispatch, 0x140251E0F) calls sub_14034F8F0, which refuses
+            // anyone not in a match. Route it through CircleReaction: unchanged in a match, and an offer to join when
+            // another player is recruiting (the PSP did this from the terminal's "join" list, which the PC dropped).
+            _enterCircle = Bind<CircleFn>(0x34F8F0, "40 53 48 83 EC 20 48 8B D9 BA FC FF 00 00 0F B7");
+            _circleCallback = CircleReaction;
+            long callback = Marshal.GetFunctionPointerForDelegate(_circleCallback).ToInt64();
+            CodePatch.Install("lobby circle reaction (join a match)", 0x251E0F, Hex("E8 DC DA 0F 00"), cave =>
+            {
+                var b = new List<byte>();
+                b.AddRange(Hex("48 B8")); b.AddRange(BitConverter.GetBytes(callback)); // mov rax, CircleReaction (rcx = lobby)
+                b.AddRange(Hex("FF D0"));                                              // call rax (rsp aligned, home space in the frame)
+                return b.ToArray();                                                    // -> back to "jmp; test eax, eax"
+            });
             Installed = true;
+        }
+
+        /// <summary>
+        /// The patched centre-circle reaction (game thread, inside the player's update). In a match (states 1, 2, 4) it
+        /// is the game's own; otherwise, while another player recruits, it asks in the game's message box whether to
+        /// join. Returns what the game's reaction code expects: non-zero when the player entered the circle.
+        /// </summary>
+        private static int CircleReaction(IntPtr lobby)
+        {
+            try
+            {
+                if (lobby == IntPtr.Zero) return 0;
+                int match = Match(lobby);
+                if (match == 1 || match == 2 || match == 4) return _enterCircle(lobby);
+                if (match == 0 && _phase == Phase.Idle && _offered >= 0) OfferJoin((byte)_offered);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("MatchNet: circle reaction failed", ex);
+            }
+            return 0;
         }
 
         // =============================================================== network thread
@@ -158,6 +200,7 @@ namespace MirageNet.Game
         {
             if (!Installed) return;
             NetView view = NetService.View;
+            GameUi.Tick();
             DropGoneRecruiters(view);
             ProcessInbox(view, lobby);
 
@@ -170,11 +213,78 @@ namespace MirageNet.Game
                 case Phase.Starting:
                 case Phase.Launched: TickMatch(g, view); break;
             }
+            CanJoin = _phase == Phase.Idle && lobby != IntPtr.Zero && onlineState == 7 && Match(lobby) == 0 && MenuIdle(lobby) &&
+                      NetLib.ConnState == ConnLobby && view.InSession;
             int join = System.Threading.Interlocked.Exchange(ref _joinRequest, -1);
             if (join >= 0) TryJoin(lobby, onlineState, view, (byte)join);
-            CanJoin = _phase == Phase.Idle && lobby != IntPtr.Zero && onlineState == 7 && Match(lobby) == 0 && Menu(lobby) == 0 &&
-                      NetLib.ConnState == ConnLobby && view.InSession;
+            UpdateOffer(lobby, view);
             PublishRecruitments(view);
+        }
+
+        /// <summary>
+        /// The lobby's menu machine (+0x6E) idles at 6 once the lobby has settled in, and at 0 after a transporter
+        /// (sub_14034D030: 0 -> 2 -> 4 -> 5 -> 6 on arrival, 6 -> 7..10 -> 0 for a transporter).
+        /// </summary>
+        private static bool MenuIdle(IntPtr lobby)
+        {
+            int m = Menu(lobby);
+            return m == 0 || m == 6;
+        }
+
+        // ---------------------------------------------------------------- the in-game offer to join
+
+        /// <summary>
+        /// While another player recruits and this one stands idle in the online lobby: light this player's centre
+        /// circle (the same lighting the recruiter's game uses) and say who is recruiting in the game's info banner.
+        /// Stepping into the circle then asks whether to join (<see cref="CircleReaction"/>). When the offer goes away
+        /// the circle goes dark again, unless the game lit it for a match of this player's own.
+        /// </summary>
+        private static void UpdateOffer(IntPtr lobby, NetView view)
+        {
+            if (_announced >= 0 && !Recruiting.ContainsKey((byte)_announced)) _announced = -1;
+            if (_refusedBy >= 0 && !Recruiting.ContainsKey((byte)_refusedBy)) _refusedBy = -1;
+            int pick = -1;
+            if (CanJoin)
+            {
+                foreach (byte slot in Recruiting.Keys)
+                {
+                    if (slot == view.LocalSlot || slot == _refusedBy || FindMember(view, slot) == null) continue;
+                    if (pick < 0 || slot < pick) pick = slot;
+                }
+            }
+            if (pick == _offered) return;
+            if (_offered >= 0 && _litForOffer && lobby != IntPtr.Zero && Match(lobby) == 0) DarkenCentre(lobby);
+            _litForOffer = false;
+            _offered = pick;
+            if (pick < 0) return;
+            LightCentre(lobby);
+            _litForOffer = true;
+            if (_announced == pick) return; // said once per recruitment, not again after a "No" or a failed join
+            _announced = pick;
+            GameUi.Info(NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle to join.");
+            Log.Info("MatchNet: offering session slot " + pick + "'s match at the centre circle");
+        }
+
+        private static int _announced = -1;  // recruiter whose match the banner announced
+        private static int _refusedBy = -1;  // recruiter that turned this player down (full): not offered again
+
+        /// <summary>The circle's reaction while an offer stands: the game's Yes/No box, then the join.</summary>
+        private static void OfferJoin(byte recruiter)
+        {
+            if (GameUi.Asking) return;
+            string name = NameOf(NetService.View, recruiter);
+            GameUi.Ask("Join " + name + "'s arena match?", yes =>
+            {
+                if (!yes) return;
+                _joinFromCircle = true;
+                RequestJoin(recruiter);
+            });
+        }
+
+        private static string NameOf(NetView view, byte slot)
+        {
+            Member m = FindMember(view, slot);
+            return GameUi.Name(m == null ? null : m.Name);
         }
 
         // ---------------------------------------------------------------- idle / recruiter
@@ -210,8 +320,9 @@ namespace MirageNet.Game
             NetLib.Flags = (NetLib.Flags & ~FlagInCircle) | FlagRecruiter | FlagInGroup;
             Broadcast(MatchWire.RecruitMessage(settings));
             _nextRecruitMs = Clock.ElapsedMilliseconds + RecruitRepeatMs;
-            Status = "Recruiting: others can join from Mirage Link. Step into the circle and confirm to start.";
+            Status = "Recruiting: others join at their centre circle. Step into the circle and confirm to start.";
             Log.Info("MatchNet: recruiting for arena match index " + settings[5] + " (" + Hexes(settings) + ") -> " + NetLib.Describe());
+            GameUi.Info("Other players can now join your match at the centre circle.\nStep in yourself and confirm when everyone is there.");
         }
 
         private static void TickRecruiting(IntPtr lobby, int onlineState, NetView view)
@@ -311,16 +422,20 @@ namespace MirageNet.Game
             {
                 Log.Info("MatchNet: join request ignored (phase " + _phase + ", online state " + onlineState + ")");
                 Notice("Can't join right now: stand in the online lobby with nothing else open.");
+                _joinFromCircle = false;
                 return;
             }
             int net = LobbyNet.NetSlotOf(recruiter);
             if (_joinMatch(lobby, net < 0 ? 0 : net) == 0) // needs library state 0x0C; sets match state 3 and the waiting pose
             {
                 Log.Info("MatchNet: the lobby refused to join (" + NetLib.Describe() + ")");
+                _joinFromCircle = false;
                 return;
             }
             _recruiter = recruiter;
             _reportedCircle = false;
+            _enterOnAccept = _joinFromCircle;
+            _joinFromCircle = false;
             NetLib.ConnState = ConnJoining; // PSP: target selected, waiting to be accepted
             Send(recruiter, MatchWire.Simple(MatchWire.Join));
             SetPhase(Phase.Joining);
@@ -354,11 +469,21 @@ namespace MirageNet.Game
             SetPhase(Phase.Joined);
             Status = "Joined: step into the circle and wait for the recruiter to start.";
             Log.Info("MatchNet: accepted for arena match index " + settings[5] + " -> " + NetLib.Describe());
+            string name = NameOf(NetService.View, _recruiter);
+            if (_enterOnAccept && _enterCircle(lobby) != 0)
+            {
+                // the player answered Yes standing in the circle: they are in it now, as after the circle's reaction
+                Log.Info("MatchNet: entered the centre circle after joining");
+                GameUi.Info("You joined " + name + "'s match.\nWait in the circle for " + name + " to start it.");
+            }
+            else GameUi.Info("You joined " + name + "'s match.\nStep into the centre circle and wait for the start.");
+            _enterOnAccept = false;
         }
 
         private static void FailJoin(IntPtr lobby, string why, bool tellRecruiter)
         {
             Log.Info("MatchNet: join failed (" + why + ")");
+            _enterOnAccept = false;
             if (tellRecruiter) Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
             RestoreLibraryLobby();
             if (lobby != IntPtr.Zero && Match(lobby) == 3)
@@ -640,7 +765,10 @@ namespace MirageNet.Game
                         break;
                     case MatchWire.Deny:
                         if (_phase == Phase.Joining && from == _recruiter)
+                        {
+                            _refusedBy = from;
                             FailJoin(lobby, m.Value == MatchWire.DenyFull ? "the match is full" : "the recruiter is not recruiting", false);
+                        }
                         break;
                     case MatchWire.Cancel:
                         if ((_phase == Phase.Joined || _phase == Phase.Joining) && from == _recruiter)
@@ -679,6 +807,7 @@ namespace MirageNet.Game
             Members.Add(new MatchRoster.Member { Slot = from });
             Send(from, MatchWire.AcceptMessage(_settings));
             Log.Info("MatchNet: session slot " + from + " joined (" + Members.Count + " joined)");
+            GameUi.Info(NameOf(NetService.View, from) + " joined your match.");
         }
 
         private static void OnMemberReady(byte from, bool ready)
@@ -686,14 +815,18 @@ namespace MirageNet.Game
             if (_phase != Phase.Recruiting) return;
             MatchRoster.Member m = Members.Find(x => x.Slot == from);
             if (m == null) return;
+            if (m.Ready == ready) return;
             m.Ready = ready;
             Log.Info("MatchNet: session slot " + from + (ready ? " stepped into" : " left") + " the circle");
+            GameUi.Info(NameOf(NetService.View, from) + (ready ? " is in the circle, ready to start." : " stepped out of the circle."));
         }
 
         private static void OnMemberLeave(byte from)
         {
             if (_phase != Phase.Recruiting) return;
-            if (Members.RemoveAll(x => x.Slot == from) > 0) Log.Info("MatchNet: session slot " + from + " left the match");
+            if (Members.RemoveAll(x => x.Slot == from) == 0) return;
+            Log.Info("MatchNet: session slot " + from + " left the match");
+            GameUi.Info(NameOf(NetService.View, from) + " left your match.");
         }
 
         // ---------------------------------------------------------------- helpers
@@ -755,6 +888,16 @@ namespace MirageNet.Game
             *(uint*)((byte*)gimmick + 0x190) |= 0x20000u;
             *(short*)((byte*)gimmick + 0x1C4) = 0x14C;
             _scriptMessage(id, Native.Rva(RvaLightingText), 1);
+        }
+
+        /// <summary>The circle's lights off and its reaction disabled, as sub_14034BB50 does when a match is cancelled.</summary>
+        private static void DarkenCentre(IntPtr lobby)
+        {
+            int id = *(int*)((byte*)lobby + LobbyCentre);
+            IntPtr gimmick = _gimmick(id);
+            if (gimmick == IntPtr.Zero) return;
+            *(uint*)((byte*)gimmick + 0x190) &= ~0x20000u;
+            _scriptMessage(id, Native.Rva(RvaLightingText), 0);
         }
 
         /// <summary>A message for Mirage Link that stays up for a few seconds after the phase went back to idle.</summary>

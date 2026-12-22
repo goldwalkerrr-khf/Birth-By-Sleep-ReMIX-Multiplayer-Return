@@ -57,12 +57,14 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * ✅ Milestone 1d — **two players in the online lobby.** Two copies of the game on one PC, connected over LAN
   (host + direct IP 127.0.0.1), each see the other player move around the Mirage Arena lobby (2026-12-21, clips and
   both logs).
-* 🧪 Milestone 2a — **enter an arena match together** (built 2026-12-22, waiting for its first in-game test). The PC
-  kept the PSP's whole match start except the recruit and join steps and the library's match states (RE-NOTES §12).
-  `MatchNet` restores them: the recruiter creates a match at the lobby terminal, others join from Mirage Link,
-  everyone steps into the centre circle, and the recruiter's confirmation runs the game's own launcher on every side.
-  It also completes the player setup the PC cut from matches, and skips the prize sync, which the port left pointing
-  at address 0 (a crash on the first match frame).
+* 🧪 Milestone 2a — **enter an arena match together** (built 2026-12-22, the start with two players not yet run).
+  The PC kept the PSP's whole match start except the recruit and join steps and the library's match states
+  (RE-NOTES §12). `MatchNet` restores them: the recruiter creates a match at the lobby terminal, the others join **in
+  the game** at the lit centre circle (the game's own message box asks; RE-NOTES §13), and the recruiter's
+  confirmation runs the game's own launcher on every side. It also completes the player setup the PC cut from
+  matches, and skips the prize sync, which the port left pointing at address 0 (a crash on the first match frame).
+  First test (2026-12-22): the solo fallback start worked; joining was never offered because of a menu-state check,
+  fixed together with the move to in-game joining.
 * ⏳ Milestone 2b — the match itself, guided by what the first test shows: the handshake and map change, the other
   player spawning and moving in the arena, then shared enemies, damage and results.
 

@@ -28,6 +28,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/FrameHook.cs` | Per-frame callback on the game thread, by wrapping the import of `SteamAPI_RunCallbacks` |
 | `src/Game/GameState.cs` | `GameSnapshot` captured each frame (world, room, local player), `WorldNames` |
 | `src/Game/LobbyNet.cs` | Starts and drives the Mirage Arena lobby's network flow; exchanges slot buffers with `NetService`; keeps the library and channel A running through a match |
+| `src/Game/GameUi.cs` | MirageNet's notices and questions in the game's own windows (info banner, OK and Yes/No message box) |
 | `src/Game/MatchNet.cs` | Arena matches: recruit, join and start from the online lobby, the library's match states, player numbers, the match player setup, the prize-sync patch; `MatchRoster` (pure, unit-tested) |
 | `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |
 | `src/Game/NetPlayers.cs` | Lobby player manager: profile-name and remote-player despawn repairs |

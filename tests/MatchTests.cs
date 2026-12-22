@@ -139,6 +139,20 @@ internal static class MatchTests
         Check(!PlayerSync.AcceptMatchBuffer(null), "no buffer");
     }
 
+    public static void GameWindowTextIsPlainAscii()
+    {
+        byte[] t = GameUi.ToGameText("Join Vent\u00FAs's match?\nYes\r\tno");
+        foreach (byte c in t) Check(c == (byte)'\n' || (c >= 0x20 && c < 0x7F), "only printable ASCII and line breaks: " + c);
+        Check(System.Text.Encoding.ASCII.GetString(t) == "Join Vent?s's match?\nYes  no", "accents become ?, CR and tab become spaces");
+        Check(GameUi.ToGameText(new string('x', 1000)).Length == GameUi.MaxText, "long text is cut to the window limit");
+        Check(GameUi.ToGameText(null).Length == 0, "no text");
+
+        Check(GameUi.Name("GoldWalkerrr") == "GoldWalkerrr", "ASCII names stay");
+        Check(GameUi.Name("A name that is far too long") == "A name that is f", "names are cut to 16 characters");
+        Check(GameUi.Name("two\nlines") == "two lines", "a name never breaks the line");
+        Check(GameUi.Name(null) == "Another player" && GameUi.Name("   ") == "Another player", "an empty name still reads");
+    }
+
     private static byte[] WithMembers(int n, byte[] pairs)
     {
         var p = new byte[3 + MatchWire.SettingsBytes + pairs.Length];

@@ -365,3 +365,39 @@ flag and library 0x18; at 0x13 they write the numbers and count and request mode
 runs. Channel A then keeps flowing (every packet stamps the slot's clock), the members sit in net slots 1–2, the
 player setup is completed for players the arena creates, and the prize sync is skipped. Recruiting anything but an
 arena match, or nobody standing in the circle at the start, falls back to the solo start.
+
+## 13. The game's own windows and the lobby's reactions (in-game UI)
+
+What MirageNet uses to talk to the player inside the game, in its own windows (`GameUi`). Mapped 2026-12-22.
+
+* **Messages** are `@CTD`-style resources (type 0x1A) found by id range (`+0xB0..+0xB4`); `sub_1401B3D80(id, line)`
+  and `sub_1401B3750` return a pointer into the file (12-byte entries: id, text offset, style index into 32-byte
+  styles) and leave the entry, file and style in `0x150F8B3B0/3A0/3A8`. Ids pack a two-letter category from the
+  32-entry table at `0x140810810`, a number and a line (`sub_1401B3630` parses "XXnnnmm"). `sub_1401B3E30` returns
+  the plain ASCII string `"(NO DATA)"` for an unknown id, so the text renderer draws ASCII as is.
+* **Layout text:** `sub_1401A8170(window, element, message id, ...)` sets an element from a message;
+  `sub_1401A8330(window, element, char* text, ..., format argument)` sets it from a raw string (about 500 callers:
+  names, numbers).
+* **Message box** (layout `iwr_00`): `sub_1401B4490(type, message id, char* text, lock, delay, yes first)`, a wrapper
+  that returns 0 while another box is open (state `0x140810910` ≥ 0), else `sub_1401B4590`. Type 0 has no buttons,
+  1 is OK, 2 is Yes/No. A non-null `text` replaces the message's text (element 0x5B). `lock` takes input focus and
+  stops the player (flag 0x1000) until it closes. The update `sub_1401B3F20` moves the cursor `0x150F8B3D5` (0 = Yes)
+  and closes through `sub_1401B44B0`, which clears the handle `0x150F8B3B8` (`sub_1401B4900`: no box open).
+* **Info banner** (`CInfoWnd`, layout `info_00`): `sub_1401B5880(id)` → `sub_1401B5AB0` loads the message's text
+  pointer into `0x150F8B590` and (re)starts the banner, whose update `sub_1401B5C20` draws whatever that pointer
+  points to a moment later. The lobby itself uses message `0x1C008200` this way when you step out of the circle.
+* **Terminal menu:** the PSP's `MENU_TERM.ELF` overlay was compiled into the exe (the opener `sub_1403EE940` still
+  "loads" `menu_term.elf` by name). The classes are all there (`CTerm*`, vtables `0x1406795B0..0x14067B460`), but the
+  PC terminal page `CTermTop` (`sub_14043B0E0`) goes straight to "new match" (`CTermNewTop`) or the current match's
+  details (`CTermListDetail`); the PSP top menu's buttons (`CTermTopCmd`, ctor `0x14043AC50`) and the list of open
+  matches (`CTermList`, `CTermEventListBtn`) are never created. Joining is therefore restored at the centre circle
+  instead (below), with the game's message box asking the question.
+* **Lobby reactions:** the player's reaction id (`+0x34C`) is dispatched at `0x140251BD9` through the tables at
+  `0x140251EE0` (bytes) and `0x140251EB8`: `0x14A` terminal (`sub_14034F790`), `0x14B` transporter / go online
+  (`sub_14034F9F0`), `0x14C` enter the centre circle (`sub_14034F8F0`), `0x14D` leave it (`sub_14034F7D0`). A gimmick
+  offers its reaction while `+0x190` has bit `0x20000`, with the id at `+0x1C4` and the range at `+0x1C0`;
+  `sub_14034B9A0` lights the centre for a new match with `+0x190 |= 0x20000`, `+0x1C4 = 0x14C` and the script message
+  `NotifyLobbyLightingOfCenter` 1 (`sub_14034BB50` turns it off with 0). `sub_14034F8F0` refuses anyone whose match
+  state is not 1, 2 or 4, so MirageNet routes the call at `0x140251E0F` through its own check and offers the join there.
+* **The lobby's menu machine** (`+0x6E`) idles at 6 after arriving (0 → 2 → 4 → 5 → 6) and at 0 after a transporter
+  (6 → 7..10 → 0); the first two-player test (2026-12-22) waited for 0 and never offered the join.

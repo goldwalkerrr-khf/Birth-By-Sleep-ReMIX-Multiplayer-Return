@@ -38,6 +38,10 @@ Password=            ; optional password for LAN / direct-IP sessions (not used 
 Steam=true           ; use Steam lobbies and Steam networking for online play
 SteamCallbacks=true  ; receive Steam invites while the game is running
 
+[Arena]
+AutoOnline=true      ; while you are connected to other players, the Mirage Arena lobby goes online by itself when
+                     ; you enter it; false = only when ticked in Mirage Link
+
 [UI]
 ShowWindow=true      ; show the Mirage Link window at startup (Ctrl+F12 toggles it at any time)
 

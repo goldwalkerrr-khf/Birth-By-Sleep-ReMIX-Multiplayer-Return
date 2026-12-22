@@ -25,12 +25,30 @@ namespace MirageNet.Game
         private const int WorldMirageArena = 15;
         private const int GhostSlot = 5;
 
-        /// <summary>Set from the UI: take the Mirage Arena lobby online.</summary>
+        /// <summary>Set from the UI: take the Mirage Arena lobby online (also without a session, for the ghost test).</summary>
         public static volatile bool WantOnline;
+        /// <summary>[Arena] AutoOnline: while connected to a session the lobby goes online by itself.</summary>
+        public static volatile bool AutoOnline = true;
+        /// <summary>Set when the automatic online flow hit an error; cleared when the player leaves the lobby.</summary>
+        private static bool _autoBlocked;
+
+        /// <summary>Whether the lobby should be online now: ticked in Mirage Link, or automatic while in a session.</summary>
+        public static bool OnlineWanted
+        {
+            get
+            {
+                if (WantOnline) return true;
+                if (!AutoOnline || _autoBlocked) return false;
+                NetView v = NetService.View;
+                return v.InSession && v.Joined;
+            }
+        }
         /// <summary>Set from the UI: mirror myself into slot 5 to test the game's remote-player path.</summary>
         public static volatile bool GhostTest;
 
         public static volatile string Status = "off";
+        /// <summary>What the lobby is doing, in plain words for Mirage Link.</summary>
+        public static volatile string Summary = "Not in the Mirage Arena lobby.";
 
         private static VtableCounters _tracker;
         private static VtableCounters.Slot _lobbyUpdate;
@@ -74,6 +92,14 @@ namespace MirageNet.Game
             }
             try
             {
+                GameUi.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("GameUi: not available (" + ex.Message + "); MirageNet's notices stay in Mirage Link");
+            }
+            try
+            {
                 if (!NetPlayers.Available) throw new InvalidOperationException("needs the player-manager functions");
                 MatchNet.Install();
                 NetService.GameEventReceived += MatchNet.OnEvent;
@@ -83,6 +109,32 @@ namespace MirageNet.Game
                 Log.Warn("MatchNet: not available (" + ex.Message + "); arena matches stay single-player");
             }
             Installed = true;
+        }
+
+        private static string Describe(IntPtr lobby, int state)
+        {
+            if (MatchNet.Active) return "In an arena match with the other players.";
+            if (lobby == IntPtr.Zero) return "Not in the Mirage Arena lobby.";
+            NetView v = NetService.View;
+            bool session = v.InSession && v.Joined;
+            switch (state)
+            {
+                case 0:
+                    if (_autoBlocked) return "In the lobby, offline: going online failed (details in the log). Leave and re-enter the lobby to retry.";
+                    if (OnlineWanted) return "In the lobby, going online...";
+                    return session ? "In the lobby, offline ([Arena] AutoOnline is off: tick \"Go online\" below)."
+                        : "In the lobby, offline. Connect to other players above to play together.";
+                case 7:
+                    int others = 0;
+                    foreach (int net in NetSlotOfSession.Values) if (SlotInUse[net]) others++;
+                    return others == 0 ? "Online in the lobby. Nobody else is in the lobby yet."
+                        : others == 1 ? "Online in the lobby with 1 other player."
+                        : "Online in the lobby with " + others + " other players.";
+                case 8: return "Starting a match...";
+                case 9:
+                case 10: return "The lobby is going offline (transporter)...";
+                default: return state >= 1 && state <= 6 ? "Going online in the lobby..." : "In the lobby.";
+            }
         }
 
         /// <summary>Brings the lobby back online after a transporter (or anything else) took it offline.</summary>
@@ -141,6 +193,7 @@ namespace MirageNet.Game
                 _lastLogged = summary;
             }
             Status = state < 0 ? "not in the Mirage Arena lobby" : "lobby state " + state + ", " + NetLib.Describe();
+            Summary = Describe(lobby, state);
 
             // Arena matches (milestone 2): recruiting and joining run in the online lobby; from the start until the
             // arena is gone the library and channel A keep running wherever the player is (lobby object or not).
@@ -163,15 +216,17 @@ namespace MirageNet.Game
                 StopLibrary("left the Mirage Arena lobby");
                 ResetRemote();
                 Rejoin.Reset();
+                _autoBlocked = false;
                 return;
             }
 
             // The lobby's name lookup must answer as online while its presence loop runs (see NetPlayers).
             NetPlayers.LobbyOnline = state == 7;
+            bool want = OnlineWanted;
 
             // 0. the game takes the lobby offline by itself when the player uses a transporter (the warp only runs
             //    once the online state reads 0, as on PSP). Rejoin once its menu state machine is idle again.
-            switch (Rejoin.Update(_frames, state, menu, WantOnline))
+            switch (Rejoin.Update(_frames, state, menu, want))
             {
                 case RejoinTracker.Action.StopLibrary:
                     Log.Info("LobbyNet: the lobby went offline by itself (menu state " + Rejoin.LeftWithMenuState +
@@ -191,7 +246,7 @@ namespace MirageNet.Game
             // 1. start / stop the lobby's online flow.
             //    The PC never starts the PSP network library, so the lobby's request would never be answered
             //    ("Play offline."): start it with the game's own (orphaned) start function first.
-            if (WantOnline && state == 0)
+            if (want && state == 0)
             {
                 if (!Rejoin.Pending)
                 {
@@ -204,24 +259,32 @@ namespace MirageNet.Game
                     }
                 }
             }
-            else if (!WantOnline && state == 7)
+            else if (!want && state == 7)
             {
                 *(short*)(lobby + LobbyStateOffset) = 9;
                 Log.Info("LobbyNet: leaving the online lobby (state 7 -> 9)");
                 ResetRemote();
                 return;
             }
-            else if (!WantOnline && state == 0)
+            else if (!want && state == 0)
             {
                 StopLibrary("went offline");
             }
 
             // The lobby showed an error dialog (state 3 / 6): stop instead of retrying in a loop.
-            if ((state == 3 || state == 6) && WantOnline)
+            if ((state == 3 || state == 6) && want)
             {
-                WantOnline = false;
                 LastError = "the lobby reported an error at " + NetLib.Describe();
-                Log.Warn("LobbyNet: " + LastError + "; stopping (tick the box again to retry)");
+                if (WantOnline)
+                {
+                    WantOnline = false;
+                    Log.Warn("LobbyNet: " + LastError + "; stopping (tick the box again to retry)");
+                }
+                else
+                {
+                    _autoBlocked = true;
+                    Log.Warn("LobbyNet: " + LastError + "; not going online again until you re-enter the lobby");
+                }
             }
 
             // 2. run the library state machine now if the lobby left a request pending, so the lobby sees the

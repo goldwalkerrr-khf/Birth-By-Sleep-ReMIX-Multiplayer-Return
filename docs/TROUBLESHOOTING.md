@@ -62,7 +62,8 @@ in place of the game status.
   check your build and report a new one; [UPGRADING.md](UPGRADING.md#after-a-game-update) covers updating afterwards.
 
 On a supported build, `Lobby networking unavailable (continuing without it)` means the lobby repairs couldn't be
-applied; the *Online Mirage Arena lobby* box is then greyed. Please report it with the log.
+applied; the lobby then stays offline, and Mirage Link's *Mirage Arena* box says networking is unavailable on this
+game build. Please report it with the log.
 
 ## Can't see a LAN session
 

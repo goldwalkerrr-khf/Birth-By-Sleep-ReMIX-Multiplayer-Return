@@ -11,12 +11,29 @@ must update.
 
 ### Added
 
-- Arena matches together (experimental, not yet tested in-game): while the Mirage Arena lobby is online, a match
-  created at the lobby terminal can be joined by others from Mirage Link (*Join ...'s arena match*). Everyone standing
-  in the centre circle when the recruiter confirms starts the match together; with nobody in the circle, or for other
-  match types, it starts solo as before. See [docs/TESTING.md](docs/TESTING.md).
+- Arena matches together (experimental, the start with two players not yet tested in-game): while the Mirage Arena
+  lobby is online, a match created at the lobby terminal can be joined by the others **in the game**: their centre
+  circle lights up, the game's info banner says who is recruiting, and the circle's command asks *Join ...'s arena
+  match?* in the game's own message box. Everyone standing in the circle when the recruiter confirms starts the match
+  together; with nobody in the circle, or for other match types, it starts solo as before. See
+  [docs/TESTING.md](docs/TESTING.md).
+- MirageNet's notices in the game's own windows (info banner and message box), for recruiting and joining.
+- `[Arena] AutoOnline` (on by default): while you are connected to other players, the Mirage Arena lobby goes online
+  by itself when you enter it.
 - In network matches the prize manager's network sync is skipped: the PC port left it reading from address 0, which
   would crash the game on the first match frame.
+
+### Changed
+
+- Mirage Link: the layout sizes itself, follows Windows display scaling and uses a larger font, so nothing is cut
+  off; a *Mirage Arena* box says in plain words what the lobby and a match are doing; the test switches moved to a
+  *Testing* row (*Go online without a session*, ghost test, PSP movement sync). Session lists no longer overlap their
+  rows.
+
+### Fixed
+
+- The way to join a match could never be used: it waited for the lobby's menu to be idle at 0, but the online lobby
+  idles at 6.
 
 ### Protocol
 

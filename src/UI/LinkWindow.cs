@@ -48,6 +48,8 @@ namespace MirageNet.UI
         private readonly Label _lobbyStatus = new Label();
         private readonly Button _joinMatch = new Button();
         private readonly Label _matchStatus = new Label();
+        private readonly Label _arenaStatus = new Label();
+        private readonly ToolTip _tips = new ToolTip();
         private int _joinMatchSlot = -1;
         private readonly System.Windows.Forms.Timer _timer = new System.Windows.Forms.Timer();
         private readonly bool _startVisible;
@@ -83,9 +85,11 @@ namespace MirageNet.UI
             Text = Sandbox.IsTestInstance
                 ? "Mirage Link [TEST INSTANCE " + Sandbox.Instance + "] — MirageNet " + Mod.Version + "  (Ctrl+F11 to show/hide)"
                 : "Mirage Link — MirageNet " + Mod.Version + "  (Ctrl+F12 to show/hide)";
-            Font = new Font("Segoe UI", 9f);
-            ClientSize = new Size(820, 600);
-            MinimumSize = new Size(700, 520);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi; // follow Windows display scaling
+            Font = new Font("Segoe UI", 10f);
+            ClientSize = new Size(960, 840);
+            MinimumSize = new Size(820, 740);
             StartPosition = FormStartPosition.Manual;
             Location = new Point(40, 40);
             BuildLayout();
@@ -141,18 +145,21 @@ namespace MirageNet.UI
 
         private void BuildLayout()
         {
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            // Every section sizes itself (AutoSize rows) or shares what is left (percent rows), so nothing is clipped at
+            // any window size or display scaling.
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8) };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // you
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 36));    // connect
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 34));    // session
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // Mirage Arena
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 30));    // chat
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // game
             Controls.Add(root);
 
             // Row 0: identity
-            var identity = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+            var identity = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
             identity.Controls.Add(MakeLabel("Name"));
-            _name.Width = 160;
+            _name.Width = 180;
             _name.Text = NetService.Local.Name;
             _name.KeyPress += (s, e) => _nameEdited = true;
             _name.Leave += (s, e) =>
@@ -190,66 +197,82 @@ namespace MirageNet.UI
 
             // Row 2: session + players
             var sessionBox = new GroupBox { Text = "Session", Dock = DockStyle.Fill };
-            var sessionTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 90, WrapContents = true };
+            var sessionTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             _sessionStatus.AutoSize = true;
             _sessionStatus.Margin = new Padding(0, 7, 12, 0);
             _sessionStatus.Text = "Not connected";
             sessionTop.Controls.Add(_sessionStatus);
             sessionTop.Controls.Add(MakeButton("Leave", () => NetService.Enqueue(() => NetService.LeaveSession("left"))));
-            _lobbyOnline.Text = "Online Mirage Arena lobby (experimental)";
-            _lobbyOnline.AutoSize = true;
-            _lobbyOnline.Margin = new Padding(16, 6, 0, 0);
-            _lobbyOnline.CheckedChanged += (s, e) => LobbyNet.WantOnline = _lobbyOnline.Checked;
-            sessionTop.Controls.Add(_lobbyOnline);
-            _ghostTest.Text = "Ghost self-test";
-            _ghostTest.AutoSize = true;
-            _ghostTest.Margin = new Padding(8, 6, 0, 0);
-            _ghostTest.CheckedChanged += (s, e) => LobbyNet.GhostTest = _ghostTest.Checked;
-            sessionTop.Controls.Add(_ghostTest);
-            _playerSync.Text = "PSP movement sync";
-            _playerSync.AutoSize = true;
-            _playerSync.Checked = PlayerSync.Enabled;
-            _playerSync.Margin = new Padding(8, 6, 0, 0);
-            _playerSync.CheckedChanged += (s, e) => PlayerSync.Enabled = _playerSync.Checked;
-            sessionTop.Controls.Add(_playerSync);
-            _lobbyStatus.AutoSize = true;
-            _lobbyStatus.Margin = new Padding(8, 7, 0, 0);
-            _lobbyStatus.ForeColor = SystemColors.GrayText;
-            sessionTop.Controls.Add(_lobbyStatus);
-            _joinMatch.Text = "Join arena match";
-            _joinMatch.AutoSize = true;
-            _joinMatch.Height = 26;
-            _joinMatch.Enabled = false;
-            _joinMatch.Click += (s, e) => { if (_joinMatchSlot >= 0) MatchNet.RequestJoin(_joinMatchSlot); };
-            sessionTop.SetFlowBreak(_lobbyStatus, true);
-            sessionTop.Controls.Add(_joinMatch);
-            _matchStatus.AutoSize = true;
-            _matchStatus.Margin = new Padding(8, 7, 0, 0);
-            sessionTop.Controls.Add(_matchStatus);
             _players.Dock = DockStyle.Fill;
             _players.View = View.Details;
             _players.FullRowSelect = true;
             _players.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            _players.Columns.Add("#", 32);
-            _players.Columns.Add("Name", 150);
-            _players.Columns.Add("Character", 80);
-            _players.Columns.Add("Ping", 60);
-            _players.Columns.Add("Ready", 55);
-            _players.Columns.Add("Location", 380);
+            _players.Columns.Add("#", 36);
+            _players.Columns.Add("Name", 170);
+            _players.Columns.Add("Character", 90);
+            _players.Columns.Add("Ping", 70);
+            _players.Columns.Add("Ready", 60);
+            _players.Columns.Add("Location", 400);
             sessionBox.Controls.Add(_players);
             sessionBox.Controls.Add(sessionTop);
             root.Controls.Add(sessionBox, 0, 2);
 
-            // Row 3: log + chat
+            // Row 3: Mirage Arena - what the lobby and a match are doing, in plain words; the joining itself happens
+            // in the game (the centre circle), the button is a fallback.
+            var arenaBox = new GroupBox { Text = "Mirage Arena", Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            var arena = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            _arenaStatus.AutoSize = true;
+            _arenaStatus.Margin = new Padding(3, 4, 3, 2);
+            _arenaStatus.Font = new Font(Font, FontStyle.Bold);
+            arena.Controls.Add(_arenaStatus);
+            _matchStatus.AutoSize = true;
+            _matchStatus.Margin = new Padding(3, 2, 3, 4);
+            arena.Controls.Add(_matchStatus);
+            var arenaButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+            _joinMatch.Text = "Join arena match";
+            _joinMatch.AutoSize = true;
+            _joinMatch.Enabled = false;
+            _joinMatch.Click += (s, e) => { if (_joinMatchSlot >= 0) MatchNet.RequestJoin(_joinMatchSlot); };
+            arenaButtons.Controls.Add(_joinMatch);
+            arena.Controls.Add(arenaButtons);
+            var testing = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
+            testing.Controls.Add(new Label { Text = "Testing:", AutoSize = true, Margin = new Padding(3, 6, 3, 0), ForeColor = SystemColors.GrayText });
+            _lobbyOnline.Text = "Go online without a session";
+            _lobbyOnline.AutoSize = true;
+            _lobbyOnline.Margin = new Padding(6, 4, 0, 0);
+            _lobbyOnline.CheckedChanged += (s, e) => LobbyNet.WantOnline = _lobbyOnline.Checked;
+            testing.Controls.Add(_lobbyOnline);
+            _ghostTest.Text = "Ghost self-test";
+            _ghostTest.AutoSize = true;
+            _ghostTest.Margin = new Padding(8, 4, 0, 0);
+            _ghostTest.CheckedChanged += (s, e) => LobbyNet.GhostTest = _ghostTest.Checked;
+            testing.Controls.Add(_ghostTest);
+            _playerSync.Text = "PSP movement sync";
+            _playerSync.AutoSize = true;
+            _playerSync.Checked = PlayerSync.Enabled;
+            _playerSync.Margin = new Padding(8, 4, 0, 0);
+            _playerSync.CheckedChanged += (s, e) => PlayerSync.Enabled = _playerSync.Checked;
+            testing.Controls.Add(_playerSync);
+            _lobbyStatus.AutoSize = true;
+            _lobbyStatus.Margin = new Padding(12, 6, 0, 0);
+            _lobbyStatus.ForeColor = SystemColors.GrayText;
+            testing.Controls.Add(_lobbyStatus);
+            arena.Controls.Add(testing);
+            arenaBox.Controls.Add(arena);
+            root.Controls.Add(arenaBox, 0, 3);
+            _tips.SetToolTip(_lobbyOnline, "For tests with one copy of the game (ghost test). While you are connected to other players the lobby goes online by itself.");
+            _tips.SetToolTip(_joinMatch, "You can also join in the game: walk into the lit centre circle of the lobby.");
+
+            // Row 4: log + chat
             var chatBox = new GroupBox { Text = "Chat and events", Dock = DockStyle.Fill };
             _log.Multiline = true;
             _log.ReadOnly = true;
             _log.ScrollBars = ScrollBars.Vertical;
             _log.Dock = DockStyle.Fill;
             _log.BackColor = SystemColors.Window;
-            var chatRow = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 30, ColumnCount = 2 };
+            var chatRow = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 2 };
             chatRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            chatRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
+            chatRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             _chatInput.Dock = DockStyle.Fill;
             _chatInput.KeyDown += (s, e) =>
             {
@@ -259,18 +282,18 @@ namespace MirageNet.UI
             chatRow.Controls.Add(MakeButton("Send", SendChat), 1, 0);
             chatBox.Controls.Add(_log);
             chatBox.Controls.Add(chatRow);
-            root.Controls.Add(chatBox, 0, 3);
+            root.Controls.Add(chatBox, 0, 4);
 
-            // Row 4: game status
-            _gameStatus.Dock = DockStyle.Fill;
-            _gameStatus.TextAlign = ContentAlignment.MiddleLeft;
-            root.Controls.Add(_gameStatus, 0, 4);
+            // Row 5: game status
+            _gameStatus.AutoSize = true;
+            _gameStatus.Margin = new Padding(3, 4, 3, 0);
+            root.Controls.Add(_gameStatus, 0, 5);
         }
 
         private TabPage BuildSteamTab()
         {
             var page = new TabPage("Online (Steam)");
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 64 };
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             buttons.Controls.Add(MakeLabel("Session name"));
             _sessionName.Width = 170;
             _sessionName.Text = NetService.Local.Name + "'s Mirage Arena";
@@ -288,9 +311,10 @@ namespace MirageNet.UI
                 NetService.Enqueue(() => NetService.JoinSteam(id));
             }));
             _steamStatus.Dock = DockStyle.Bottom;
-            _steamStatus.Height = 20;
+            _steamStatus.AutoSize = true;
             _steamList.Dock = DockStyle.Fill;
-            _steamList.DrawMode = DrawMode.OwnerDrawFixed;
+            _steamList.DrawMode = DrawMode.OwnerDrawVariable;
+            _steamList.MeasureItem += MeasureSessionRow;
             _steamList.DrawItem += DrawSessionRow;
             page.Controls.Add(_steamList);
             page.Controls.Add(_steamStatus);
@@ -301,7 +325,7 @@ namespace MirageNet.UI
         private TabPage BuildLanTab()
         {
             var page = new TabPage("LAN");
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34 };
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             buttons.Controls.Add(MakeButton("Host on LAN", () => { string n = SessionNameText(); NetService.Enqueue(() => NetService.HostLan(n)); }));
             buttons.Controls.Add(MakeButton("Scan", () => NetService.Enqueue(NetService.ScanLan)));
             buttons.Controls.Add(MakeButton("Join selected", () =>
@@ -314,7 +338,8 @@ namespace MirageNet.UI
                 NetService.Enqueue(() => NetService.JoinUdp(address, port));
             }));
             _lanList.Dock = DockStyle.Fill;
-            _lanList.DrawMode = DrawMode.OwnerDrawFixed;
+            _lanList.DrawMode = DrawMode.OwnerDrawVariable;
+            _lanList.MeasureItem += MeasureSessionRow;
             _lanList.DrawItem += DrawSessionRow;
             page.Controls.Add(_lanList);
             page.Controls.Add(buttons);
@@ -328,7 +353,7 @@ namespace MirageNet.UI
             panel.Controls.Add(new Label
             {
                 AutoSize = true,
-                MaximumSize = new Size(760, 0),
+                MaximumSize = new Size(860, 0),
                 Text = "Host: click \"Host on LAN\" (LAN tab). Internet players then connect to your public IP; forward UDP port " +
                        NetService.LanPort + " on your router. Steam hosting needs no port forwarding.\r\nJoin: enter the host's address (IP or IP:port).",
             });
@@ -361,9 +386,15 @@ namespace MirageNet.UI
 
         private static Button MakeButton(string text, Action onClick)
         {
-            var b = new Button { Text = text, AutoSize = true, Height = 26 };
+            var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 2, 6, 2) };
             b.Click += (s, e) => onClick();
             return b;
+        }
+
+        /// <summary>Session rows as tall as the list's font needs (a fixed owner-draw height overlapped the text).</summary>
+        private static void MeasureSessionRow(object sender, MeasureItemEventArgs e)
+        {
+            e.ItemHeight = TextRenderer.MeasureText(e.Graphics, "Ag", ((ListBox)sender).Font).Height + 6;
         }
 
         /// <summary>Session rows: the ones that can't be joined are greyed (their text says why).</summary>
@@ -458,9 +489,11 @@ namespace MirageNet.UI
             _ghostTest.Enabled = LobbyNet.Installed;
             _playerSync.Enabled = LobbyNet.Installed;
             if (_lobbyOnline.Checked != LobbyNet.WantOnline) _lobbyOnline.Checked = LobbyNet.WantOnline; // unticked after an error
-            string lobbyText = LobbyNet.Installed ? LobbyNet.Status : "(lobby networking unavailable on this build)";
-            if (LobbyNet.LastError.Length > 0) lobbyText += "  — stopped: " + LobbyNet.LastError;
-            _lobbyStatus.Text = lobbyText;
+            string arenaText = LobbyNet.Installed ? LobbyNet.Summary : "Mirage Arena networking is unavailable on this game build.";
+            if (_arenaStatus.Text != arenaText) _arenaStatus.Text = arenaText;
+            string lobbyText = LobbyNet.Installed ? "(" + LobbyNet.Status + ")" : "";
+            if (LobbyNet.LastError.Length > 0) lobbyText += "  last error: " + LobbyNet.LastError;
+            if (_lobbyStatus.Text != lobbyText) _lobbyStatus.Text = lobbyText;
             UpdateMatch(v);
 
             GameSnapshot g = GameState.Latest;
@@ -489,8 +522,9 @@ namespace MirageNet.UI
             if (_joinMatch.Text != text) _joinMatch.Text = text;
             _joinMatch.Enabled = MatchNet.Installed && _joinMatchSlot >= 0 && MatchNet.CanJoin;
             string status = !MatchNet.Installed ? "" : MatchNet.Status.Length > 0 ? MatchNet.Status
-                : _joinMatchSlot >= 0 && !MatchNet.CanJoin ? "To join, stand in the online lobby with no menu open."
-                : _joinMatchSlot < 0 ? "Create a match at the lobby terminal to recruit; others join here." : "";
+                : _joinMatchSlot >= 0 && !MatchNet.CanJoin ? name + " is recruiting. To join, stand in the online lobby with no menu open."
+                : _joinMatchSlot >= 0 ? name + " is recruiting: walk into the lit centre circle in the game to join."
+                : "To play together: one player creates a match at the lobby terminal; the others join at the centre circle.";
             if (_matchStatus.Text != status) _matchStatus.Text = status;
         }
 

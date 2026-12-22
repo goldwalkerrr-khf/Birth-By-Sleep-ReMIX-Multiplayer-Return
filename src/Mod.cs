@@ -92,6 +92,11 @@ Steam=true
 ; Receive Steam invites while the game is running.
 SteamCallbacks=true
 
+[Arena]
+; While you are connected to other players, the Mirage Arena lobby goes online by itself when you enter it,
+; so they see you there and can join your matches. false = only when ticked in Mirage Link.
+AutoOnline=true
+
 [UI]
 ; Show the Mirage Link window at startup. Ctrl+F12 toggles it at any time.
 ShowWindow=true
@@ -211,6 +216,7 @@ VerboseLog=false
             NetService.MaxPlayers = Math.Max(2, Math.Min(Session.MaxSlots, Settings.GetInt("Network.MaxPlayers", 3)));
             NetService.SteamEnabled = Settings.GetBool("Network.Steam", true);
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
+            LobbyNet.AutoOnline = Settings.GetBool("Arena.AutoOnline", true);
         }
 
         /// <summary>

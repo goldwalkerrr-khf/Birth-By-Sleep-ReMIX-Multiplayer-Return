@@ -64,6 +64,7 @@ internal static class NetTests
         Add("Arena match roster: ready joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);
         Add("Arena match: members take net slots 1..n, nobody shares a slot", MatchTests.MembersTakeTheSlotsTheArenaReads);
         Add("Arena match buffers: deck data passes, bad numbers don't, leftover targets are cleared", MatchTests.MatchBuffersReachGameMemoryOnlyWhenSafe);
+        Add("In-game windows: printable ASCII only, names short and never empty", MatchTests.GameWindowTextIsPlainAscii);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
         Add("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Add("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);

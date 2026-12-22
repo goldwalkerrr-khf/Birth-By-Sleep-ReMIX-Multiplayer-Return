@@ -35,7 +35,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
 | Mirage Link companion window; sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
-| Co-op Arena matches | Starting a match together is built (recruit, join, start); first in-game test pending |
+| Co-op Arena matches | Starting a match together is built, with joining in the game at the lobby's centre circle; first two-player test pending |
 | Versus, Command Board, Rumble Racing matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
@@ -77,8 +77,10 @@ flag anything. On Linux and the Steam Deck (experimental): `bash scripts/install
   Mirage Link window saves your name and character there). Logs: `<game>\MirageNet\logs\`.
 * **Safe mode:** hold **Shift** while the game starts and MirageNet stays off for that run (no hooks, networking or
   window). `Enabled=false` under `[General]` in `MirageNet.ini` turns it off until you change it back.
-* Testing with two game copies on one PC (`launch-instance2.cmd`) and the experimental online Mirage Arena lobby are
-  described in [docs/TESTING.md](docs/TESTING.md).
+* **Mirage Arena together:** once connected, walk into the Mirage Arena lobby: it goes online by itself and you see
+  the other players there. One player creates a match at the lobby terminal; the others walk into the lit centre
+  circle to join (the game asks). Experimental; see [docs/TESTING.md](docs/TESTING.md), which also covers testing
+  with two game copies on one PC (`launch-instance2.cmd`).
 
 ## Help
 
