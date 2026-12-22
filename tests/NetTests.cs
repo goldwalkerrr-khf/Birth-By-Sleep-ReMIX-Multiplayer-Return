@@ -103,7 +103,7 @@ internal static class NetTests
         Add("Join check: protocol, game version and MirageNet build each give a reason", JoinCheckReasons);
         Add("LAN discovery shows a different MirageNet build as not joinable", DiscoveryShowsBuild);
         Add("LAN scan: the list is capped, without duplicates, and keeps the first sessions found", ScanListTests.ScanListIsCapped);
-        Add("Direct IP: a port outside 1-65535 is refused before any session starts", JoinPortTests.OutOfRangePortStartsNoSession);
+        Add("Direct IP: a port outside 1-65535 is refused before anything changes, and a running session is kept", JoinPortTests.OutOfRangePortStartsNoSession);
         Add("Steam lobby: a member who left and came back is accepted and probed again", LobbyMemberTests.RejoinedMemberIsProbedAgain);
         Add("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
         Add("Native: import-slot hook routes through managed code and back", NativeTests.ImportSlotHook);
