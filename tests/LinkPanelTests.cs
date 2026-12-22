@@ -131,6 +131,89 @@ internal static class LinkPanelTests
         Check(a.Command == LinkCommand.SetReady && a.Value == 1, "ready");
     }
 
+    /// <summary>A session marked as not joinable asks first, as the Mirage Link window does: the reason, then No first.</summary>
+    public static void IncompatibleSessionsAskFirst()
+    {
+        LinkState s = Alone();
+        s.SteamLobbies = new[]
+        {
+            new LinkSession { Label = "Terra's Mirage Arena (1/3)", Id = 42 },
+            new LinkSession { Label = "Aqua's Mirage Arena  [can't join: different game version]", Id = 43, Joinable = false, Reason = "different game version" },
+        };
+        s.LanSessions = new[] { new LinkSession { Label = "LAN game  [can't join: older MirageNet protocol]", Host = "192.168.1.5", Port = 7777, Joinable = false, Reason = "older MirageNet protocol (host 3, you 4)" } };
+        var p = new LinkPanel();
+        Select(p, s, "Join a session"); p.Confirm(s);
+        Select(p, s, "Steam lobbies"); p.Confirm(s);
+        Select(p, s, "Terra's Mirage Arena");
+        Check(p.Confirm(s).Command == LinkCommand.JoinSteam, "a joinable lobby joins at once");
+
+        Select(p, s, "Aqua's Mirage Arena");
+        int cursor = p.Cursor;
+        LinkAction a = p.Confirm(s);
+        string text = p.Render(s);
+        Check(a.Command == LinkCommand.None && p.Page == LinkPage.ConfirmJoin, "a lobby that can't be joined asks first: " + a.Command + ", " + p.Page);
+        Check(text.Contains("different game version") && text.Contains("> No"), "the question gives the reason, No first:\n" + text);
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Page == LinkPage.SteamList && p.Cursor == cursor, "No goes back to the list");
+        p.Confirm(s);
+        p.Down(s);
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinSteam && a.Id == 43, "Yes tries the join: " + a.Command + " " + a.Id);
+
+        p = new LinkPanel();
+        Select(p, s, "Join a session"); p.Confirm(s);
+        Select(p, s, "LAN sessions"); p.Confirm(s);
+        Select(p, s, "LAN game");
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Page == LinkPage.ConfirmJoin, "a LAN session that can't be joined asks first");
+        Check(p.Render(s).Contains("older MirageNet protocol"), "with the reason:\n" + p.Render(s));
+        Check(p.Cancel().Command == LinkCommand.None && p.Page == LinkPage.LanList, "Cancel goes back to the list");
+        p.Confirm(s);
+        p.Down(s);
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinAddress && a.Host == "192.168.1.5" && a.Port == 7777, "Yes tries the LAN join");
+    }
+
+    /// <summary>An open window closes when a match starts (the arena loads), and only then: it can be opened in a match.</summary>
+    public static void WindowClosesWhenAMatchStarts()
+    {
+        foreach (MatchNet.Phase was in new[] { MatchNet.Phase.Idle, MatchNet.Phase.Recruiting, MatchNet.Phase.Joining, MatchNet.Phase.Joined })
+        {
+            Check(InGameLink.ClosesForMatch(was, MatchNet.Phase.Starting), "the start from " + was + " closes the window");
+            Check(InGameLink.ClosesForMatch(was, MatchNet.Phase.Launched), "the launch from " + was + " closes the window");
+            Check(!InGameLink.ClosesForMatch(was, was), "no change in " + was + ": the window stays");
+        }
+        Check(InGameLink.ClosesForMatch(MatchNet.Phase.Starting, MatchNet.Phase.Launched), "the arena appearing closes a window opened during the start");
+        Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Launched, MatchNet.Phase.Launched), "a window opened in the match stays");
+        Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Launched, MatchNet.Phase.Idle), "the match ending does not close it");
+        Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Idle, MatchNet.Phase.Joining), "asking to join does not close it");
+    }
+
+    /// <summary>A join saves its address for next time only when the address page can read it back.</summary>
+    public static void OnlyReadableAddressesAreSaved()
+    {
+        Check(InGameLink.AddressToSave("192.168.1.5", 7777) == "192.168.1.5:7777", "a LAN host's address is saved");
+        Check(InGameLink.AddressToSave("10.0.0.2", 65535) == "10.0.0.2:65535" && InGameLink.AddressToSave("10.0.0.2", 1) == "10.0.0.2:1", "ports 1 and 65535");
+        foreach (int port in new[] { 0, -1, 65536 })
+            Check(InGameLink.AddressToSave("192.168.1.5", port) == null, "port " + port + " is not saved");
+        Check(InGameLink.AddressToSave("fe80::1", 7777) == null && InGameLink.AddressToSave("", 7777) == null, "an address the page can't show is not saved");
+    }
+
+    /// <summary>A long list's position stays visible when the line it is added to is long (chat, status).</summary>
+    public static void ListPositionShowsBehindLongLines()
+    {
+        LinkState s = InSteamSession();
+        s.Status = "Connected via Steam - " + new string('S', 60);
+        s.Recent = new[] { "Terra joined", "Aqua: " + new string('x', 60) };
+        var p = new LinkPanel();
+        string[] lines = p.Render(s).Split('\n');
+        Check(lines[0].EndsWith(" (1/9)") && lines[0].Length <= LinkPanel.LineChars, "main page: " + lines[0]);
+        Select(p, s, "Chat");
+        p.Confirm(s);
+        p.Down(s);
+        lines = p.Render(s).Split('\n');
+        Check(lines[0].StartsWith("Terra joined"), "the older chat line first: " + lines[0]);
+        Check(lines[1].EndsWith("... (2/8)") && lines[1].Length <= LinkPanel.LineChars, "chat page: " + lines[1]);
+    }
+
     public static void AddressAndTyping()
     {
         int[] f;
@@ -215,6 +298,57 @@ internal static class LinkPanelTests
             Check(game.Length == text.Length, page + ": plain game text");
             if (page == LinkPage.SteamList) Check(lines[0].Contains("(10/22)"), "a long list says where the cursor is: " + lines[0]);
             s.InSession = true;
+        }
+    }
+
+    /// <summary>
+    /// Other players' lobby, session and host names reach the window as they were sent, and some characters grow in
+    /// game text (an ellipsis is three dots): every line and every page stays within the limits in game text bytes,
+    /// and the whole page with its NUL fits the game's 0x200-byte text buffers.
+    /// </summary>
+    public static void FitsTheGameTextBuffers()
+    {
+        Check(GameUi.PanelTextBytes < 0x200, "the window's text and its NUL fit 0x200 bytes: " + GameUi.PanelTextBytes);
+        string dots = new string('\u2026', 60);
+        string mixed = "";
+        for (int i = 0; i < 12; i++) mixed += "\u2026\u00e9\u6f22\u2014\u201c\ud83d\ude00";
+        LinkState s = InSteamSession();
+        s.Status = "Connected via Steam \u2014 " + dots;
+        s.MatchStatus = dots;
+        s.OfferSlot = 1;
+        s.OfferName = dots;
+        s.Recent = new[] { "Aqua: " + dots, mixed };
+        s.Players[1].Name = dots;
+        s.Players[1].Where = mixed;
+        var lobbies = new LinkSession[8];
+        for (int i = 0; i < lobbies.Length; i++) lobbies[i] = new LinkSession { Label = (i % 2 == 0 ? dots : mixed) + i, Id = (ulong)(i + 1) };
+        s.SteamLobbies = lobbies;
+        var lan = new LinkSession[8];
+        for (int i = 0; i < lan.Length; i++) lan[i] = new LinkSession { Label = (i % 2 == 0 ? mixed : dots) + i, Host = "192.168.1." + (i + 2), Port = 7777 };
+        s.LanSessions = lan;
+
+        foreach (LinkPage page in new[] { LinkPage.Main, LinkPage.SteamList, LinkPage.LanList, LinkPage.Players, LinkPage.Chat })
+        {
+            var p = new LinkPanel();
+            s.InSession = page != LinkPage.SteamList && page != LinkPage.LanList;
+            if (page != LinkPage.Main)
+            {
+                if (page == LinkPage.SteamList || page == LinkPage.LanList) { Select(p, s, "Join a session"); p.Confirm(s); }
+                Select(p, s, page == LinkPage.SteamList ? "Steam lobbies" : page == LinkPage.LanList ? "LAN sessions" : page == LinkPage.Players ? "Players (" : "Chat");
+                p.Confirm(s);
+            }
+            for (int step = 0; step < 12; step++, p.Down(s))
+            {
+                string text = p.Render(s);
+                byte[] game = GameUi.ToGameText(text, int.MaxValue);
+                string shown = System.Text.Encoding.ASCII.GetString(game);
+                Check(game.Length <= LinkPanel.MaxLines * (LinkPanel.LineChars + 1) && game.Length <= GameUi.PanelTextBytes,
+                    page + ": " + game.Length + " bytes of game text:\n" + shown);
+                string[] lines = shown.Split('\n');
+                Check(lines.Length <= LinkPanel.MaxLines, page + ": " + lines.Length + " lines");
+                foreach (string l in lines) Check(l.Length <= LinkPanel.LineChars, page + ": line of " + l.Length + " bytes: " + l);
+                Check(Array.FindAll(lines, l => l.StartsWith("> ")).Length == 1, page + ": exactly one choice is marked");
+            }
         }
     }
 }

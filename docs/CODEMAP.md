@@ -31,7 +31,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/LobbyNet.cs` | Starts and drives the Mirage Arena lobby's network flow; exchanges slot buffers with `NetService`; keeps the library and channel A running through a match |
 | `src/Game/CharacterModels.cs` | Ventus/Aqua/Terra models in the Mirage Arena: whether one is loaded, loading another player's character in the lobby with the game's loader, holding that player back until it is there |
 | `src/Game/GameUi.cs` | MirageNet's notices and questions in the game's own windows (info banner, OK and Yes/No message box, the in-game Mirage Link's buttonless box); the pad's input lock (menu bit) and whether a menu or box is open |
-| `src/Game/InGameLink.cs` | The in-game Mirage Link: opens with F9 or a held Select, reads the game's pad (and the keyboard for typing), runs the same NetService calls as the window |
+| `src/Game/InGameLink.cs` | The in-game Mirage Link: opens with F9 or a held Select, reads the game's pad (and the keyboard for typing), runs the same NetService calls as the window; closes when an arena match starts |
 | `src/Game/LinkPanel.cs` | The in-game Mirage Link's pages, choices, address editor and text, without game memory (unit-tested) |
 | `src/Game/EnemySync.cs` | Enemy network handles in matches (the PC stubbed the enemy manager's handle function), so the host's enemies are shared |
 | `src/Game/StyleSync.cs` | Command Styles online: per-player resource groups (getter and loader patches) and the confirmation safety net; `StyleRules` (pure, unit-tested) |
@@ -251,7 +251,8 @@ flowchart TD
 - A LAN reply (`LanDiscovery.Reply`) and a Steam lobby's data (`mn_proto`, `mn_build`, `mn_mod`, set in
   `SteamLobby.Poll` after a create) carry the protocol, the game fingerprint and the build id, so
   `SessionCompat.WhyNotJoinable` can give the same reason the host's HELLO check would. The window greys sessions
-  that fail it and asks before joining one anyway (`LinkWindow.ConfirmJoin`).
+  that fail it and asks before joining one anyway (`LinkWindow.ConfirmJoin`), as does the in-game Mirage Link
+  (`LinkPage.ConfirmJoin`).
 
 ### e) Install and release flow
 

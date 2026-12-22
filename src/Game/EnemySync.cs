@@ -17,6 +17,9 @@ namespace MirageNet.Game
     /// in bits 28-31, the object's category (+0x28) in bits 24-27, and an index that counts the enemies spawned
     /// since the match started, the same in every game because every game spawns the same enemies in the same
     /// order. Outside network games, or without the game's network-id table, the answer stays 0.
+    /// The index relies on that order: the handle carries no kind of enemy, so if one game spawns an enemy the others
+    /// don't, or in another order, its later enemies pair with other enemies' records, and nothing detects the
+    /// mismatch yet. Open item.
     /// </summary>
     public static unsafe class EnemySync
     {

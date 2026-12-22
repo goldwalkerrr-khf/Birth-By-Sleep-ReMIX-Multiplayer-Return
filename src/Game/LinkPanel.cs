@@ -5,7 +5,7 @@ using System.Text;
 namespace MirageNet.Game
 {
     /// <summary>The pages of the in-game Mirage Link.</summary>
-    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing }
+    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin }
 
     /// <summary>What a choice in the in-game Mirage Link asks the game side to do.</summary>
     public enum LinkCommand
@@ -56,6 +56,7 @@ namespace MirageNet.Game
     {
         public string Label = "";
         public bool Joinable = true;
+        public string Reason = "";  // why it can't be joined ("" when it can)
         public ulong Id;
         public string Host = "";
         public int Port;
@@ -99,6 +100,7 @@ namespace MirageNet.Game
         private readonly StringBuilder _typed = new StringBuilder();
         private readonly int[] _address = { 127, 0, 0, 1, 7777 };
         private int _field;
+        private LinkSession _joining;   // the session the join question is about
 
         public LinkPage Page { get { return _page; } }
         public int Cursor { get { return _cursor; } }
@@ -216,6 +218,15 @@ namespace MirageNet.Game
                     items.Add(Back("No, stay"));
                     items.Add(Do("Yes, leave the session", LinkCommand.Leave, 0));
                     break;
+                case LinkPage.ConfirmJoin:
+                    items.Add(Back("No, go back"));
+                    if (_joining != null)
+                    {
+                        Item yes = Join(_joining);
+                        yes.Label = "Yes, try anyway";
+                        items.Add(yes);
+                    }
+                    break;
             }
             return items;
         }
@@ -296,6 +307,12 @@ namespace MirageNet.Game
             {
                 if ((int)it.To < 0) return Cancel();
                 return Open(it.To, it.Text);
+            }
+            // a session that looks incompatible asks first, as the Mirage Link window does (the host checks again)
+            if ((it.Command == LinkCommand.JoinSteam || it.Command == LinkCommand.JoinAddress) && !it.Session.Joinable && _page != LinkPage.ConfirmJoin)
+            {
+                _joining = it.Session;
+                return Open(LinkPage.ConfirmJoin, null);
             }
             switch (it.Command)
             {
@@ -394,6 +411,11 @@ namespace MirageNet.Game
                     break;
                 case LinkPage.Testing: head.Add("Testing options (as in the Mirage Link window):"); break;
                 case LinkPage.ConfirmLeave: head.Add("Leave the session? Everyone else stays in it."); break;
+                case LinkPage.ConfirmJoin:
+                    head.Add("This session can't be joined from here:");
+                    head.Add((_joining == null ? "" : _joining.Reason) + ".");
+                    head.Add("Try anyway? The host checks again.");
+                    break;
                 case LinkPage.Address:
                     var a = new StringBuilder();
                     for (int i = 0; i < 5; i++)
@@ -410,7 +432,12 @@ namespace MirageNet.Game
             List<Item> items = Items(s);
             if (_cursor >= items.Count) _cursor = Math.Max(0, items.Count - 1);
             int room = Math.Max(3, MaxLines - head.Count);
-            if (items.Count > room) head[head.Count - 1] += " (" + (_cursor + 1) + "/" + items.Count + ")";
+            if (items.Count > room)
+            {
+                // the head line is cut first, so a long chat or status line keeps the position visible
+                string position = " (" + (_cursor + 1) + "/" + items.Count + ")";
+                head[head.Count - 1] = Cut(head[head.Count - 1], LineChars - position.Length) + position;
+            }
             int first = Math.Max(0, Math.Min(_cursor - room / 2, items.Count - room));
             int last = Math.Min(items.Count, first + room);
             var lines = new List<string>(head);
@@ -428,8 +455,17 @@ namespace MirageNet.Game
         private static void Line(StringBuilder sb, string text)
         {
             if (sb.Length > 0) sb.Append('\n');
-            string t = (text ?? "").Replace('\n', ' ');
-            sb.Append(t.Length > LineChars ? t.Substring(0, LineChars - 3) + "..." : t);
+            sb.Append(Cut(text, LineChars));
+        }
+
+        /// <summary>
+        /// The text as one line of game text of at most <paramref name="chars"/> characters. It is cut on the game
+        /// text: other players' names can hold characters that grow there (an ellipsis is three dots).
+        /// </summary>
+        private static string Cut(string text, int chars)
+        {
+            string t = Encoding.ASCII.GetString(GameUi.ToGameText((text ?? "").Replace('\n', ' '), int.MaxValue));
+            return t.Length > chars ? t.Substring(0, chars - 3) + "..." : t;
         }
     }
 }

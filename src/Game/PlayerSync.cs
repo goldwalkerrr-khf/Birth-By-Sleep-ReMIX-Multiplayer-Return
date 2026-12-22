@@ -147,7 +147,10 @@ namespace MirageNet.Game
         /// Both kinds need an enemy record count (+0x20C) of 0..<see cref="MaxEnemyRecords"/>, the rule the enemies'
         /// reader follows. The keyblade id (+0x9C) and the deck bytes (+0xBA..+0x162) are not range-checked yet: the
         /// sizes of the game's keyblade and command tables (the ones the match preload reads) are not known, so there is
-        /// no range to check them against. Open item: check them once those sizes are in docs/RE-NOTES.md.
+        /// no range to check them against. The enemy records' fields from +0x210 (state index, motion, HP, flags) and
+        /// the style tokens at +0x11C..+0x11F are not range-checked either: their valid ranges (the enemies' state
+        /// and motion tables, the style table's tokens) are not mapped yet. Open item: check them once those sizes
+        /// and ranges are in docs/RE-NOTES.md.
         /// </summary>
         public static bool AcceptMatchBuffer(byte[] buffer)
         {
