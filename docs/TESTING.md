@@ -340,8 +340,9 @@ same MirageNet build; a mismatch is refused when connecting.
 ### Experimental: an arena match together
 
 Everything after connecting happens in the game (RE-NOTES §12 and §13). With two copies on one PC, the match start
-has run with two players and both games loaded the arena room; in the last test nobody spawned there, which is fixed
-but not yet tested, and the match itself has not run. So the next tests are about what happens, not about playing:
+has run with two players, both are in one arena and round 1 starts. The fixes from the fifth and sixth tests are not
+yet tested (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)), and damage, rounds and results have not run. So the next tests
+are about what happens, not about playing:
 
 1. Connect the two games (above). Walk into the Mirage Arena lobby in both: while connected, the lobby goes online by
    itself (`[Arena] AutoOnline`), and you see each other. *Ghost self-test* stays off.

@@ -72,7 +72,8 @@ Never attach the exe or any other game file, and read what you paste first (see 
    lists: in `Addresses.cs` the build fingerprint (`PeTimeDateStamp`, `PeSizeOfImage`), `Signatures`, every RVA and
    the research vtables, plus the build named in its summary comment; the RVAs in `NetLib.cs` and those written
    inline in `LobbyNet.cs` (the lobby vtable), `NetPlayers.cs`, `PlayerSync.cs`, `MatchNet.cs`, `GameUi.cs`,
-   `CharacterModels.cs` and `GameState.cs` (the player class vtables), which
+   `CharacterModels.cs`, `StyleSync.cs`, `EnemySync.cs`, `InGameLink.cs` and `GameState.cs` (the player class
+   vtables), which
    `git grep -n -E '0x[0-9A-Fa-f]{5,}' -- src/Game` lists together with the PSP addresses in comments; the
    installer constants (`SupportedTimeDateStamp`, `SupportedSizeOfImage`, `SupportedBuildText` in
    `scripts/common.ps1`, and `SUPPORTED_STAMP`, `SUPPORTED_SIZE`, `SUPPORTED_BUILD_TEXT` in `scripts/common.sh`);
@@ -95,17 +96,18 @@ Never attach the exe or any other game file, and read what you paste first (see 
 
 MirageNet can't support two game builds at once today. `Addresses.cs` holds one set of `const` values,
 `GameBuild.Check` compares one timestamp and image size, more RVAs are written inline in `NetLib.cs`, `LobbyNet.cs`,
-`NetPlayers.cs`, `PlayerSync.cs`, `MatchNet.cs`, `GameUi.cs`, `CharacterModels.cs` and `GameState.cs`, and the
-installers hold one supported pair. Supporting the new build therefore drops the old one. Steam updates every copy, so
-this is normally what players need; supporting two builds would take a table of addresses per build, chosen at
-start-up, and a list of builds in the installers.
+`NetPlayers.cs`, `PlayerSync.cs`, `MatchNet.cs`, `GameUi.cs`, `CharacterModels.cs`, `StyleSync.cs`, `EnemySync.cs`,
+`InGameLink.cs` and `GameState.cs`, and the installers hold one supported pair. Supporting the new build therefore
+drops the old one. Steam updates every copy, so this is normally what players need; supporting two builds would take
+a table of addresses per build, chosen at start-up, and a list of builds in the installers.
 
 ### What `--deep` checks
 
 * The build signatures in `Addresses.Signatures`, the same bytes `GameBuild.Check` compares at start-up.
 * The byte checks written inline in `src/Game/*.cs`, wherever an RVA is followed by the expected bytes: the functions
-  MirageNet calls (`Bind(0x..., "...")`) and the sites it patches (`CodePatch.Install` or `Replace` with
-  `Hex("...")`). Each result names its source file and line.
+  MirageNet calls (`Bind(0x..., "...")`), the code it checks before a patch (`Verify(0x..., "...")` in
+  `StyleSync.cs` and `EnemySync.cs`) and the sites it patches (`CodePatch.Install` or `Replace` with `Hex("...")`).
+  Each result names its source file and line.
 
 Not checked: the weapon creator in `PlayerSync.cs` (its bytes are written as an array), the research vtables, the
 vtables in `LobbyNet.cs` and `GameState.cs`, and data addresses, which have no bytes to compare: those in
