@@ -156,15 +156,48 @@ internal static class MatchChecksTests
         try
         {
             byte[] start = MatchWire.StartMessage(Settings, new byte[] { 0, 2, 4 }, new byte[] { 0, 1, 2 });
-            Check(start.Length == 17, "the longest match message (a 3-player Start) is " + start.Length + " bytes");
+            Check(start.Length == 17 && start.Length == MatchWire.MaxMessageBytes,
+                "the longest match message (a 3-player Start) is " + start.Length + " bytes, the cap " + MatchWire.MaxMessageBytes);
             MatchNet.OnEvent(1, start);
             Check(Queued() == 1, "a full Start is queued");
-            var longer = new byte[start.Length + 1];
-            Buffer.BlockCopy(start, 0, longer, 0, start.Length);
-            MatchNet.OnEvent(1, longer);
+
+            // Every kind of message with bytes added after it, up to past the length of a full Start, is unreadable
+            // and not queued. So nothing longer than a full Start is ever read, with or without the length cap.
+            byte[][] readable =
+            {
+                MatchWire.RecruitMessage(Settings), MatchWire.AcceptMessage(Settings),
+                MatchWire.Simple(MatchWire.RecruitEnd), MatchWire.Simple(MatchWire.Join),
+                MatchWire.Simple(MatchWire.Leave), MatchWire.Simple(MatchWire.Cancel),
+                MatchWire.DenyMessage(MatchWire.DenyFull), MatchWire.ReadyMessage(true), MatchWire.ReadyMessage(false),
+                MatchWire.StartMessage(Settings, new byte[] { 0 }, new byte[] { 0 }),
+                MatchWire.StartMessage(Settings, new byte[] { 0, 2 }, new byte[] { 0, 1 }), start,
+            };
+            MatchWire.Message m;
+            foreach (byte[] msg in readable)
+            {
+                Check(MatchWire.TryRead(msg, out m), MatchWire.KindName(msg[1]) + " is not readable");
+                for (int extra = 1; msg.Length + extra <= MatchWire.MaxMessageBytes + 2; extra++)
+                {
+                    var longer = new byte[msg.Length + extra];
+                    Buffer.BlockCopy(msg, 0, longer, 0, msg.Length);
+                    Check(!MatchWire.TryRead(longer, out m),
+                        MatchWire.KindName(msg[1]) + " of " + msg.Length + " bytes is readable with " + extra + " more");
+                    MatchNet.OnEvent(1, longer);
+                }
+            }
+            // A Start listing one member more than a match has, its length matching that count.
+            byte[] four = new byte[3 + MatchWire.SettingsBytes + 2 * (MatchWire.MaxMembers + 1)];
+            Buffer.BlockCopy(start, 0, four, 0, start.Length);
+            four[2 + MatchWire.SettingsBytes] = (byte)(MatchWire.MaxMembers + 1);
+            four[four.Length - 2] = 5;
+            four[four.Length - 1] = (byte)MatchWire.MaxMembers;
+            Check(!MatchWire.TryRead(four, out m), "a Start with " + (MatchWire.MaxMembers + 1) + " members is readable");
+            MatchNet.OnEvent(1, four);
             var huge = new byte[4096];
             huge[0] = MatchWire.Tag;
             huge[1] = MatchWire.Recruit;
+            Buffer.BlockCopy(Settings, 0, huge, 2, Settings.Length);
+            Check(!MatchWire.TryRead(huge, out m), "a 4096-byte Recruit is readable");
             MatchNet.OnEvent(1, huge);
             Check(Queued() == 1, "longer messages are not queued (" + Queued() + " queued)");
             for (int i = 0; i < 200; i++) MatchNet.OnEvent(1, MatchWire.ReadyMessage(i % 2 == 0));

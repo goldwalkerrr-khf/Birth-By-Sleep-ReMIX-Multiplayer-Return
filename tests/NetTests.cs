@@ -123,9 +123,9 @@ internal static class NetTests
         Add("Lobby: another character waits for its model", MatchTests.OtherCharactersWaitForTheirModel);
         Add("Arena match settings are checked against the values a recruiter can send", MatchChecksTests.SettingsAreThoseARecruiterSends);
         Add("Arena match buffers: enemy counts and the host block's phase are in range", MatchChecksTests.MatchBuffersHaveValidEnemyCountsAndHostBlock);
-        Add("Arena match messages: longer than a Start is dropped, and each player's share of the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
+        Add("Arena match messages: nothing longer than a full Start is readable or queued, and each player's share of the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
         Add("Arena match messages: only readable ones are queued, and each player keeps room in the queue", MatchChecksTests.MatchMessageQueueKeepsRoomForEachPlayer);
-        Add("Arena match: a joiner gives up when the recruiter goes quiet for over 10 s", MatchChecksTests.JoinerGivesUpWhenTheRecruiterGoesQuiet);
+        Add("Arena match: a joiner gives up when the recruiter goes quiet for over " + MirageNet.Game.MatchRules.RecruiterQuietMs / 1000 + " s", MatchChecksTests.JoinerGivesUpWhenTheRecruiterGoesQuiet);
         Add("Arena match banners: one of each kind per player every few seconds, counted once shown; a new recruitment waits 2 s after one ended", MatchChecksTests.BannersAndRecruitsArePaced);
         Add("In-game windows: no format characters reach the game", MatchChecksTests.GameWindowTextHasNoFormatCharacters);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
@@ -675,6 +675,28 @@ internal static class NetTests
         PumpFor(300, host.Poll, guest.Poll);
         Check(received.Count > 0, "nothing received on the unreliable channel");
         for (int i = 1; i < received.Count; i++) Check(received[i] > received[i - 1], "unreliable delivery went backwards");
+
+        // The sequence numbers below are counted from the guest's last one, so the host must have got that packet.
+        Check(received[received.Count - 1] == 199,
+            "the host's last unreliable packet is #" + received[received.Count - 1] + ", not the last one sent (#199)");
+
+        // Older sequence numbers, sent straight from the socket: the last one again and one 10 behind, then the next
+        // newer one. The newer one reaches the game and the older ones don't. It is sent after them, so once it has
+        // arrived they have been read too (and had they come after it, they would be older still).
+        ushort[] seqs = UnreliableSendSeqs(guest, guestConn);
+        ushort last = seqs[Channels.State];
+        int before = received.Count;
+        seqs[Channels.State] = (ushort)(last - 1);
+        SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(-1));
+        seqs[Channels.State] = (ushort)(last - 11);
+        SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(-2));
+        seqs[Channels.State] = last;
+        SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(1000));
+        PumpUntil(() => received.Contains(1000), 2000, host.Poll, guest.Poll);
+        Check(!received.Contains(-1), "a packet with the last sequence number again was delivered");
+        Check(!received.Contains(-2), "a stale packet (10 sequence numbers behind) was delivered");
+        Check(received.Count == before + 1,
+            (received.Count - before) + " packets delivered after the stale ones and the newer one, not 1");
         host.Dispose();
         guest.Dispose();
     }
@@ -1129,9 +1151,19 @@ internal static class NetTests
         host.Session.Leave("done");
     }
 
+    private static ushort[] UnreliableSendSeqs(UdpTransport t, int connection)
+    {
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var byHandle = (System.Collections.IDictionary)typeof(UdpTransport).GetField("_byHandle", flags).GetValue(t);
+        object conn = byHandle[connection];
+        var pub = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+        return (ushort[])conn.GetType().GetField("UnreliableSendSeq", pub).GetValue(conn);
+    }
+
     /// <summary>
     /// Sends one unreliable datagram straight from a transport's socket, bypassing its size check, the way a
-    /// modified client could. Uses reflection to reach the connection id and the unreliable sequence counter.
+    /// modified client could. Uses reflection to reach the connection id and the unreliable sequence counter
+    /// (<see cref="UnreliableSendSeqs"/> lets a test set that counter first).
     /// </summary>
     private static void SendRawUnreliable(UdpTransport t, int connection, byte channel, byte[] msg)
     {
@@ -1245,13 +1277,27 @@ internal static class NetTests
         int relayed = 0;
         foreach (string s in g2.States) if (s.StartsWith(g1.Session.LocalSlot + ":a")) relayed++;
         Check(relayed >= statesSent * 0.6, "too few relayed state packets: " + relayed + " of " + statesSent);
-        int chats = 0;
-        foreach (string c in g2.Chat) if (c.StartsWith("A:msg")) chats++;
-        int sent = 0;
-        foreach (string c in host.Chat) if (c.StartsWith("A:msg")) sent++;
-        Check(chats == sent && sent > 0, "reliable chat lost under packet loss (" + chats + " of " + sent + ")");
+        // Reliable chat: every chat g1 sent reaches the host and, relayed, g2, each once and in the order sent.
+        int atHost = chatsAt(host), atG2 = chatsAt(g2);
+        Check(statesSent > 0 && atHost == statesSent, "reliable chat lost on the way to the host (" + atHost + " of " + statesSent + ")");
+        Check(atG2 == statesSent, "reliable chat lost on the way to g2 (" + atG2 + " of " + statesSent + ")");
+        CheckChatsInOrder(host, "the host");
+        CheckChatsInOrder(g2, "g2");
         host.Session.Leave("done");
         PumpFor(100, g1.Poll, g2.Poll);
+    }
+
+    /// <summary>The "A:msg&lt;n&gt;" chats a peer got carry n = 0, 2, 4, ... in order, with none missing or repeated.</summary>
+    private static void CheckChatsInOrder(Peer p, string who)
+    {
+        int expect = 0;
+        foreach (string c in p.Chat)
+        {
+            if (!c.StartsWith("A:msg")) continue;
+            int n = int.Parse(c.Substring(5));
+            Check(n == expect, who + " got chat #" + n + " where #" + expect + " was next");
+            expect += 2;
+        }
     }
 
     private static void LogRedaction()
