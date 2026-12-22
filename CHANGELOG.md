@@ -46,7 +46,8 @@ must update.
   stops with a named error on a failed download or any mismatch. A package placed in `deps\` by hand allows offline
   builds. The pins are part of the build id.
 - The installers copy `BouncyCastle.Cryptography.dll` after checking its pinned SHA-256, record its hash in
-  `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file). A
+  `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file, and
+  only when a MirageNet assembly is next to it; otherwise it is kept and listed under Kept). A
   `BouncyCastle.Cryptography.dll` already in a game folder without MirageNet (no `MirageNet.dll`, no install record)
   belongs to someone else: a different file stops the install before any change, and the pinned file is kept,
   recorded as there before MirageNet (also across reinstalls), and left by uninstall. It is MirageNet's own, and is
@@ -141,6 +142,13 @@ must update.
   that partial folder again.
 - `tools/check-repo.ps1` now checks files with non-ASCII characters or quotes in their names; before, git listed
   such names quoted and the check skipped them. A listed file that can't be opened is reported as a problem.
+- Reinstalling after the `MirageNet` folder was deleted now records the earlier config backup again, so uninstall
+  still puts the original config back. When the install record doesn't name a config backup that is on disk,
+  uninstall lists it under Kept (the newest one with the hint to run `-RestoreBackup`) and no longer says the folder
+  is as it was before.
+- `uninstall -Purge` in Windows PowerShell 5.1 removes a junction or symbolic link (the `MirageNet` folder itself or
+  anything inside it) as a link only, and leaves the folder it points to as it is. The Linux uninstaller already
+  worked this way.
 
 ### Protocol
 

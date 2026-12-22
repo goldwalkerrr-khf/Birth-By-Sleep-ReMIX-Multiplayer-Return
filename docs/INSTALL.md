@@ -37,7 +37,8 @@ ZIP. Double-clicked, it starts the guided mode (below); with any option it runs 
    another mod later adds the very same pinned file, it is taken as MirageNet's and uninstall removes it; restore it
    from that mod if it stops loading;
 4. backs up an existing `...exe.config` that isn't MirageNet's (for example another mod's) to
-   `...exe.config.bak-<date>-<time>`;
+   `...exe.config.bak-<date>-<time>`. If the install record is gone (the `MirageNet` folder was deleted) while
+   MirageNet's config is in place, it records the newest such backup again, so uninstall still puts it back;
 5. copies the three files through temporary files, so a failed copy never leaves a half-written file;
 6. writes `<game>\MirageNet\install.json`: version and build id, each installed file with its SHA-256, the config
    backup if any, and the install time.
@@ -97,12 +98,18 @@ questions. It refuses while the game is running, then:
 * removes `MirageNet.dll` only if it matches the SHA-256 in the install record, or, without a record (a manual
   install), if it is a MirageNet assembly; otherwise it keeps the file and warns;
 * removes `BouncyCastle.Cryptography.dll` only if it matches the SHA-256 in the install record, or, without a record,
-  if it is the exact file MirageNet ships (the pinned SHA-256). A record from a version that didn't install it, or
-  a record that marks it as there before MirageNet, means the file is someone else's, so it stays;
+  if it is the exact file MirageNet ships (the pinned SHA-256) and a MirageNet assembly was found next to it. A record
+  from a version that didn't install it, a record that marks it as there before MirageNet, or no record and no
+  MirageNet assembly (the pinned file left for another mod, as install treats it) means the file may be someone
+  else's, so it stays;
 * removes the config only if it is MirageNet's (it names `MirageNet.Loader`);
-* puts back the config backup recorded at install. Without a record it doesn't guess: it names the newest
+* puts back the config backup recorded at install, and lists any other `...exe.config.bak-*` backup the record
+  doesn't name as kept; when nothing was put back, the newest one carries the hint to run `-RestoreBackup` next
+  (not under `-WhatIf`, which leaves the record in place). Without a record it doesn't guess: it names the newest
   `...exe.config.bak-*` file, and `-RestoreBackup` restores it;
-* removes the install record and keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`;
+* removes the install record and keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`.
+  `-Purge` removes a junction or symbolic link (the folder itself or one inside it) as a link only, never the
+  contents of the folder it points to;
 * prints what it removed, restored and kept. It says the folder is as before only when that is true.
 
 `-WhatIf` and `-GameDir` work as for install.

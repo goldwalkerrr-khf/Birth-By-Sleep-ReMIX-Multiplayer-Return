@@ -150,18 +150,25 @@ used. It checks:
 * install from the ZIP and the install record (`MirageNet\install.json`: files and hashes, build id, version, time);
 * reinstall over itself, then an uninstall that leaves only the exe;
 * a foreign config backed up at install and restored by uninstall;
+* a reinstall after the `MirageNet` folder was removed (no record, MirageNet's config in place) records the earlier
+  backup again and makes no second one, and uninstall restores it; a record that doesn't name a backup on disk lists
+  it, and an older one, as kept, without saying the folder is as before; only the newest gets the `-RestoreBackup`
+  hint, a `-WhatIf` run gives none, and `-RestoreBackup` then restores it;
 * `-WhatIf` changes nothing, for install and uninstall;
 * a wrong exe build (or a file that isn't an exe, or a folder without the exe) refused, and `-Force`;
 * uninstall keeps a `MirageNet.dll` or a `BouncyCastle.Cryptography.dll` that doesn't match the record (or, for the
   latter, that an older record doesn't list), and handles a manual install (no record: the pinned BouncyCastle file
-  is removed, any other kept) and `-RestoreBackup`;
+  is removed only next to a MirageNet assembly, and kept on its own or next to a `MirageNet.dll` that isn't
+  MirageNet's; any other is kept) and `-RestoreBackup`;
 * a release package without the pinned `BouncyCastle.Cryptography.dll`, or with other bytes under that name, is
   refused before anything in the game folder changes;
 * a `BouncyCastle.Cryptography.dll` already in the game folder is replaced only when it is provably MirageNet's (the
   record's hash, or a published pin next to MirageNet), and stops the install with nothing changed otherwise: next
   to `MirageNet.dll`, next to a record without it, and when the recorded file has changed; `common.ps1` and
   `common.sh` list the same published pins;
-* settings and logs kept, and `-Purge`;
+* settings and logs kept, and `-Purge`; `-Purge` removes a link inside `MirageNet\` and `MirageNet\` itself as a
+  link (a junction on Windows, a symbolic link elsewhere) as links only, and the folders they point to stay as they
+  are;
 * only backup names the installer makes (with an optional `-2` suffix) are accepted from an install record;
 * the Steam library list read from `libraryfolders.vdf` text (escapes, the old format), and the game found in every
   library of a fake Steam root (`MIRAGENET_STEAM_ROOT`) with two extra libraries, each folder once;
@@ -253,8 +260,11 @@ Deck) the same way, with bash and coreutils only. It needs no build: it makes it
 `MirageNet.dll` and `BouncyCastle.Cryptography.dll` (its copies of `common.sh` and `common.ps1` pin the dummy's
 hash), fake game folders with the dummy exe, and fake Steam roots, and runs every script with a fake `HOME`,
 so the real `~/.steam` is never read. It checks the same cases as the PowerShell test (record, reinstall, backups and
-their names, `--what-if`, wrong builds and `--force`, kept files, a package without the pinned BouncyCastle DLL, no
-record and `--restore-backup`, `--purge`), plus:
+their names, a reinstall after the `MirageNet` folder was removed and a record that doesn't name a backup (with the
+`--restore-backup` hint for the newest only, none under `--what-if`), `--what-if`, wrong builds and `--force`, kept
+files, a package without the pinned BouncyCastle DLL, no record (the pinned BouncyCastle DLL removed only next to a
+MirageNet assembly) and `--restore-backup`, `--purge` with a symbolic link inside `MirageNet/` and `MirageNet/` itself
+as a link), plus:
 
 * the game found in the native and Flatpak Steam roots and every library in their `libraryfolders.vdf` (one of them
   named like an SD card, one missing), each once, and `--steam-root` / `MIRAGENET_STEAM_ROOT`;

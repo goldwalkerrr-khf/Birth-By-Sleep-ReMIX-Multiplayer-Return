@@ -126,7 +126,18 @@ if (Test-Path -LiteralPath $bcTarget) {
     }
 }
 if ($old -and (Test-BackupName $old.configBackup) -and (Test-Path -LiteralPath (Join-Path $GameDir $old.configBackup))) { $backupName = $old.configBackup }
-if ((Test-Path -LiteralPath $config) -and -not (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)) {
+$configIsMine = (Test-Path -LiteralPath $config) -and (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)
+# No install record (the MirageNet folder was removed) but MirageNet's config in place: the config it replaced is the
+# newest backup an earlier install made, so that one is recorded again and uninstall still puts it back.
+if (-not $old -and $configIsMine) {
+    $earlier = Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File | Where-Object { Test-BackupName $_.Name } |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if ($earlier) {
+        $backupName = $earlier.Name
+        Step "record the config backup $backupName from an earlier install again (the install record was gone)"
+    }
+}
+if ((Test-Path -LiteralPath $config) -and -not $configIsMine) {
     if ($backupName) { Write-Warning "An earlier config backup stays on disk but is no longer recorded: $backupName" }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $backupName = "$configName.bak-$stamp"

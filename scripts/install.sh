@@ -133,7 +133,21 @@ if [[ -e $BC_TARGET ]]; then
     fi
 fi
 if ((MANIFEST_OK)) && valid_backup_name "$MANIFEST_BACKUP" && [[ -e $GAME_DIR/$MANIFEST_BACKUP ]]; then BACKUP=$MANIFEST_BACKUP; fi
-if [[ -f $CONFIG ]] && ! is_mirage_config "$CONFIG"; then
+CONFIG_IS_MINE=0
+if is_mirage_config "$CONFIG"; then CONFIG_IS_MINE=1; fi
+# No install record (the MirageNet folder was removed) but MirageNet's config in place: the config it replaced is the
+# newest backup an earlier install made, so that one is recorded again and uninstall still puts it back.
+if ((!MANIFEST_OK && CONFIG_IS_MINE)); then
+    earlier=''
+    for f in "$GAME_DIR/$CONFIG_NAME".bak-*; do
+        if [[ -f $f ]] && valid_backup_name "${f##*/}"; then earlier=${f##*/}; fi   # glob order is name order
+    done
+    if [[ -n $earlier ]]; then
+        BACKUP=$earlier
+        step "record the config backup $BACKUP from an earlier install again (the install record was gone)"
+    fi
+fi
+if [[ -f $CONFIG ]] && ((!CONFIG_IS_MINE)); then
     if [[ -n $BACKUP ]]; then warn "An earlier config backup stays on disk but is no longer recorded: $BACKUP"; fi
     stamp=$(date +%Y%m%d-%H%M%S)
     BACKUP="$CONFIG_NAME.bak-$stamp"

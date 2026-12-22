@@ -24,6 +24,22 @@ $restored = New-Object System.Collections.Generic.List[string]
 $kept = New-Object System.Collections.Generic.List[string]
 function Act([string]$Text) { if ($WhatIf) { Write-Host "What if: $Text" } }
 
+# Removes a folder and everything in it without going through links: a junction or symbolic link (a reparse point),
+# the folder itself or anything inside it, is removed as a link only, and what it points to is left as it is. Windows
+# PowerShell 5.1's Remove-Item -Recurse would also delete the contents of the folder a link points to.
+function Remove-TreeNoFollow([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [System.IO.Directory]::Delete($item.FullName, $false) }
+        else { [System.IO.File]::Delete($item.FullName) }
+    } elseif ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-TreeNoFollow $child.FullName }
+        Remove-Item -LiteralPath $item.FullName -Force
+    } else {
+        Remove-Item -LiteralPath $item.FullName -Force
+    }
+}
+
 $dll = Join-Path $GameDir 'MirageNet.dll'
 $config = Join-Path $GameDir $configName
 $dataDir = Join-Path $GameDir 'MirageNet'
@@ -32,6 +48,7 @@ $manifest = Read-InstallManifest $manifestPath
 if (-not $manifest) { Write-Host 'No install record (MirageNet\install.json) found; only files that are clearly MirageNet''s are removed.' }
 
 # MirageNet.dll: the one recorded at install (same SHA-256), or, without a record, an assembly named MirageNet.
+$dllIsMine = $false
 if (Test-Path -LiteralPath $dll) {
     $mine = $false
     $why = ''
@@ -43,6 +60,7 @@ if (Test-Path -LiteralPath $dll) {
         try { $mine = ([System.Reflection.AssemblyName]::GetAssemblyName($dll).Name -eq 'MirageNet') } catch { }
         if (-not $mine) { $why = 'it is not a MirageNet assembly' }
     }
+    $dllIsMine = $mine
     if ($mine) {
         Act 'remove MirageNet.dll'
         if (-not $WhatIf) { Remove-Item -LiteralPath $dll -Force }
@@ -54,8 +72,10 @@ if (Test-Path -LiteralPath $dll) {
 }
 
 # BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
-# install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
-# that did not install it, and an entry marked preExisting means the file was there before MirageNet: both stay.
+# install), the exact file MirageNet ships (the pinned SHA-256) next to a MirageNet assembly found above. A record
+# without an entry for it comes from a version that did not install it, and an entry marked preExisting means the file
+# was there before MirageNet: both stay. So does the pinned file without MirageNet next to it, as install treats it:
+# it may be another mod's copy.
 $bcName = $script:BouncyCastleFile
 $bcDll = Join-Path $GameDir $bcName
 if (Test-Path -LiteralPath $bcDll) {
@@ -69,8 +89,9 @@ if (Test-Path -LiteralPath $bcDll) {
         elseif ($entry) { $why = "it is not the $bcName recorded at install (different SHA-256)" }
         else { $why = 'the install record does not list it' }
     } else {
-        if ($have -eq $script:BouncyCastleSha256) { $mine = $true }
-        else { $why = "it is not the $bcName MirageNet ships (different SHA-256)" }
+        if ($have -ne $script:BouncyCastleSha256) { $why = "it is not the $bcName MirageNet ships (different SHA-256)" }
+        elseif (-not $dllIsMine) { $why = 'there is no install record and no MirageNet assembly next to it, so it may be another mod''s' }
+        else { $mine = $true }
     }
     if ($mine) {
         Act "remove $bcName"
@@ -119,12 +140,31 @@ if ($backup) {
         $restored.Add("$configName (from $backup)")
     }
 }
+# With a record, a backup the installer made that the record doesn't name (left by an install whose record was lost)
+# is not restored, only listed, so the summary never says the folder is as before while one is left. Once the record
+# is gone, -RestoreBackup restores the newest one, so only that one gets the hint, and only when this run removes the
+# record (not under -WhatIf) and nothing was restored into a free config place.
+if ($manifest) {
+    $newestName = $null
+    if (-not $WhatIf -and $restored.Count -eq 0 -and ($configIsMine -or -not (Test-Path -LiteralPath $config))) {
+        # The one -RestoreBackup picks: the last in name order.
+        $newestAll = Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File | Sort-Object Name -Descending | Select-Object -First 1
+        if ($newestAll) { $newestName = $newestAll.Name }
+    }
+    $unnamed = @(Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File |
+        Where-Object { (Test-BackupName $_.Name) -and $_.Name -ne $backup } | Sort-Object Name)
+    foreach ($f in $unnamed) {
+        $hint = ''
+        if ($f.Name -eq $newestName) { $hint = '; run uninstall.cmd -RestoreBackup to restore it' }
+        $kept.Add("$($f.Name) (backup the install record doesn't name, not restored$hint)")
+    }
+}
 
 # MirageNet\: the install record goes; settings, logs and research dumps stay unless -Purge.
 if (Test-Path -LiteralPath $dataDir) {
     if ($Purge) {
         Act 'remove the folder MirageNet\ and everything in it'
-        if (-not $WhatIf) { Remove-Item -LiteralPath $dataDir -Recurse -Force }
+        if (-not $WhatIf) { Remove-TreeNoFollow $dataDir }
         $removed.Add('MirageNet\ (settings, logs, research dumps, install record)')
     } else {
         if (Test-Path -LiteralPath $manifestPath) {

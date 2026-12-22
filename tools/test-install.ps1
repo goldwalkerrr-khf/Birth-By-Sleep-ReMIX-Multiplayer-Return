@@ -268,6 +268,48 @@ Case 'uninstall ignores a backup name in the record that points outside the game
     Remove-Item -LiteralPath $outside -Force
 }
 
+Case 'a reinstall after the MirageNet folder was removed records the earlier backup again' {
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
+    $before = Snapshot $g
+    $null = Run $install @{ GameDir = $g }
+    $bak = @(Get-ChildItem -LiteralPath $g -Filter '*.bak-*')[0].Name
+    Move-Item -LiteralPath (Join-Path $g 'MirageNet') (Join-Path $WorkDir ('moved-data-' + (Split-Path -Leaf $g)))
+    $r = Run $install @{ GameDir = $g }
+    Check 'a reinstall without the MirageNet folder succeeds' (-not $r.Error) $r.Error
+    Check 'the earlier backup is recorded again' ((Read-Manifest $g).configBackup -eq $bak) $r.Output
+    Check 'no second backup made' (@(Get-ChildItem -LiteralPath $g -Filter '*.bak-*').Count -eq 1) ''
+    $u = Run $uninstall @{ GameDir = $g }
+    Check 'uninstall restores it' (-not $u.Error -and $u.Output -match 'Restored:') "$($u.Error) $($u.Output)"
+    Check 'folder is back as before' ((Snapshot $g) -eq $before) (Snapshot $g)
+    # A record that doesn't name the backup (as an earlier version's reinstall left it): the backup is listed as kept,
+    # and the summary doesn't say the folder is as before. An older backup is there too: -RestoreBackup restores only
+    # the newest, so only that one gets the hint, and a dry run (the record stays) gives none.
+    $g2 = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g2 $configName), $foreignConfig)
+    $old2 = "$configName.bak-20200101-000000"
+    [System.IO.File]::WriteAllText((Join-Path $g2 $old2), $foreignConfig)
+    $before2 = Snapshot $g2
+    $null = Run $install @{ GameDir = $g2 }
+    $bak2 = @(Get-ChildItem -LiteralPath $g2 -Filter '*.bak-*' | Sort-Object Name -Descending)[0].Name
+    Check 'install made a new backup next to the older one' ($bak2 -ne $old2) $bak2
+    $manifestFile = Join-Path $g2 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.configBackup = $null
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $hint = "doesn't name, not restored; run uninstall.cmd -RestoreBackup to restore it)"
+    $w2 = Run $uninstall @{ GameDir = $g2; WhatIf = $true }
+    Check 'a dry run gives no -RestoreBackup hint' (-not $w2.Error -and $w2.Output -notmatch '-RestoreBackup') "$($w2.Error) $($w2.Output)"
+    $u2 = Run $uninstall @{ GameDir = $g2 }
+    Check 'an unrecorded backup is listed as kept' (-not $u2.Error -and (Test-Path -LiteralPath (Join-Path $g2 $bak2)) -and $u2.Output -match ('Kept:\s+' + [regex]::Escape($bak2))) "$($u2.Error) $($u2.Output)"
+    Check 'the older unrecorded backup is listed as kept too' ($u2.Output -match ('Kept:\s+' + [regex]::Escape($old2))) $u2.Output
+    Check 'the summary does not say the folder is as before' ($u2.Output -notmatch 'as it was before') $u2.Output
+    Check 'says how to restore the newest one' ($u2.Output.Contains("$bak2 (backup the install record $hint")) $u2.Output
+    Check 'no hint for the older one' (-not $u2.Output.Contains("$old2 (backup the install record $hint")) $u2.Output
+    $u3 = Run $uninstall @{ GameDir = $g2; RestoreBackup = $true }
+    Check '-RestoreBackup then restores it' (-not $u3.Error -and (Snapshot $g2) -eq $before2) "$($u3.Error) $(Snapshot $g2)"
+}
+
 Case '-WhatIf changes nothing' {
     $g = New-Game
     [System.IO.File]::WriteAllText((Join-Path $g $configName), $foreignConfig)
@@ -483,6 +525,17 @@ Case 'uninstall without an install record (manual install)' {
     Check 'a DLL that is not MirageNet is kept' (-not $u3.Error -and (Test-Path -LiteralPath (Join-Path $g2 'MirageNet.dll'))) $u3.Error
     Check 'a foreign config is kept' (Test-Path -LiteralPath (Join-Path $g2 $configName)) ''
     Check 'a BouncyCastle DLL that is not the pinned one is kept' (Test-Path -LiteralPath (Join-Path $g2 $bcName)) ''
+    # The pinned file with no MirageNet.dll next to it (removed by hand, or another mod's copy): kept, as install does.
+    $g3 = New-Game
+    Copy-Item -LiteralPath $builtBc (Join-Path $g3 $bcName)
+    $u4 = Run $uninstall @{ GameDir = $g3 }
+    Check 'the pinned BouncyCastle DLL without MirageNet.dll is kept' (-not $u4.Error -and (Test-Path -LiteralPath (Join-Path $g3 $bcName)) -and $u4.Output -match 'Kept:\s+BouncyCastle\.Cryptography\.dll') "$($u4.Error) $($u4.Output)"
+    # Next to a MirageNet.dll that is not MirageNet's: kept too.
+    $g4 = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g4 'MirageNet.dll'), 'some other file')
+    Copy-Item -LiteralPath $builtBc (Join-Path $g4 $bcName)
+    $u5 = Run $uninstall @{ GameDir = $g4 }
+    Check 'the pinned BouncyCastle DLL next to a foreign MirageNet.dll is kept' (-not $u5.Error -and (Test-Path -LiteralPath (Join-Path $g4 $bcName)) -and (Test-Path -LiteralPath (Join-Path $g4 'MirageNet.dll'))) "$($u5.Error) $($u5.Output)"
 }
 
 Case 'settings and logs are kept unless -Purge' {
@@ -500,6 +553,33 @@ Case 'settings and logs are kept unless -Purge' {
     Check '-Purge succeeds' (-not $u2.Error) $u2.Error
     Check '-Purge removes MirageNet\' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet'))) ''
     Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
+}
+
+Case '-Purge removes a link in MirageNet\ (or MirageNet\ itself as a link), never what it points to' {
+    # A junction on Windows (no admin rights needed), a symbolic link elsewhere.
+    $linkType = 'SymbolicLink'
+    if ($env:OS -eq 'Windows_NT') { $linkType = 'Junction' }
+    $g = New-Game
+    $null = Run $install @{ GameDir = $g }
+    $outside = Join-Path $WorkDir ('outside-' + (Split-Path -Leaf $g))
+    New-Item -ItemType Directory $outside | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $outside 'keep.txt'), 'outside data')
+    $null = New-Item -ItemType $linkType -Path (Join-Path $g 'MirageNet/research') -Target $outside
+    $u = Run $uninstall @{ GameDir = $g; Purge = $true }
+    Check '-Purge succeeds' (-not $u.Error) $u.Error
+    Check '-Purge removes MirageNet\' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet'))) ''
+    Check 'the folder a link inside it points to is untouched' ((Test-Path -LiteralPath (Join-Path $outside 'keep.txt')) -and [System.IO.File]::ReadAllText((Join-Path $outside 'keep.txt')) -eq 'outside data') ''
+    $g2 = New-Game
+    $outside2 = Join-Path $WorkDir ('outside-' + (Split-Path -Leaf $g2))
+    New-Item -ItemType Directory $outside2 | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $outside2 'keep.txt'), 'outside data')
+    $null = New-Item -ItemType $linkType -Path (Join-Path $g2 'MirageNet') -Target $outside2
+    $r2 = Run $install @{ GameDir = $g2 }
+    Check 'install into a linked MirageNet\ succeeds' (-not $r2.Error) $r2.Error
+    $u2 = Run $uninstall @{ GameDir = $g2; Purge = $true }
+    Check '-Purge of a linked MirageNet\ succeeds' (-not $u2.Error) $u2.Error
+    Check 'the link is removed' (-not (Test-Path -LiteralPath (Join-Path $g2 'MirageNet'))) ''
+    Check 'the folder it points to is untouched' ((Test-Path -LiteralPath (Join-Path $outside2 'keep.txt')) -and [System.IO.File]::ReadAllText((Join-Path $outside2 'keep.txt')) -eq 'outside data') ''
 }
 
 Case 'only backup names the installer makes are accepted from an install record' {

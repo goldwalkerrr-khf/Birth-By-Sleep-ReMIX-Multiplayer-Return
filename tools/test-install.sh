@@ -351,6 +351,52 @@ case_collision_backup() {
     [[ $(snapshot "$G") == "$before" ]]; check 'folder is back as before' $? "$(snapshot "$G")"
 }
 
+case_lost_record() {
+    local before bak m
+    new_game
+    printf '%s' "$FOREIGN" > "$G/$CONFIG_NAME"
+    before=$(snapshot "$G")
+    run "$INSTALL" --game-dir "$G"
+    local -a baks=("$G/$CONFIG_NAME".bak-*)
+    bak=${baks[0]##*/}
+    mv -- "$G/MirageNet" "$WORK/moved-data-${G##*/}"
+    run "$INSTALL" --game-dir "$G"
+    check 'a reinstall without the MirageNet folder succeeds' "$RC" "$OUT"
+    read_manifest "$G/MirageNet/install.json"
+    [[ $MANIFEST_BACKUP == "$bak" ]]; check 'the earlier backup is recorded again' $? "($MANIFEST_BACKUP) $OUT"
+    local -a baks2=("$G/$CONFIG_NAME".bak-*)
+    ((${#baks2[@]} == 1)); check 'no second backup made' $? "${baks2[*]}"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ $OUT == *'Restored:'* ]]; check 'uninstall restores it' $? "$OUT"
+    [[ $(snapshot "$G") == "$before" ]]; check 'folder is back as before' $? "$(snapshot "$G")"
+    # A record that doesn't name the backup (as an earlier version's reinstall left it): the backup is listed as kept,
+    # and the summary doesn't say the folder is as before. An older backup is there too: --restore-backup restores
+    # only the newest, so only that one gets the hint, and a dry run (the record stays) gives none.
+    local old hint
+    new_game
+    printf '%s' "$FOREIGN" > "$G/$CONFIG_NAME"
+    old="$CONFIG_NAME.bak-20200101-000000"
+    printf '%s' "$FOREIGN" > "$G/$old"
+    before=$(snapshot "$G")
+    run "$INSTALL" --game-dir "$G"
+    local -a baks3=("$G/$CONFIG_NAME".bak-*)
+    bak=${baks3[${#baks3[@]} - 1]##*/}
+    [[ $bak != "$old" ]]; check 'install made a new backup next to the older one' $? "${baks3[*]}"
+    m=$(manifest_of "$G")
+    printf '%s\n' "${m/\"configBackup\": \"$bak\"/\"configBackup\": null}" > "$G/MirageNet/install.json"
+    hint='not restored; run uninstall.sh --restore-backup to restore it)'
+    run "$UNINSTALL" --game-dir "$G" --what-if
+    ((RC == 0)) && [[ $OUT != *--restore-backup* ]]; check 'a dry run gives no --restore-backup hint' $? "$OUT"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ -f $G/$bak && $OUT =~ Kept:\ +"$bak" ]]; check 'an unrecorded backup is listed as kept' $? "$OUT"
+    [[ $OUT =~ Kept:\ +"$old" ]]; check 'the older unrecorded backup is listed as kept too' $? "$OUT"
+    [[ $OUT != *'as it was before'* ]]; check 'the summary does not say the folder is as before' $? "$OUT"
+    [[ $OUT == *"$bak (backup the install record doesn't name, $hint"* ]]; check 'says how to restore the newest one' $? "$OUT"
+    [[ $OUT != *"$old (backup the install record doesn't name, $hint"* ]]; check 'no hint for the older one' $? "$OUT"
+    run "$UNINSTALL" --game-dir "$G" --restore-backup
+    ((RC == 0)) && [[ $(snapshot "$G") == "$before" ]]; check '--restore-backup then restores it' $? "$OUT $(snapshot "$G")"
+}
+
 case_what_if() {
     local before installed
     new_game
@@ -562,6 +608,17 @@ case_no_record() {
     ((RC == 0)) && [[ -f $g2/MirageNet.dll ]]; check 'a DLL that is not MirageNet is kept' $? "$OUT"
     [[ -f $g2/$CONFIG_NAME ]]; check 'a foreign config is kept' $?
     [[ -f $g2/$BC_NAME ]]; check 'a BouncyCastle DLL that is not the pinned one is kept' $?
+    # The pinned file with no MirageNet.dll next to it (removed by hand, or another mod's copy): kept, as install does.
+    new_game
+    cp -- "$PKG/$BC_NAME" "$G/$BC_NAME"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ -f $G/$BC_NAME && $OUT =~ Kept:\ +BouncyCastle.Cryptography.dll ]]; check 'the pinned BouncyCastle DLL without MirageNet.dll is kept' $? "$OUT"
+    # Next to a MirageNet.dll that is not MirageNet's: kept too.
+    new_game
+    new_fake_dll "$G/MirageNet.dll" '000000000000' 'Other.dll'
+    cp -- "$PKG/$BC_NAME" "$G/$BC_NAME"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ -f $G/$BC_NAME && -f $G/MirageNet.dll ]]; check 'the pinned BouncyCastle DLL next to a foreign MirageNet.dll is kept' $? "$OUT"
 }
 
 case_purge() {
@@ -579,6 +636,31 @@ case_purge() {
     check '--purge succeeds' "$RC" "$OUT"
     [[ ! -e $G/MirageNet ]]; check '--purge removes MirageNet/' $?
     only_exe "$G"; check 'only the exe is left' $? "$(snapshot "$G")"
+}
+
+case_purge_links() {
+    local outside
+    new_game
+    run "$INSTALL" --game-dir "$G"
+    outside="$WORK/outside-${G##*/}"
+    mkdir -- "$outside"
+    printf 'outside data' > "$outside/keep.txt"
+    ln -s -- "$outside" "$G/MirageNet/research"
+    run "$UNINSTALL" --game-dir "$G" --purge
+    check '--purge succeeds' "$RC" "$OUT"
+    [[ ! -e $G/MirageNet && ! -L $G/MirageNet ]]; check '--purge removes MirageNet/' $?
+    [[ -f $outside/keep.txt && $(< "$outside/keep.txt") == 'outside data' ]]; check 'the folder a link inside it points to is untouched' $?
+    new_game
+    outside="$WORK/outside-${G##*/}"
+    mkdir -- "$outside"
+    printf 'outside data' > "$outside/keep.txt"
+    ln -s -- "$outside" "$G/MirageNet"
+    run "$INSTALL" --game-dir "$G"
+    check 'install into a linked MirageNet/ succeeds' "$RC" "$OUT"
+    run "$UNINSTALL" --game-dir "$G" --purge
+    check '--purge of a linked MirageNet/ succeeds' "$RC" "$OUT"
+    [[ ! -e $G/MirageNet && ! -L $G/MirageNet ]]; check 'the link is removed' $?
+    [[ -f $outside/keep.txt && $(< "$outside/keep.txt") == 'outside data' ]]; check 'the folder it points to is untouched' $?
 }
 
 # Starts "sleep 60" under another command name (argv[0]) and waits until /proc shows it; sets FAKE_PID.
@@ -782,6 +864,7 @@ run_case 'reinstall over itself, then uninstall' case_reinstall
 run_case 'an existing foreign config is backed up, then restored by uninstall' case_foreign_config
 run_case 'uninstall ignores a backup name in the record that points outside the game folder' case_outside_backup
 run_case 'a backup with the "-2" suffix is restored' case_collision_backup
+run_case 'a reinstall after the MirageNet folder was removed records the earlier backup again' case_lost_record
 run_case '--what-if changes nothing' case_what_if
 run_case 'a wrong exe build is refused; --force installs anyway' case_wrong_build
 run_case 'uninstall keeps a MirageNet.dll that does not match the record' case_changed_dll
@@ -792,6 +875,7 @@ run_case 'a hand install or a recorded older pin: the BouncyCastle DLL is Mirage
 run_case 'a BouncyCastle DLL that is not provably MirageNet'"'"'s stops the install, even next to MirageNet.dll' case_foreign_bc_with_mirage
 run_case 'uninstall without an install record (manual install)' case_no_record
 run_case 'settings and logs are kept unless --purge' case_purge
+run_case '--purge removes a link in MirageNet/ (or MirageNet/ itself as a link), never what it points to' case_purge_links
 run_case 'install and uninstall refuse while the game runs' case_game_running
 run_case 'install records are shared with the PowerShell scripts' case_cross_platform
 run_case 'guided mode: menu, game choice, plan, then y/N' case_guided

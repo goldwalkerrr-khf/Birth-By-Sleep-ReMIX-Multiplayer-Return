@@ -175,7 +175,8 @@ Messages from `install.cmd`, `uninstall.cmd` and the Linux scripts:
 * **"The build failed"**: nothing in the game folder was changed. Run `build.cmd` to see the compiler errors, or use
   a release ZIP.
 * **Kept files after uninstall**: a `MirageNet.dll` that doesn't match the record (for example one copied by hand
-  later) or a config that isn't MirageNet's is never deleted; remove it by hand if you're sure.
+  later), a `BouncyCastle.Cryptography.dll` that may be another mod's (without a record, one with no MirageNet
+  assembly next to it) or a config that isn't MirageNet's is never deleted; remove it by hand if you're sure.
 * **Windows blocked the download**: right-click the ZIP > Properties > Unblock, then extract it again.
 
 ## Still stuck
