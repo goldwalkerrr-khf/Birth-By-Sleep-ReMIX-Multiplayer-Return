@@ -71,12 +71,14 @@ Never attach the exe or any other game file, and read what you paste first (see 
 3. **Update the sources.** Everything the "Support a new game build" row in [CODEMAP.md](CODEMAP.md#3-where-to-change-what)
    lists: in `Addresses.cs` the build fingerprint (`PeTimeDateStamp`, `PeSizeOfImage`), `Signatures`, every RVA and
    the research vtables, plus the build named in its summary comment; the RVAs in `NetLib.cs` and those written
-   inline in `LobbyNet.cs`, `NetPlayers.cs` and `PlayerSync.cs`; the installer constants (`SupportedTimeDateStamp`,
-   `SupportedSizeOfImage`, `SupportedBuildText` in `scripts/common.ps1`, and `SUPPORTED_STAMP`, `SUPPORTED_SIZE`,
-   `SUPPORTED_BUILD_TEXT` in `scripts/common.sh`); the build text in `tools/release/make-package.ps1` and
-   `tools/release/INSTALL.txt`; and the docs that name the build (README, INSTALL.md, CONTRIBUTING.md, the top of
-   RE-NOTES.md). `git grep -n -i <old timestamp in hex>` and the old Steam build id find them; the released
-   sections of CHANGELOG.md keep the old build.
+   inline in `LobbyNet.cs` (the lobby vtable), `NetPlayers.cs`, `PlayerSync.cs`, `MatchNet.cs`, `GameUi.cs`,
+   `CharacterModels.cs` and `GameState.cs` (the player class vtables), which
+   `git grep -n -E '0x[0-9A-Fa-f]{5,}' -- src/Game` lists together with the PSP addresses in comments; the
+   installer constants (`SupportedTimeDateStamp`, `SupportedSizeOfImage`, `SupportedBuildText` in
+   `scripts/common.ps1`, and `SUPPORTED_STAMP`, `SUPPORTED_SIZE`, `SUPPORTED_BUILD_TEXT` in `scripts/common.sh`);
+   the build text in `tools/release/make-package.ps1` and `tools/release/INSTALL.txt`; and the docs that name the
+   build (README, INSTALL.md, CONTRIBUTING.md, the top of RE-NOTES.md). `git grep -n -i <old timestamp in hex>` and
+   the old Steam build id find them; the released sections of CHANGELOG.md keep the old build.
 4. **Test.** `python tools/re/test_check_game.py`, `tools\test-install.ps1` and `bash tools/test-install.sh` each
    check that the installer constants equal `Addresses.cs`, so a value changed in one place only fails there. Then
    `scripts\build.ps1 -Test`, and `check-game.py --deep` on the new exe, which must say "supported" with every code
@@ -93,9 +95,10 @@ Never attach the exe or any other game file, and read what you paste first (see 
 
 MirageNet can't support two game builds at once today. `Addresses.cs` holds one set of `const` values,
 `GameBuild.Check` compares one timestamp and image size, more RVAs are written inline in `NetLib.cs`, `LobbyNet.cs`,
-`NetPlayers.cs` and `PlayerSync.cs`, and the installers hold one supported pair. Supporting the new build therefore
-drops the old one. Steam updates every copy, so this is normally what players need; supporting two builds would take a
-table of addresses per build, chosen at start-up, and a list of builds in the installers.
+`NetPlayers.cs`, `PlayerSync.cs`, `MatchNet.cs`, `GameUi.cs`, `CharacterModels.cs` and `GameState.cs`, and the
+installers hold one supported pair. Supporting the new build therefore drops the old one. Steam updates every copy, so
+this is normally what players need; supporting two builds would take a table of addresses per build, chosen at
+start-up, and a list of builds in the installers.
 
 ### What `--deep` checks
 
@@ -104,7 +107,11 @@ table of addresses per build, chosen at start-up, and a list of builds in the in
   MirageNet calls (`Bind(0x..., "...")`) and the sites it patches (`CodePatch.Install` or `Replace` with
   `Hex("...")`). Each result names its source file and line.
 
-Not checked: the weapon creator in `PlayerSync.cs` (its bytes are written as an array), the research vtables, and
-data addresses, which have no bytes to compare. On an exe with the supported timestamp and image size, a code check
-that differs means the exe was modified. A build signature that differs makes the mod refuse the exe; an inline check
-that differs stops that part from installing (the log then says "Lobby networking unavailable").
+Not checked: the weapon creator in `PlayerSync.cs` (its bytes are written as an array), the research vtables, the
+vtables in `LobbyNet.cs` and `GameState.cs`, and data addresses, which have no bytes to compare: those in
+`Addresses.cs`, the `Rva...` constants in `NetLib.cs` and `NetPlayers.cs`, `RvaArena`, `RvaNetInfo` and
+`RvaLightingText` in `MatchNet.cs` (MatchNet compares the text at `RvaLightingText` when it installs),
+`RvaInfoText`, `RvaBoxHandle`, `RvaBoxCursor` and `RvaBoxState` in `GameUi.cs`, and `RvaNames` in
+`CharacterModels.cs`. On an exe with the supported timestamp and image size, a code check that differs means the
+exe was modified. A build signature that differs makes the mod refuse the exe; an inline check that differs stops that
+part from installing (the log then says "Lobby networking unavailable").
