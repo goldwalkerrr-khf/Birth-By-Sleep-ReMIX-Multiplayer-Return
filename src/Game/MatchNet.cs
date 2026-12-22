@@ -53,6 +53,7 @@ namespace MirageNet.Game
         private const int ArenaPlayers = 3;         // settings[4] online (the terminal writes 1 while the lobby's online bit is clear)
 
         private const int JoinTimeoutMs = 10000;
+        private static long _recruiterHeardMs;     // a joiner: when the recruiter's last match message arrived
         private const int RecruitRepeatMs = 3000;
         private const int LaunchTimeoutMs = 120000;
         private const int WorldMirageArena = 15;
@@ -706,6 +707,7 @@ namespace MirageNet.Game
             IntPtr local = NetPlayers.ManagerLocalPlayer;
             if (local != IntPtr.Zero) *(uint*)((byte*)local + 0x31C) &= 0x7FFFFFFFu;
             SetPhase(Phase.Joined);
+            _recruiterHeardMs = Clock.ElapsedMilliseconds;
             Status = "Joined: wait for the recruiter to start the match.";
             Log.Info("MatchNet: accepted for arena match index " + settings[5] + " -> " + NetLib.Describe());
             string name = NameOf(NetService.View, _recruiter);
@@ -751,6 +753,16 @@ namespace MirageNet.Game
                 Log.Info("MatchNet: the recruiter left the session");
                 RestoreLibraryLobby(); // state 4 then cancels by itself (0x1C008003)
                 SetPhase(Phase.Idle);
+                return;
+            }
+            if (MatchRules.RecruiterQuiet(_recruiterHeardMs, Clock.ElapsedMilliseconds))
+            {
+                // the recruiter repeats its Recruit every 3 s until it starts: without them the start is not coming
+                Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
+                Log.Info("MatchNet: no Recruit or start from the recruiter for " + MatchRules.RecruiterQuietMs / 1000 + " s, left the joined match");
+                RestoreLibraryLobby();
+                SetPhase(Phase.Idle);
+                Notice("The recruiter stopped answering: left the match.");
                 return;
             }
             bool inCircle = (Flags(lobby) & 0x80) != 0;
@@ -1144,6 +1156,7 @@ namespace MirageNet.Game
                 }
                 byte from = e.Key;
                 if (from == view.LocalSlot) continue;
+                if (from == _recruiter) _recruiterHeardMs = Clock.ElapsedMilliseconds;
                 if (m.Settings != null && m.Kind != MatchWire.Start && !MatchWire.ValidSettings(m.Settings))
                 {
                     Log.Info("MatchNet: dropped a " + MatchWire.KindName(m.Kind) + " from session slot " + from + " with settings a recruiter does not send");
@@ -1419,6 +1432,15 @@ namespace MirageNet.Game
 
         /// <summary>The shortest time between two info banners about the same player.</summary>
         public const long BannerGapMs = 3000;
+
+        /// <summary>How long a joiner waits without any message from its recruiter (which repeats every 3 s).</summary>
+        public const long RecruiterQuietMs = 10000;
+
+        /// <summary>Whether a joiner has heard nothing from its recruiter since <paramref name="heardMs"/> for too long.</summary>
+        public static bool RecruiterQuiet(long heardMs, long nowMs)
+        {
+            return nowMs - heardMs > RecruiterQuietMs;
+        }
 
         /// <summary>How long after a player's recruitment ended a new one from them is not taken.</summary>
         public const long RecruitHoldMs = 2000;

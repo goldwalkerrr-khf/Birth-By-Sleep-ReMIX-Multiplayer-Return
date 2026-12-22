@@ -241,6 +241,15 @@ internal static class MatchChecksTests
         Check(RecruitTaken(ended, 4, 1500), "other senders are not affected");
     }
 
+    public static void JoinerGivesUpWhenTheRecruiterGoesQuiet()
+    {
+        Func<long, long, bool> quiet = (heard, now) => (bool)Call(typeof(MatchRules), "RecruiterQuiet", heard, now);
+        Check(!quiet(0, 3000), "one repeat (3 s) is normal");
+        Check(!quiet(0, 9999), "under 10 s without a repeat");
+        Check(quiet(0, 10001), "over 10 s without the recruiter's repeat or start: the joiner gives up");
+        Check(!quiet(50000, 55000), "measured from the last message heard");
+    }
+
     public static void GameWindowTextHasNoFormatCharacters()
     {
         string t = System.Text.Encoding.ASCII.GetString(GameUi.ToGameText("100% sure %s%d%n"));
