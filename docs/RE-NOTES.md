@@ -229,6 +229,10 @@ from vfunc 1 (`0x14034DE30`). It is the PSP's (`+0x4C`, `0x08A3EFA0`) almost lin
 * *(runtime, 2026-12-20)* With the restored sync, the ghost self-test mirrors the player's running, jumping and
   keyblade combos in the lobby (clip and log). Using the transporter took the lobby offline (7 → 10 → 0) and left the
   ghost frozen; that is what the two items above fix.
+* *(runtime, 2026-12-21)* Two copies on one PC (the second through `launch-instance2.cmd`), connected over LAN with
+  protocol 3: the guest joins as player 2 and is mapped to net slot 1 on the host, the host to net slot 1 on the
+  guest; each lobby spawns the other player through its own presence loop, PlayerSync feeds it, and it moves with
+  the right states and motions. Four transporter trips in a row each rejoined in about 0.4 s.
 
 ## 10. Per-frame player sync and the network controller
 

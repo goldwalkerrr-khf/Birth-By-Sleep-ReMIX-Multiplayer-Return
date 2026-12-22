@@ -48,15 +48,17 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   handlers but compiled out the two routines that fed it (the local writer `0x08989DE8` and the remote reader
   `0x0898A580`; RE-NOTES §10). `PlayerSync` ports both back. **Confirmed in-game (2026-12-20):** the ghost mirrors
   running, jumping and keyblade combos.
-* ⏳ Milestone 1c — stay online through transporters. A transporter takes the lobby offline (original behaviour),
+* ✅ Milestone 1c — stay online through transporters. A transporter takes the lobby offline (original behaviour),
   and the PC never removed remote players, so the ghost froze. Restored the PSP despawn and added an automatic rejoin
-  that skips the spawn-point teleport (RE-NOTES §9). In-game (2026-12-20) the rejoin worked, but the restored
-  despawn exposed a placeholder-name bug in the lobby's presence check that killed the ghost every frame; fixed by
-  patching the name lookup. **Needs an in-game re-test.**
-* ✅ Network buffers are sent packed (zero runs skipped; protocol 2): about a third of the bytes in the lobby,
-  important for internet play with several players.
-* Next: two copies over LAN.
-* Then: arena match (channel A, host block, the `[0xC4]/[0xC8]` match code).
+  that skips the spawn-point teleport (RE-NOTES §9), plus the lobby name-lookup fix the restored despawn needed.
+  Confirmed in-game 2026-12-21: four transporter trips in a row, the ghost back each time.
+* ✅ Network buffers are sent packed (zero runs skipped): about a third of the bytes in the lobby, important for
+  internet play with several players.
+* ✅ Milestone 1d — **two players in the online lobby.** Two copies of the game on one PC, connected over LAN
+  (host + direct IP 127.0.0.1), each see the other player move around the Mirage Arena lobby (2026-12-21, clips and
+  both logs).
+* ⏳ Milestone 2 — arena match together: how the PSP entered a network match from the lobby, channel A, the host
+  block, player numbers (library flag 0x80), the network-game flag, and the `[0xC4]/[0xC8]` match code.
 
 ## Phase 3b: co-op Arena details
 Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player
