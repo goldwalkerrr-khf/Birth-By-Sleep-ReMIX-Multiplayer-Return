@@ -322,9 +322,10 @@ mode and the no-prompt case under Windows PowerShell 5.1), `tools/test-build-dep
 `tools/test-check-repo.ps1` under PowerShell on Linux, the game check tool's test (`tools/re/test_check_game.py`),
 then `shellcheck` on the Linux scripts when the runner has it.
 
-`.github/workflows/release.yml` runs on a pushed `v*` tag: the version check with the tag, the same steps, then
-`tools/release/make-package.ps1`, a build provenance attestation of the ZIP and a **draft** GitHub release with
-`MirageNet-<tag>.zip` attached. Nothing is published automatically; see [RELEASING.md](RELEASING.md).
+`.github/workflows/release.yml` runs on a pushed `v*` tag: the version check with the tag, the repository check and
+the test-suite, then `tools/release/make-package.ps1` on that tested build, then the install, dependency and release
+tool tests, a build provenance attestation of the ZIP and a **draft** GitHub release with `MirageNet-<tag>.zip`
+attached. Nothing is published automatically; see [RELEASING.md](RELEASING.md).
 
 Both workflows pin their actions by full commit SHA; Dependabot keeps the pins up to date.
 

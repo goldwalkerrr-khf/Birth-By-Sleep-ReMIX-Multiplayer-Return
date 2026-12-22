@@ -69,6 +69,8 @@ must update.
 - The release ZIP also carries MirageNet's licence and the notices of the code it adapts, as `LICENSE.txt` and
   `NOTICE.txt` (listed in `SHA256SUMS.txt`); `THIRD-PARTY-NOTICES.txt` and `INSTALL.txt` point to them. The ZIP's
   text files are written as UTF-8 (unchanged bytes for ASCII text).
+- The release workflow packs the ZIP right after the test-suite, so the ZIP holds the DLL the tests ran against; the
+  install test, which builds again, now runs after it.
 
 ### Fixed
 
