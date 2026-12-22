@@ -65,6 +65,9 @@ must update.
   off; a *Mirage Arena* box says in plain words what the lobby and a match are doing; the test switches moved to a
   *Testing* row (*Go online without a session*, ghost test, PSP movement sync). Session lists no longer overlap their
   rows.
+- The release ZIP also carries MirageNet's licence and the notices of the code it adapts, as `LICENSE.txt` and
+  `NOTICE.txt` (listed in `SHA256SUMS.txt`); `THIRD-PARTY-NOTICES.txt` and `INSTALL.txt` point to them. The ZIP's
+  text files are written as UTF-8 (unchanged bytes for ASCII text).
 
 ### Fixed
 
@@ -136,6 +139,8 @@ must update.
 - Test instance: the copy of the player's saves goes into a `<folder>.partial` folder and is renamed into place once
   every file is copied, so a copy that stopped part-way is no longer used as the sandbox. The next start copies over
   that partial folder again.
+- `tools/check-repo.ps1` now checks files with non-ASCII characters or quotes in their names; before, git listed
+  such names quoted and the check skipped them. A listed file that can't be opened is reported as a problem.
 
 ### Protocol
 

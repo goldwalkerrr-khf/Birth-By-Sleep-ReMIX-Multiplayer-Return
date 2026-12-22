@@ -38,6 +38,8 @@ function Get-GitPaths([string]$ListArgs) {
 
 # Files that would be committed: tracked + untracked-but-not-ignored. Tracked files deleted from the work tree are
 # skipped; any other listed path that can't be found is reported, so no file goes unchecked without a message.
+# Sparse checkouts are not supported: their skip-worktree entries are listed but not on disk, so they are reported
+# as not found.
 # Outside git: everything except bin/, deps/ (the third-party package scripts/build.ps1 downloads) and .git/.
 # -Force everywhere: without it, PowerShell on Linux and macOS skips dotfiles (.gitattributes) and Windows hidden files.
 $files = @()
