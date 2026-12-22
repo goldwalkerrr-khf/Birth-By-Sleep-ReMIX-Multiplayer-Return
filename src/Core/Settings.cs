@@ -25,6 +25,15 @@ namespace MirageNet.Core
     }
 
     /// <summary>
+    /// The one-shot timer behind Settings.SaveSoon: Change(dueMs) runs its callback once, dueMs from now, and a later
+    /// Change moves that time.
+    /// </summary>
+    internal interface ISaveTimer
+    {
+        void Change(int dueMs);
+    }
+
+    /// <summary>
     /// Minimal INI reader/writer. Keys are addressed as "Section.Key" (case-insensitive).
     /// Saving edits the player's file in place: only changed values are rewritten, and comments, unknown keys and
     /// the order of lines are kept.
@@ -37,13 +46,30 @@ namespace MirageNet.Core
         /// <summary>How long SaveSoon waits for more changes before writing the file.</summary>
         public static int SaveDelayMs = 1500;
 
+        /// <summary>
+        /// How many times in a row a failed write is tried again, SaveDelayMs apart, before it waits for the next save.
+        /// Each change made with Set starts the count again, so every change gets its own retries.
+        /// </summary>
+        internal const int MaxSaveRetries = 3;
+
         private readonly Dictionary<string, string> _values =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _dirty = new List<string>();
         private readonly object _saveSync = new object();
         private readonly object _timerSync = new object();
         private readonly string _path;
-        private Timer _saveTimer;
+        private ISaveTimer _saveTimer;
+        private int _saveWrites;
+        private int _saveFailures; // failed writes in a row since the last change, under _values
+
+        /// <summary>
+        /// Makes the timer behind SaveSoon from the save it runs. Null (the default) means a thread-pool timer; tests
+        /// set their own to run the save at a chosen moment.
+        /// </summary>
+        internal Func<Action, ISaveTimer> TimerFactory;
+
+        /// <summary>How many times Save has written the file.</summary>
+        internal int SaveWrites { get { return Volatile.Read(ref _saveWrites); } }
 
         public Settings(string path)
         {
@@ -131,6 +157,7 @@ namespace MirageNet.Core
                 if (_values.TryGetValue(key, out old) && old == value) return;
                 _values[key] = value;
                 if (!_dirty.Contains(key)) _dirty.Add(key);
+                _saveFailures = 0; // a new change gets its own retries
             }
         }
 
@@ -142,14 +169,17 @@ namespace MirageNet.Core
         {
             lock (_timerSync)
             {
-                if (_saveTimer == null) _saveTimer = new Timer(s => Save(), null, Timeout.Infinite, Timeout.Infinite);
-                _saveTimer.Change(SaveDelayMs, Timeout.Infinite);
+                if (_saveTimer == null)
+                    _saveTimer = TimerFactory != null ? TimerFactory(Save) : new ThreadPoolSaveTimer(Save);
+                _saveTimer.Change(SaveDelayMs);
             }
         }
 
         /// <summary>
         /// Writes the changed values into the file as it is on disk now, so edits made to other keys in the meantime
-        /// are kept. Does nothing when nothing changed.
+        /// are kept. Does nothing when nothing changed. When the write fails the changes stay pending, and SaveSoon
+        /// tries again, up to MaxSaveRetries times in a row since the last change; after that they wait for the next
+        /// save (the next change, or the one at exit).
         /// </summary>
         public void Save()
         {
@@ -171,11 +201,30 @@ namespace MirageNet.Core
                 {
                     string text = File.Exists(_path) ? File.ReadAllText(_path, Encoding.UTF8) : "";
                     string updated = SetValues(text, order, changed);
-                    if (updated != text) WriteFile(_path, updated);
+                    if (updated != text)
+                    {
+                        WriteFile(_path, updated);
+                        Interlocked.Increment(ref _saveWrites);
+                    }
+                    lock (_values) _saveFailures = 0;
                 }
                 catch (Exception ex)
                 {
-                    Log.Warn("Could not save settings: " + ex.Message);
+                    // Marks the keys changed again, ahead of any changed since and in their order, unless they already are.
+                    bool retry;
+                    lock (_values)
+                    {
+                        int at = 0;
+                        foreach (string key in order)
+                        {
+                            if (!_dirty.Contains(key)) _dirty.Insert(at++, key);
+                        }
+                        _saveFailures++;
+                        retry = _saveFailures <= MaxSaveRetries;
+                    }
+                    Log.Warn("Could not save settings: " + ex.Message +
+                             (retry ? "; trying again shortly" : "; trying again at the next change or at exit"));
+                    if (retry) SaveSoon();
                 }
             }
         }
@@ -445,6 +494,21 @@ namespace MirageNet.Core
         private static string ValueOf(string line)
         {
             return line.Substring(line.IndexOf('=') + 1).Trim();
+        }
+
+        private sealed class ThreadPoolSaveTimer : ISaveTimer
+        {
+            private readonly Timer _timer;
+
+            public ThreadPoolSaveTimer(Action callback)
+            {
+                _timer = new Timer(s => callback(), null, Timeout.Infinite, Timeout.Infinite);
+            }
+
+            public void Change(int dueMs)
+            {
+                _timer.Change(dueMs, Timeout.Infinite);
+            }
         }
 
         // Writes through a temporary file, so a crash mid-write never leaves a half-written settings file.

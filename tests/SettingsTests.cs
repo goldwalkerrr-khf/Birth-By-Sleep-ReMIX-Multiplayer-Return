@@ -107,6 +107,59 @@ internal static class SettingsTests
         finally { Remove(path); }
     }
 
+    // Stands in for the thread-pool timers behind SaveSoon. Advance moves a shared clock, and every timer that comes
+    // due runs its callback once, as a one-shot System.Threading.Timer does.
+    private sealed class FakeClock
+    {
+        private readonly List<FakeTimer> _timers = new List<FakeTimer>();
+        private int _now;
+
+        public ISaveTimer Make(Action callback)
+        {
+            var timer = new FakeTimer(this, callback);
+            _timers.Add(timer);
+            return timer;
+        }
+
+        public bool AnyArmed
+        {
+            get
+            {
+                foreach (FakeTimer t in _timers) if (t.Due >= 0) return true;
+                return false;
+            }
+        }
+
+        public void Advance(int ms)
+        {
+            _now += ms;
+            foreach (FakeTimer t in _timers.ToArray())
+            {
+                if (t.Due < 0 || t.Due > _now) continue;
+                t.Due = -1;
+                t.Callback();
+            }
+        }
+
+        private sealed class FakeTimer : ISaveTimer
+        {
+            private readonly FakeClock _clock;
+            public readonly Action Callback;
+            public int Due = -1;
+
+            public FakeTimer(FakeClock clock, Action callback)
+            {
+                _clock = clock;
+                Callback = callback;
+            }
+
+            public void Change(int dueMs)
+            {
+                Due = _clock._now + dueMs;
+            }
+        }
+    }
+
     public static void SaveSoonIsDebounced()
     {
         string path = TempFile("debounce");
@@ -114,22 +167,149 @@ internal static class SettingsTests
         try
         {
             Settings s = Settings.Load(path, Defaults, "1", null);
+            var clock = new FakeClock();
+            s.TimerFactory = clock.Make;
+            Settings.SaveDelayMs = 1000;
             string before = Read(path);
-            Settings.SaveDelayMs = 150;
             s.Set("General.PlayerName", "A");
             s.SaveSoon();
+            Check(clock.AnyArmed, "SaveSoon did not start its timer");
+            clock.Advance(999);
+            Check(s.SaveWrites == 0 && Read(path) == before, "SaveSoon wrote before its delay was up");
             s.Set("General.PlayerName", "B");
             s.SaveSoon();
-            Check(Read(path) == before, "SaveSoon should not write straight away");
-            var deadline = DateTime.UtcNow.AddSeconds(5);
-            while (DateTime.UtcNow < deadline && !Read(path).Contains("PlayerName=B")) Thread.Sleep(20);
-            Check(Read(path).Contains("PlayerName=B"), "SaveSoon never wrote the file");
-            Check(!Read(path).Contains("PlayerName=A"), "an older value was written");
+            // The second call starts the delay again, so the time the first call set passes without a write.
+            clock.Advance(999);
+            Check(s.SaveWrites == 0 && Read(path) == before, "a second SaveSoon did not start the delay again");
+            clock.Advance(1);
+            Check(s.SaveWrites == 1, "the two changes were not saved in one write; writes: " + s.SaveWrites);
+            string text = Read(path);
+            Check(text.Contains("PlayerName=B") && !text.Contains("PlayerName=A"), "wrong value written:\n" + text);
+            Check(!clock.AnyArmed, "a save is still pending after the write");
+            clock.Advance(10000);
+            Check(s.SaveWrites == 1, "the file was written again with nothing changed; writes: " + s.SaveWrites);
         }
         finally
         {
             Settings.SaveDelayMs = oldDelay;
-            Thread.Sleep(300); // let any pending timer finish before the file is removed
+            Remove(path);
+        }
+    }
+
+    public static void SaveSoonWritesOnItsTimer()
+    {
+        string path = TempFile("timer");
+        int oldDelay = Settings.SaveDelayMs;
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            Settings.SaveDelayMs = 10;
+            s.Set("General.PlayerName", "Timed");
+            s.SaveSoon();
+            // Waits on the write count, not on the file, so the test never has the file open while the save replaces it.
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (s.SaveWrites == 0 && DateTime.UtcNow < deadline) Thread.Sleep(10);
+            Check(s.SaveWrites == 1, "the thread-pool timer did not write the file once; writes: " + s.SaveWrites);
+            Check(Read(path).Contains("PlayerName=Timed"), "the timer's write is missing the change");
+        }
+        finally
+        {
+            Settings.SaveDelayMs = oldDelay;
+            Remove(path);
+        }
+    }
+
+    public static void FailedSaveIsTriedAgain()
+    {
+        string path = TempFile("failed");
+        // A folder where Save puts its temporary file makes the write fail on every platform.
+        string blocker = path + ".tmp";
+        int oldDelay = Settings.SaveDelayMs;
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            var clock = new FakeClock();
+            s.TimerFactory = clock.Make;
+            Settings.SaveDelayMs = 1000;
+            string before = Read(path);
+
+            Directory.CreateDirectory(blocker);
+            s.Set("General.PlayerName", "Kept");
+            s.Save();
+            Check(s.SaveWrites == 0 && Read(path) == before, "the write should have failed");
+            Check(clock.AnyArmed, "a failed write was not tried again");
+            Directory.Delete(blocker);
+            clock.Advance(1000);
+            Check(s.SaveWrites == 1 && Read(path).Contains("PlayerName=Kept"), "the change was lost after a failed write");
+
+            // A write that keeps failing is tried again MaxSaveRetries times, then left for the next save.
+            Directory.CreateDirectory(blocker);
+            s.Set("General.PlayerName", "Later");
+            s.Save();
+            for (int i = 1; i <= Settings.MaxSaveRetries; i++)
+            {
+                Check(clock.AnyArmed, "try " + i + " again was not scheduled");
+                clock.Advance(1000);
+            }
+            Check(!clock.AnyArmed, "still trying again after " + Settings.MaxSaveRetries + " failures");
+            Directory.Delete(blocker);
+            s.Save(); // as at exit
+            Check(s.SaveWrites == 2 && Read(path).Contains("PlayerName=Later"), "the save at exit lost the change");
+        }
+        finally
+        {
+            Settings.SaveDelayMs = oldDelay;
+            if (Directory.Exists(blocker)) Directory.Delete(blocker);
+            Remove(path);
+        }
+    }
+
+    // After a run of failed writes has used up its retries, a later change gets its own: a change to another key,
+    // and a change to a key whose earlier value is still waiting.
+    public static void NewChangeAfterFailedRetriesIsTriedAgain()
+    {
+        string path = TempFile("failed-again");
+        string blocker = path + ".tmp";
+        int oldDelay = Settings.SaveDelayMs;
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            var clock = new FakeClock();
+            s.TimerFactory = clock.Make;
+            Settings.SaveDelayMs = 1000;
+
+            Directory.CreateDirectory(blocker);
+            s.Set("General.PlayerName", "First");
+            s.Save();
+            for (int i = 0; i < Settings.MaxSaveRetries; i++) clock.Advance(1000);
+            Check(!clock.AnyArmed, "the first change was still being tried again after its retries");
+
+            string[] keys = { "General.Character", "General.Character" };
+            string[] values = { "Aqua", "Terra" };
+            for (int c = 0; c < keys.Length; c++)
+            {
+                s.Set(keys[c], values[c]);
+                s.SaveSoon(); // as the Mirage Link window does after each change
+                // The SaveSoon write, then MaxSaveRetries more.
+                for (int i = 0; i <= Settings.MaxSaveRetries; i++)
+                {
+                    Check(clock.AnyArmed, "change " + (c + 1) + ": try " + (i + 1) + " was not scheduled");
+                    clock.Advance(1000);
+                }
+                Check(!clock.AnyArmed, "change " + (c + 1) + ": still trying again after its retries");
+            }
+            Check(s.SaveWrites == 0, "a write went through while it was blocked");
+
+            Directory.Delete(blocker);
+            s.Save(); // as at exit
+            string text = Read(path);
+            Check(s.SaveWrites == 1 && text.Contains("PlayerName=First") && text.Contains("Character=Terra"),
+                  "the save at exit lost a change:\n" + text);
+        }
+        finally
+        {
+            Settings.SaveDelayMs = oldDelay;
+            if (Directory.Exists(blocker)) Directory.Delete(blocker);
             Remove(path);
         }
     }

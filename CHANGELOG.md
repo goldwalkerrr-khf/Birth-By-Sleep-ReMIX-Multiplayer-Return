@@ -124,6 +124,9 @@ must update.
 - A joined player no longer waits without end when the recruiter's start never arrives: after 30 seconds without
   any message from the recruiter (which repeats its recruitment every 3 seconds) the joiner leaves the match and
   says why.
+- A settings change is no longer lost when the settings file can't be written at that moment (for example, another
+  program has it open). The change is kept, MirageNet tries again a moment later up to three times after each change,
+  and once more when the game exits.
 
 ### Protocol
 
