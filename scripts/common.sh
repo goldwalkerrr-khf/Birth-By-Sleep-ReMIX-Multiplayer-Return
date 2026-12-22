@@ -18,6 +18,19 @@ SUPPORTED_BUILD_TEXT='the Steam release of July 2024 (Steam buildid 15194255)'
 # Dependencies.BouncyCastleDllSha256 in src/Core/Dependencies.cs; tools/test-install.sh checks that.
 BC_DLL_NAME='BouncyCastle.Cryptography.dll'
 BOUNCYCASTLE_SHA256='4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d'
+# Every BouncyCastle DLL a MirageNet release has shipped (the current pin included; add a pin here when it changes, and
+# keep the old ones). A file with one of these hashes next to MirageNet.dll is MirageNet's own, even without a record.
+# Same list as $script:BouncyCastlePublishedSha256 in common.ps1; tools/test-install.sh checks that.
+BOUNCYCASTLE_PUBLISHED_SHA256=(
+    '4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d'
+)
+
+# True when $1 is one of the published pins above.
+is_published_bc_pin() {
+    local pin
+    for pin in "${BOUNCYCASTLE_PUBLISHED_SHA256[@]}"; do [[ $1 == "$pin" ]] && return 0; done
+    return 1
+}
 
 EXPERIMENTAL_NOTE='Linux, Steam Deck and Proton support is experimental: please report how it went with the "Test result" issue form (https://github.com/goldwalkerrr-khf/MirageNet/issues/new?template=test_result.yml).'
 

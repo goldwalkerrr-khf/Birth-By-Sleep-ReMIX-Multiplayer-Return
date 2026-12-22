@@ -53,8 +53,9 @@ the messages MirageNet shows.
   counting connections that finished the encrypted handshake (joined, joining or just refused by the session).
   Unfinished handshakes don't count, and a sender has to prove it receives at its address (a cookie round trip)
   before the host does any work for it. The host starts at most 8 handshakes a second (one address: 0.5 a second
-  after 4 at once), so a join may take a few resends while someone floods it; someone who can complete handshakes
-  from many real addresses can still slow joins down
+  after 4 at once), in fair turns: an address that hasn't had a turn in the last minute goes first, so flooding from
+  a few addresses doesn't keep a new guest out. Someone with a few hundred real addresses can still delay or block
+  joins; a guest keeps trying for 15 seconds and then says "the host is busy or not answering"
   ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#10-open-risks-and-questions-for-review)).
 * **Timeouts:** a UDP connection that is silent for 10 seconds, a Steam peer silent for 20 seconds, or a session peer
   that misses heartbeats for 12 seconds is dropped. A connection that hasn't finished joining in 10 seconds is dropped
@@ -70,7 +71,8 @@ the messages MirageNet shows.
 * **The password is stored in plain text** in `MirageNet.ini`. The encryption protects it on the network only.
 * **LAN and direct IP show IP addresses:** the host and guests see each other's IP addresses. Steam play doesn't.
 * **Mixed versions:** a build with encryption and an older one can't play together. An older guest joining a new
-  host is told "different MirageNet build"; a new guest joining an older host only gets "no answer from host".
+  host is told "different MirageNet build"; a new guest joining an older host only gets "the host is busy or not
+  answering".
 * **IPv4 only**, and internet play over direct IP needs the host to forward its UDP port (default 47821). Steam
   hosting needs no forwarding.
 * **LAN scans** reach only the local network segment, and only hosts using the same `LanPort` as you.

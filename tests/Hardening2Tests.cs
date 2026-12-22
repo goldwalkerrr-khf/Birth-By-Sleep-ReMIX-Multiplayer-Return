@@ -604,7 +604,11 @@ internal static class Hardening2Tests
                 Console.Write("\n    " + (validFlood ? "100 valid queries/s from one source" : "100 junk datagrams/s") + ": scanner answered " +
                               answered + " of " + asked + ", flooding source answered " + attackerAnswers);
                 Check(answered >= asked - 1, "the scanner got " + answered + " of " + asked + " answers");
-                if (validFlood) Check(attackerAnswers <= 4 + 2 * 5, "one source got " + attackerAnswers + " answers in about 4 s");
+                if (validFlood)
+                {
+                    double bound = UdpTransport.DiscoveryBurstPerSource + UdpTransport.DiscoveryRatePerSource * 5;
+                    Check(attackerAnswers <= bound, "one source got " + attackerAnswers + " answers in about 4 s (bound " + bound + ")");
+                }
                 else Check(attackerAnswers == 0, "junk was answered");
             }
         }

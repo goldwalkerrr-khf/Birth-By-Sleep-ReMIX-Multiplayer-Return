@@ -515,10 +515,15 @@ namespace MirageNet.Net
                 return e;
             }
 
+            /// <summary>
+            /// Zeroes this epoch's key and IV and drops its KeyParameter. Best effort: BouncyCastle's KeyParameter and
+            /// the AES engine it was used with keep their own copies, which only the garbage collector reclaims.
+            /// </summary>
             public void Clear()
             {
                 Array.Clear(Key, 0, Key.Length);
                 Array.Clear(Iv, 0, Iv.Length);
+                Param = null;
             }
         }
 
@@ -527,6 +532,7 @@ namespace MirageNet.Net
         private readonly object _sendLock = new object(), _recvLock = new object();
         private Epoch _send, _recv, _recvPrevious, _recvNext;
         private ulong _nextPn;
+        private bool _closed;
 
         internal SecureChannel(byte[] sendKey, byte[] sendIv, byte[] recvKey, byte[] recvIv, HandshakeMode mode)
         {
@@ -546,6 +552,23 @@ namespace MirageNet.Net
             get { return Verified ? "encrypted, password-verified" : "encrypted, not verified (no password)"; }
         }
 
+        /// <summary>
+        /// Ends the channel: every epoch's key and IV are zeroed and dropped. After it, Seal throws and Open returns
+        /// null. The transport calls it when the connection is removed.
+        /// </summary>
+        public void Close()
+        {
+            lock (_sendLock)
+            {
+                lock (_recvLock)
+                {
+                    _closed = true;
+                    foreach (Epoch e in new[] { _send, _recv, _recvPrevious, _recvNext }) if (e != null) e.Clear();
+                    _send = _recv = _recvPrevious = _recvNext = null;
+                }
+            }
+        }
+
         /// <summary>The packet number (within the current send epoch) the next Seal uses.</summary>
         public ulong NextPacketNumber
         {
@@ -554,8 +577,8 @@ namespace MirageNet.Net
         }
 
         /// <summary>The key epochs this side sends and receives in (0 after the handshake), for the tests.</summary>
-        internal uint SendEpoch { get { lock (_sendLock) return _send.Number; } }
-        internal uint ReceiveEpoch { get { lock (_recvLock) return _recv.Number; } }
+        internal uint SendEpoch { get { lock (_sendLock) return _closed ? 0 : _send.Number; } }
+        internal uint ReceiveEpoch { get { lock (_recvLock) return _closed ? 0 : _recv.Number; } }
 
         private static byte[] Nonce(byte[] iv, ulong field)
         {
@@ -571,6 +594,7 @@ namespace MirageNet.Net
             if (header == null || header.Length != 8) throw new ArgumentException("header");
             lock (_sendLock)
             {
+                if (_closed) throw new ObjectDisposedException("SecureChannel");
                 if (_nextPn >= UdpCrypto.RecordsPerKey)
                 {
                     Epoch next = _send.Next();
@@ -604,6 +628,7 @@ namespace MirageNet.Net
             if (pn >= UdpCrypto.RecordsPerKey) return null;
             lock (_recvLock)
             {
+                if (_closed) return null;
                 if (_recvPrevious != null && !_recv.Window.Young)
                 {
                     _recvPrevious.Clear(); // the new epoch is a window old: nothing of the previous one is still due

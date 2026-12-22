@@ -93,11 +93,13 @@ $manifestPath = Join-Path $dataDir 'install.json'
 $backupName = $null
 $old = Read-InstallManifest $manifestPath
 
-# An existing BouncyCastle.Cryptography.dll belongs to someone else (another mod) only when MirageNet was not here
-# before: no MirageNet.dll and no install record, or a record that already marks it pre-existing. Then the exact
-# pinned file is kept as it is and recorded as pre-existing, so uninstall leaves it; any other file stops the install
-# before anything is changed. Otherwise it is MirageNet's own (from an earlier install, also a hand install) and is
-# replaced like MirageNet.dll, so a release with a new pin updates it. Same rule as install.sh.
+# An existing BouncyCastle.Cryptography.dll is MirageNet's own, and replaced like MirageNet.dll (so a release with a
+# new pin updates it), only when the file itself shows it: the install record lists it as MirageNet's (not
+# pre-existing) with the same SHA-256, or MirageNet was here before (a record or MirageNet.dll) and the file is one of
+# MirageNet's published pins (a hand install). A file recorded as pre-existing, or the exact current pin with no
+# MirageNet here, belongs to someone else (another mod) and is kept as it is and recorded as pre-existing, so
+# uninstall leaves it. Any other file stops the install before anything is changed: it is never overwritten or moved.
+# Same rule as install.sh.
 $bcTarget = Join-Path $GameDir $script:BouncyCastleFile
 $bcPreExisting = $false
 $bcOldEntry = $null
@@ -105,12 +107,22 @@ if ($old) { $bcOldEntry = @($old.files) | Where-Object { $_.path -eq $script:Bou
 if (Test-Path -LiteralPath $bcTarget) {
     $bcThere = Get-Sha256 $bcTarget
     $bcRecordedPre = [bool]($bcOldEntry -and $bcOldEntry.preExisting)
-    $bcOurs = [bool](-not $bcRecordedPre -and ($old -or (Test-Path -LiteralPath (Join-Path $GameDir 'MirageNet.dll'))))
-    if (-not $bcOurs) {
+    $bcRecordedSha = ''
+    if ($bcOldEntry -and $bcOldEntry.sha256) { $bcRecordedSha = ([string]$bcOldEntry.sha256).ToLowerInvariant() }
+    $bcMirageHere = [bool]($old -or (Test-Path -LiteralPath (Join-Path $GameDir 'MirageNet.dll')))
+    if ($bcRecordedPre) {
         if ($bcThere -ne $script:BouncyCastleSha256) {
-            throw "$bcTarget is already there and is not the $($script:BouncyCastleFile) this MirageNet needs (SHA-256 $bcThere, expected $($script:BouncyCastleSha256)). It may belong to another mod. Nothing was changed; move it away (or remove that mod) and install again."
+            throw "$bcTarget belongs to another mod (it was there before MirageNet) and has changed (SHA-256 $bcThere, expected $($script:BouncyCastleSha256)). Nothing was changed; move it away (or remove that mod) and install again."
         }
         $bcPreExisting = $true
+    } elseif ($bcRecordedSha -and $bcThere -eq $bcRecordedSha) {
+        # MirageNet's own, as recorded
+    } elseif ($bcMirageHere -and ($script:BouncyCastlePublishedSha256 -contains $bcThere)) {
+        # MirageNet's own, installed by hand or recorded before the record listed it
+    } elseif (-not $bcMirageHere -and $bcThere -eq $script:BouncyCastleSha256) {
+        $bcPreExisting = $true
+    } else {
+        throw "$bcTarget is already there and is not one MirageNet installed (SHA-256 $bcThere; this MirageNet needs $($script:BouncyCastleSha256)). It may belong to another mod. Nothing was changed; move it away (or remove that mod) and install again."
     }
 }
 if ($old -and (Test-BackupName $old.configBackup) -and (Test-Path -LiteralPath (Join-Path $GameDir $old.configBackup))) { $backupName = $old.configBackup }

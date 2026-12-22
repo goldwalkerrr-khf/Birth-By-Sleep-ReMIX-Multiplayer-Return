@@ -84,11 +84,12 @@ game build. Please report it with the log.
 
 ### Direct IP
 
-* `no answer from host (check the address, port and firewall)` after 8 seconds: the address or port is wrong, the
-  host isn't hosting, or a firewall or router drops the packets. Over the internet the host must forward the UDP port
-  on the router to the hosting PC; Steam hosting needs no forwarding.
-* A MirageNet that runs at that address but isn't hosting doesn't answer either, so this also ends in `no answer
-  from host`.
+* `the host is busy or not answering (check the address, port and firewall)` after 15 seconds: the address or port
+  is wrong, the host isn't hosting, or a firewall or router drops the packets. Over the internet the host must forward
+  the UDP port on the router to the hosting PC; Steam hosting needs no forwarding. Less often the host is being
+  flooded with join attempts; try again later.
+* A MirageNet that runs at that address but isn't hosting doesn't answer either, so this also ends in `the host is
+  busy or not answering`. So does an older MirageNet build that is hosting (it ignores the new protocol).
 * `Could not resolve "...": ...` or `No IPv4 address for "..."`: the host name can't be found. MirageNet uses IPv4
   only; type the IPv4 address.
 

@@ -60,7 +60,10 @@ namespace MirageNet.Net
         private const int Window = 512;
         private const int MaxMessageBytes = 1 << 20;
         private const int ConnectRetryMs = 250;
-        private const int ConnectTimeoutMs = 8000;
+        // A guest keeps trying for 15 s: a host under a flood serves new addresses in turn (at most 64 wait, 8 a
+        // second, so 8 s for a full queue), and the session's join timeout (20 s) still leaves time for the join.
+        private const int ConnectTimeoutMs = 15000;
+        private const int HostHandshakeTimeoutMs = 8000; // an unfinished handshake on the host is forgotten after this
         private const int IdleTimeoutMs = 10000;
         private const int ReliableGiveUpMs = 15000;
         private const int MaxRetransmitMs = 1000;
@@ -73,16 +76,22 @@ namespace MirageNet.Net
         // (over it the HELLO gets no answer; the guest's resend tries again), this many in all (the oldest one makes
         // room), and new ones within two token buckets: HandshakeRatePerSecond for all addresses (about a fifth of the
         // network thread at saturation), and HandshakeRatePerAddress per address, so 8 addresses take at most half.
+        // HELLOs wait for a serving round every HandshakeTickMs and are served in fair turns (HandshakeQueue): an address
+        // served longest ago first, one never served before any, so addresses that flood can't keep a new one out.
         // Unfinished handshakes don't count toward MaxConnections.
         private const int MaxPendingPerAddress = 4;
         private const int MaxPendingTotal = 16;
         internal const double HandshakeRatePerSecond = 8, HandshakeBurst = 8;
         internal const double HandshakeRatePerAddress = 0.5, HandshakeBurstPerAddress = 4;
+        internal const int HandshakeTickMs = 125, HelloWaitMs = 1000;
         // While hosting, LAN discovery replies and refusals to older builds each have their own budget (a burst, then a
         // rate), and each source address its own small share of it. Only a valid query or CONNECT takes from a budget;
         // over it, the datagram is dropped unanswered.
         internal const double ReplyRatePerSecond = 20, ReplyBurst = 40;
         internal const double ReplyRatePerSource = 2, ReplyBurstPerSource = 4;
+        // A LAN scan sends 4 queries (2 to each of two broadcast targets); a source's discovery share lets two scans in
+        // a row through, and refills faster than a slow spoofer of that source's address can drain it.
+        internal const double DiscoveryRatePerSource = 4, DiscoveryBurstPerSource = 8;
         private const int MaxReasonBytes = 100;
         private const string OlderBuildRefusal = "different MirageNet build (the host's is newer and encrypted); install the same release";
 
@@ -264,7 +273,9 @@ namespace MirageNet.Net
         private string _guestPassword = "";
         private HostCredentials _hostCredentials = HostCredentials.For(null);
         private readonly RateLimit _handshakeLimit = new RateLimit(HandshakeRatePerSecond, HandshakeBurst, HandshakeRatePerAddress, HandshakeBurstPerAddress);
-        private readonly RateLimit _discoveryLimit = new RateLimit(ReplyRatePerSecond, ReplyBurst, ReplyRatePerSource, ReplyBurstPerSource);
+        private readonly RateLimit _discoveryLimit = new RateLimit(ReplyRatePerSecond, ReplyBurst, DiscoveryRatePerSource, DiscoveryBurstPerSource);
+        private readonly HandshakeQueue<WaitingHello> _helloQueue = new HandshakeQueue<WaitingHello>();
+        private long _lastServeMs = long.MinValue;
         private readonly RateLimit _refusalLimit = new RateLimit(ReplyRatePerSecond, ReplyBurst, ReplyRatePerSource, ReplyBurstPerSource);
         private byte[] _cookieKey, _previousCookieKey;
         private long _cookieKeyMs;
@@ -502,15 +513,21 @@ namespace MirageNet.Net
             _lastPollMs = start;
             ReceiveAll();
             long now = Now;
+            ServeHandshakes(now);
             var snapshot = new List<Conn>(_byHandle.Values);
             foreach (Conn c in snapshot)
             {
                 if (!_byHandle.ContainsKey(c.Handle)) continue;
                 if (c.State != ConnState.Connected)
                 {
+                    if (c.State == ConnState.Handshaking && now - c.CreatedMs > HostHandshakeTimeoutMs)
+                    {
+                        Remove(c, "handshake timed out"); // never announced: nobody is told
+                        continue;
+                    }
                     if (now - c.CreatedMs > ConnectTimeoutMs)
                     {
-                        Remove(c, "no answer from host (check the address, port and firewall)");
+                        Remove(c, "the host is busy or not answering (check the address, port and firewall)");
                         continue;
                     }
                     // The guest resends its last handshake message; the host answers repeats from what it kept.
@@ -972,6 +989,13 @@ namespace MirageNet.Net
         }
 
         /// <summary>Host, message 1: refuse, or start a handshake and answer with the CHALLENGE (kept for repeats).</summary>
+        private sealed class WaitingHello
+        {
+            public IPEndPoint From;
+            public uint Nonce;
+            public byte[] Crand, Hello;
+        }
+
         private void HandleHello(IPEndPoint from, uint nonce, byte[] crand, byte[] hello)
         {
             Conn existing = FindHostSide(from, nonce);
@@ -981,42 +1005,76 @@ namespace MirageNet.Net
                 if (existing.State == ConnState.Handshaking) Emit(existing.Challenge, existing.Challenge.Length, from, null);
                 return;
             }
+            if (!MayStart(from, nonce)) return;
+            // Waits for the next serving round, which takes the waiting addresses in fair turns.
+            _helloQueue.Offer(from.Address, new WaitingHello { From = from, Nonce = nonce, Crand = crand, Hello = hello }, Now);
+        }
+
+        /// <summary>The checks before a handshake: admission, room, and the address's unfinished handshakes.</summary>
+        private bool MayStart(IPEndPoint from, uint nonce)
+        {
             Func<IPAddress, string> check = AdmissionCheck;
             string why = check != null ? check(from.Address) : null;
-            if (why != null) { Refuse(from, nonce, why); return; }
-            if (ConnectedCount() >= MaxConnections) { Refuse(from, nonce, "the host is full"); return; }
-            int pendingHere = 0, pendingAll = 0;
+            if (why != null) { Refuse(from, nonce, why); return false; }
+            if (ConnectedCount() >= MaxConnections) { Refuse(from, nonce, "the host is full"); return false; }
+            int pendingHere = 0;
+            foreach (Conn c2 in _byHandle.Values)
+            {
+                if (c2.State == ConnState.Handshaking && c2.Remote.Address.Equals(from.Address)) pendingHere++;
+            }
+            return pendingHere < MaxPendingPerAddress; // over it: no answer; the guest's resend tries again
+        }
+
+        /// <summary>
+        /// A serving round every HandshakeTickMs: the waiting HELLOs in fair turns, each while the handshake budget
+        /// (all addresses, and the address's own share) allows. An address over its own share keeps its place.
+        /// </summary>
+        private void ServeHandshakes(long now)
+        {
+            if (_helloQueue.Count == 0) return;
+            if (_lastServeMs != long.MinValue && now - _lastServeMs < HandshakeTickMs) return;
+            _lastServeMs = now;
+            _helloQueue.Expire(now, HelloWaitMs);
+            foreach (KeyValuePair<IPAddress, WaitingHello> turn in _helloQueue.InTurn())
+            {
+                WaitingHello w = turn.Value;
+                if (FindHostSide(w.From, w.Nonce) != null || !MayStart(w.From, w.Nonce)) { _helloQueue.Drop(turn.Key); continue; }
+                if (!_handshakeLimit.Take(turn.Key, now)) continue;
+                _helloQueue.Served(turn.Key, now);
+                StartHandshake(w, now);
+            }
+        }
+
+        private void StartHandshake(WaitingHello w, long now)
+        {
+            int pendingAll = 0;
             Conn oldest = null;
             foreach (Conn c2 in _byHandle.Values)
             {
                 if (c2.State != ConnState.Handshaking) continue;
                 pendingAll++;
-                if (c2.Remote.Address.Equals(from.Address)) pendingHere++;
                 if (oldest == null || c2.CreatedMs < oldest.CreatedMs) oldest = c2;
             }
-            if (pendingHere >= MaxPendingPerAddress) return;
-            long now = Now;
-            if (!_handshakeLimit.Take(from.Address, now)) return; // over budget: no answer; the guest's resend tries again
             if (pendingAll >= MaxPendingTotal) Remove(oldest, "handshake displaced"); // never announced: nobody is told
 
             var c = new Conn
             {
                 Handle = _nextHandle++,
                 ConnId = NonZeroRandom(),
-                Nonce = nonce,
-                Remote = from,
+                Nonce = w.Nonce,
+                Remote = w.From,
                 State = ConnState.Handshaking,
                 CreatedMs = now,
                 LastRecvMs = now,
-                Host = new HostHandshake(_hostCredentials, crand),
-                Hello = hello,
+                Host = new HostHandshake(_hostCredentials, w.Crand),
+                Hello = w.Hello,
             };
             BeginPacket(TChallenge, 0);
-            _out.U32(nonce).U32(c.ConnId).Raw(c.Host.ChallengeBody, 0, c.Host.ChallengeBody.Length);
+            _out.U32(w.Nonce).U32(c.ConnId).Raw(c.Host.ChallengeBody, 0, c.Host.ChallengeBody.Length);
             c.Challenge = _out.ToArray();
             _byHandle[c.Handle] = c;
             _byConnId[c.ConnId] = c;
-            Emit(c.Challenge, c.Challenge.Length, from, null);
+            Emit(c.Challenge, c.Challenge.Length, w.From, null);
         }
 
         /// <summary>Guest, message 2: answer with the PROOF, or give up with the reason (wrong mode, damaged).</summary>
@@ -1077,6 +1135,7 @@ namespace MirageNet.Net
             }
             if (ConnectedCount() >= MaxConnections)
             {
+                channel.Close();
                 Remove(c, "host full");
                 Refuse(from, nonce, "the host is full");
                 return;
@@ -1236,6 +1295,8 @@ namespace MirageNet.Net
             if (!_byHandle.Remove(c.Handle)) return;
             Conn mapped;
             if (c.ConnId != 0 && _byConnId.TryGetValue(c.ConnId, out mapped) && mapped == c) _byConnId.Remove(c.ConnId);
+            if (c.Channel != null) c.Channel.Close(); // keys zeroed (best effort; the library keeps its own copies)
+            c.Channel = null;
             if (!c.Announced) return; // a host-side handshake that never connected: nobody knew about it
             var h = Disconnected;
             if (h != null) h(c.Handle, reason);

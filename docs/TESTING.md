@@ -28,7 +28,10 @@ checked passwords per window, cleaned refusal reasons) and of the second review 
 rotation during a slow join, every HELLO field but the cookie in the transcript, malformed proofs counted, per-address
 and global handshake rates and the 256-bit SRP private values (it prints the measured handshake cost), junk and one
 source unable to drain the reply budgets, the lockout table on a scripted clock, a source scan for `System.Random`,
-key epochs with a lowered limit). Attacks that depend on timing run on a scripted clock (`UdpTransport.TestClock`,
+key epochs with a lowered limit) and of the third (`Hardening3Tests`: a guest joining while 16, 32 and 64 addresses flood
+cookie-valid HELLOs, the guest's timeout and its text, the fair-turn table's order and bounds, LAN scans under a slow
+spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes). Attacks that
+depend on timing run on a scripted clock (`UdpTransport.TestClock`,
 `Session.TestClock`) and are bounded by counts. Add tests there for anything that can be tested without the game.
 
 ### Running some of the tests
@@ -138,6 +141,10 @@ used. It checks:
   is removed, any other kept) and `-RestoreBackup`;
 * a release package without the pinned `BouncyCastle.Cryptography.dll`, or with other bytes under that name, is
   refused before anything in the game folder changes;
+* a `BouncyCastle.Cryptography.dll` already in the game folder is replaced only when it is provably MirageNet's (the
+  record's hash, or a published pin next to MirageNet), and stops the install with nothing changed otherwise: next
+  to `MirageNet.dll`, next to a record without it, and when the recorded file has changed; `common.ps1` and
+  `common.sh` list the same published pins;
 * settings and logs kept, and `-Purge`;
 * only backup names the installer makes (with an optional `-2` suffix) are accepted from an install record;
 * the Steam library list read from `libraryfolders.vdf` text (escapes, the old format), and the game found in every

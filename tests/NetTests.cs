@@ -75,6 +75,14 @@ internal static class NetTests
         Add("Hardening 2: no System.Random in the sources except the test loss filter", Hardening2Tests.NoSystemRandomInSources);
         Add("Hardening 2: key epochs replace the record limit (50 and 100 records per key)", Hardening2Tests.KeyEpochsLowLimit);
         Add("Hardening 2: a connection runs through dozens of key epochs without a drop", Hardening2Tests.KeyEpochsEndToEnd);
+        Add("Hardening 3: a guest joins within 1 s while 16 addresses flood cookie-valid HELLOs", Hardening3Tests.FairHandshakes16);
+        Add("Hardening 3: a guest joins within 1 s while 32 addresses flood cookie-valid HELLOs", Hardening3Tests.FairHandshakes32);
+        Add("Hardening 3: a guest joins within 9 s while 64 addresses, half of them not yet served, flood cookie-valid HELLOs", Hardening3Tests.FairHandshakes64);
+        Add("Hardening 3: a guest keeps trying for 15 s and says the host may be busy", Hardening3Tests.GuestTimeoutText);
+        Add("Hardening 3: the fair-turn table orders turns and stays bounded", Hardening3Tests.HandshakeQueueBounded);
+        Add("Hardening 3: two back-to-back scans are answered while a 2/s spoofer uses the same address", Hardening3Tests.ScanSurvivesSpoofer);
+        Add("Hardening 3: a closed connection's keys are zeroed and its channel refuses to seal", Hardening3Tests.ChannelWipedOnClose);
+        Add("Hardening 3: only the 256-bit SRP classes are constructed", Hardening3Tests.OnlyShortExponentSrp);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);

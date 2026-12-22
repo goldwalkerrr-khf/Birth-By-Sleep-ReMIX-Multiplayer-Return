@@ -154,6 +154,10 @@ Case 'the installers pin the same BouncyCastle DLL as src/Core/Dependencies.cs' 
     Check 'scripts\common.ps1 has the same pin' ($script:BouncyCastleSha256 -eq $bcPin) "('$($script:BouncyCastleSha256)')"
     $sh = [System.IO.File]::ReadAllText((Join-Path $scripts 'common.sh'))
     Check 'scripts/common.sh has the same pin' ($sh -match ("(?m)^BOUNCYCASTLE_SHA256='" + $bcPin + "'")) ''
+    Check 'the current pin is in the published list' ($script:BouncyCastlePublishedSha256 -contains $bcPin) ''
+    $shList = @([regex]::Matches([regex]::Match($sh, '(?ms)^BOUNCYCASTLE_PUBLISHED_SHA256=\((.*?)^\)').Groups[1].Value, '[0-9a-f]{64}') | ForEach-Object { $_.Value } | Sort-Object)
+    $psList = @($script:BouncyCastlePublishedSha256 | Sort-Object)
+    Check 'common.sh and common.ps1 list the same published pins' ($shList.Count -gt 0 -and (($shList -join ',') -eq ($psList -join ','))) "($($shList -join ',') / $($psList -join ','))"
     Check 'bin\ holds the pinned DLL' ($bcHash -eq $bcPin) ''
 }
 
@@ -362,9 +366,10 @@ Case 'an existing BouncyCastle DLL: a different one stops the install; the pinne
     Check 'summary names the kept DLL' ($u.Output -match ('Kept:\s+' + [regex]::Escape($bcName))) $u.Output
 }
 
-Case 'a hand install or an older pin: the BouncyCastle DLL is MirageNet''s own and is replaced' {
+Case 'a hand install or a recorded older pin: the BouncyCastle DLL is MirageNet''s own and is replaced' {
     # A hand install (INSTALL.txt step b: MirageNet.dll and the pinned BouncyCastle DLL copied, no record), then the
-    # install script: the DLL is MirageNet's own, recorded without preExisting, and uninstall removes it.
+    # install script: the file is one of MirageNet's published pins, so it is MirageNet's own, recorded without
+    # preExisting, and uninstall removes it.
     $g = New-Game
     foreach ($f in @('MirageNet.dll', $bcName)) { Copy-Item -LiteralPath (Join-Path $package $f) (Join-Path $g $f) }
     $r = Run $install @{ GameDir = $g }
@@ -373,16 +378,24 @@ Case 'a hand install or an older pin: the BouncyCastle DLL is MirageNet''s own a
     Check 'the hand-installed DLL is recorded as MirageNet''s own' ($entry -and -not $entry.preExisting) ''
     $u = Run $uninstall @{ GameDir = $g }
     Check 'uninstall removes both DLLs' (-not (Test-Path -LiteralPath (Join-Path $g $bcName)) -and -not (Test-Path -LiteralPath (Join-Path $g 'MirageNet.dll'))) $u.Output
-    # A hand install of an older release (another pin): the install script replaces its BouncyCastle DLL.
+    # A hand install of an older release whose pin is in the published list: replaced by the current pin.
+    $oldPackage = Join-Path $WorkDir 'package-old-pin'
+    Copy-Item -LiteralPath $package $oldPackage -Recurse
     $g2 = New-Game
     Copy-Item -LiteralPath (Join-Path $package 'MirageNet.dll') (Join-Path $g2 'MirageNet.dll')
     [System.IO.File]::WriteAllText((Join-Path $g2 $bcName), 'an older release pin')
-    $r2 = Run $install @{ GameDir = $g2 }
-    Check 'install over an older hand install succeeds' (-not $r2.Error) $r2.Error
+    $oldHash = Get-Sha256 (Join-Path $g2 $bcName)
+    $commonPath = Join-Path (Join-Path $oldPackage 'scripts') 'common.ps1'
+    $common = [System.IO.File]::ReadAllText($commonPath)
+    $common = $common.Replace('$script:BouncyCastlePublishedSha256 = @(', ('$script:BouncyCastlePublishedSha256 = @(' + [Environment]::NewLine + "    '$oldHash'"))
+    [System.IO.File]::WriteAllText($commonPath, $common)
+    $r2 = Run (Join-Path (Join-Path $oldPackage 'scripts') 'install.ps1') @{ GameDir = $g2 }
+    Check 'install over an older hand install (a published pin) succeeds' (-not $r2.Error) $r2.Error
     Check 'the old pin is replaced by the new one' ((Get-Sha256 (Join-Path $g2 $bcName)) -eq $bcPin) ''
     $entry = @((Read-Manifest $g2).files) | Where-Object { $_.path -eq $bcName } | Select-Object -First 1
     Check 'and recorded as MirageNet''s own' ($entry -and -not $entry.preExisting) ''
-    # An upgrade from a scripted install of an older release (its record has the old pin): replaced as well.
+    # An upgrade from a scripted install of an older release (its record lists the old pin, the file matches it):
+    # replaced as well.
     $g3 = New-Game
     $r3 = Run $install @{ GameDir = $g3 }
     Check 'first install succeeds' (-not $r3.Error) $r3.Error
@@ -393,11 +406,43 @@ Case 'a hand install or an older pin: the BouncyCastle DLL is MirageNet''s own a
     $r4 = Run $install @{ GameDir = $g3 }
     Check 'upgrade over an older pin succeeds' (-not $r4.Error) $r4.Error
     Check 'the upgrade replaces the old pin' ((Get-Sha256 (Join-Path $g3 $bcName)) -eq $bcPin) ''
-    # Without MirageNet.dll and without a record the rule is unchanged: another mod's file stops the install.
+}
+
+Case 'a BouncyCastle DLL that is not provably MirageNet''s stops the install, even next to MirageNet.dll' {
+    # MirageNet.dll there (a hand install) next to another mod's BouncyCastle DLL (not a published pin): the install
+    # stops and changes nothing; the other DLL is neither overwritten nor moved.
+    $g = New-Game
+    Copy-Item -LiteralPath (Join-Path $package 'MirageNet.dll') (Join-Path $g 'MirageNet.dll')
+    [System.IO.File]::WriteAllText((Join-Path $g $bcName), 'another mod''s copy')
+    $before = Snapshot $g
+    $r = Run $install @{ GameDir = $g }
+    Check 'MirageNet.dll and a foreign DLL: the install stops' ($r.Error -match 'already there' -and $r.Error -match 'Nothing was changed') $r.Error
+    Check 'nothing changed' ((Snapshot $g) -eq $before) ''
+    # An install record from before BouncyCastle (no entry for it) and another mod's DLL: the same.
+    $g2 = New-Game
+    $null = Run $install @{ GameDir = $g2 }
+    $manifestFile = Join-Path $g2 'MirageNet/install.json'
+    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+    $m.files = @(@($m.files) | Where-Object { $_.path -ne $bcName })
+    [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    [System.IO.File]::WriteAllText((Join-Path $g2 $bcName), 'another mod''s copy')
+    $before = Snapshot $g2
+    $r2 = Run $install @{ GameDir = $g2 }
+    Check 'an old record without the DLL and a foreign DLL: the install stops' ($r2.Error -match 'already there' -and $r2.Error -match 'Nothing was changed') $r2.Error
+    Check 'nothing changed' ((Snapshot $g2) -eq $before) ''
+    # The record lists the DLL as MirageNet's, but the file has changed since: the same.
+    $g3 = New-Game
+    $null = Run $install @{ GameDir = $g3 }
+    $s = [System.IO.File]::Open((Join-Path $g3 $bcName), 'Append'); $s.WriteByte(0); $s.Dispose()
+    $before = Snapshot $g3
+    $r3 = Run $install @{ GameDir = $g3 }
+    Check 'a recorded DLL whose hash changed: the install stops' ($r3.Error -match 'already there' -and $r3.Error -match 'Nothing was changed') $r3.Error
+    Check 'nothing changed' ((Snapshot $g3) -eq $before) ''
+    # Without MirageNet.dll and without a record: another mod's file stops the install.
     $g4 = New-Game
     [System.IO.File]::WriteAllText((Join-Path $g4 $bcName), 'an older release pin')
-    $r5 = Run $install @{ GameDir = $g4 }
-    Check 'a foreign DLL without MirageNet still stops the install' ($r5.Error -match 'already there') $r5.Error
+    $r4 = Run $install @{ GameDir = $g4 }
+    Check 'a foreign DLL without MirageNet still stops the install' ($r4.Error -match 'already there') $r4.Error
 }
 
 Case 'a release package without the pinned BouncyCastle DLL is refused before any change' {
