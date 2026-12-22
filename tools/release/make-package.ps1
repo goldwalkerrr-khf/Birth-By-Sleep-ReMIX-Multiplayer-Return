@@ -5,6 +5,8 @@
 #   MirageNet.dll, BouncyCastle.Cryptography.dll and                       the three files that go next to the
 #   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config                     game exe
 #   THIRD-PARTY-NOTICES.txt                                                BouncyCastle's MIT licence notice
+#   LICENSE.txt, NOTICE.txt                                                MirageNet's MIT licence (LICENSE) and the
+#                                                                          notices of the code it adapts (NOTICE.md)
 #   INSTALL.txt, VERSION.txt, SHA256SUMS.txt                               manual install notes, tag, file hashes
 #   install.cmd, uninstall.cmd, scripts\                                   the installer, which uses the files
 #                                                                          as they are when there are no sources
@@ -35,7 +37,7 @@ $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $zip = Join-Path $OutDir "$name.zip"
 if (Test-Path -LiteralPath $zip) { throw "$zip already exists." }
 
-# Package path -> source file. INSTALL.txt is written with Windows line endings for Notepad.
+# Package path -> source file. INSTALL.txt and the licence texts are written with Windows line endings for Notepad.
 $files = [ordered]@{
     'MirageNet.dll' = $dll
     $bcFile = $bc
@@ -50,6 +52,8 @@ $texts = [ordered]@{
     'INSTALL.txt' = ([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'INSTALL.txt')).Replace("`r", '').Replace("`n", "`r`n"))
     'VERSION.txt' = "$($Tag.Substring(1))`r`n"
     'THIRD-PARTY-NOTICES.txt' = ([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt')).Replace("`r", '').Replace("`n", "`r`n").Replace('@BOUNCYCASTLE_SHA256@', $script:BouncyCastleSha256))
+    'LICENSE.txt' = ([System.IO.File]::ReadAllText((Join-Path $repo 'LICENSE')).Replace("`r", '').Replace("`n", "`r`n"))
+    'NOTICE.txt' = ([System.IO.File]::ReadAllText((Join-Path $repo 'NOTICE.md')).Replace("`r", '').Replace("`n", "`r`n"))
 }
 # The Linux scripts keep LF line endings, whatever the checkout did (bash fails on a CR at the end of a line).
 foreach ($sh in @('common.sh', 'install.sh', 'uninstall.sh')) {
@@ -60,7 +64,9 @@ $sha = [System.Security.Cryptography.SHA256]::Create()
 function Hex([byte[]]$Bytes) { return (-join ($sha.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') })) }
 $contents = [ordered]@{}
 foreach ($k in $files.Keys) { $contents[$k] = [System.IO.File]::ReadAllBytes($files[$k]) }
-foreach ($k in $texts.Keys) { $contents[$k] = [System.Text.Encoding]::ASCII.GetBytes($texts[$k]) }
+# UTF-8 without a BOM: the same bytes as ASCII for ASCII text, and any other character in the notices is kept.
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+foreach ($k in $texts.Keys) { $contents[$k] = $utf8.GetBytes($texts[$k]) }
 # Stable ZIP: entries in ordinal order, all dated SOURCE_DATE_EPOCH if set, else the checked-out commit's time (the
 # tag commit in CI), else 1980-01-01. The same files then give the same ZIP (docs/RELEASING.md, "Reproducibility").
 $epoch = $env:SOURCE_DATE_EPOCH

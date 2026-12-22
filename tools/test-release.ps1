@@ -2,7 +2,8 @@
 #   - tools\release\check-version.ps1: Mod.Version needs a CHANGELOG.md section, a tag must be "v" + Mod.Version,
 #     and -NotesOut writes that section;
 #   - tools\release\make-package.ps1: the ZIP is stable (sorted entries, fixed timestamps), packed from dummy DLLs; it
-#     carries BouncyCastle.Cryptography.dll only when that file has the pinned SHA-256, plus its licence notice.
+#     carries BouncyCastle.Cryptography.dll only when that file has the pinned SHA-256, plus its licence notice, and
+#     MirageNet's LICENSE and NOTICE.md as LICENSE.txt and NOTICE.txt.
 #   tools\test-release.ps1                  run every case
 #   tools\test-release.ps1 -WorkDir <dir>   work in <dir>, which must not exist yet (default: a new temp folder)
 #   tools\test-release.ps1 -Keep            keep the work folder for inspection
@@ -218,6 +219,29 @@ Case 'the release ZIP carries BouncyCastle, its licence notice, and both in SHA2
     Check 'the notice has Windows line endings' ($notice -and $notice.Contains("`r`n") -and -not ($notice -match '[^\r]\n')) ''
     $install = Zip-Text $zip 'INSTALL.txt'
     Check 'INSTALL.txt names the three files for a manual install' ($install -match 'copy the three files' -and $install.Contains($bcName)) ''
+}
+
+Case 'the release ZIP carries MirageNet''s licence and the notices of the adapted code' {
+    $root = New-PackageRoot 'pkg-notices'
+    $zip = Pack $root (Join-Path $WorkDir 'dist-notices')
+    $names = @(Zip-Entries $zip | ForEach-Object { $_.Name })
+    $sums = Zip-Text $zip 'SHA256SUMS.txt'
+    foreach ($n in @('LICENSE.txt', 'NOTICE.txt')) {
+        Check "$n in the ZIP" ($names -contains $n) ($names -join ', ')
+        Check "SHA256SUMS.txt lists $n" ($sums -match ('(?m)^[0-9a-f]{64}  ' + [regex]::Escape($n) + '\r?$')) $sums
+    }
+    $license = Zip-Text $zip 'LICENSE.txt'
+    $source = [System.IO.File]::ReadAllText((Join-Path $repo 'LICENSE')).Replace("`r", '').Replace("`n", "`r`n")
+    Check 'LICENSE.txt is the repository''s LICENSE with Windows line endings' ($license -ceq $source) ''
+    Check 'LICENSE.txt holds MirageNet''s MIT licence' ($license -match 'MirageNet contributors' -and $license -match 'MIT License') ''
+    $notice = Zip-Text $zip 'NOTICE.txt'
+    $source = [System.IO.File]::ReadAllText((Join-Path $repo 'NOTICE.md')).Replace("`r", '').Replace("`n", "`r`n")
+    Check 'NOTICE.txt is the repository''s NOTICE.md with Windows line endings' ($notice -ceq $source) ''
+    Check 'NOTICE.txt holds the Insaniquarium - Remastered Mod notice' ($notice -match 'Insaniquarium - Remastered Mod contributors' -and $notice -match 'WITHOUT WARRANTY') ''
+    $third = Zip-Text $zip 'THIRD-PARTY-NOTICES.txt'
+    Check 'THIRD-PARTY-NOTICES.txt points to the two files in the ZIP' ($third.Contains('LICENSE.txt') -and $third.Contains('NOTICE.txt') -and -not $third.Contains('source repository')) ''
+    $install = Zip-Text $zip 'INSTALL.txt'
+    Check 'INSTALL.txt lists the two files' ($install.Contains('LICENSE.txt') -and $install.Contains('NOTICE.txt')) ''
 }
 
 Case 'make-package refuses a BouncyCastle DLL that is not the pinned one, or none' {
