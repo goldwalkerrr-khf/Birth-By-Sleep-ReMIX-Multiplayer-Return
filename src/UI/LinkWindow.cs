@@ -372,7 +372,11 @@ namespace MirageNet.UI
                 if (colon > 0 && text.IndexOf(':') == colon)
                 {
                     host = text.Substring(0, colon);
-                    if (!int.TryParse(text.Substring(colon + 1), out port)) { Append("Invalid port in \"" + text + "\""); return; }
+                    if (!int.TryParse(text.Substring(colon + 1), out port) || !NetService.IsValidPort(port))
+                    {
+                        Append("Invalid port in \"" + text + "\" (use a port from 1 to 65535)");
+                        return;
+                    }
                 }
                 NetService.Enqueue(() => NetService.JoinUdp(host, port));
             }));

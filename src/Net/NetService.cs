@@ -357,8 +357,16 @@ namespace MirageNet.Net
             Ui("Hosting \"" + sessionName + "\"" + hint, "Hosting" + hint);
         }
 
+        /// <summary>True for a UDP port a host can be reached on: 1 to 65535.</summary>
+        public static bool IsValidPort(int port)
+        {
+            return port >= 1 && port <= 65535;
+        }
+
         public static void JoinUdp(string host, int port)
         {
+            // Checked before anything changes: a bad port is refused with a message, and no session starts.
+            if (!IsValidPort(port)) { Ui("Invalid port " + port + ": use a port from 1 to 65535"); return; }
             LeaveSession("joining another session");
             if (!EncryptionAvailable()) return;
             IPAddress address;
@@ -375,10 +383,11 @@ namespace MirageNet.Net
                 }
                 if (address == null) { Ui("No IPv4 address for \"" + host + "\""); return; }
             }
+            var remote = new IPEndPoint(address, port);
             var transport = new UdpTransport(0);
             Session s = Session.CreateGuest(transport, Local, -1);
             StartSession(s);
-            s.SetHostConnection(transport.Connect(new IPEndPoint(address, port)));
+            s.SetHostConnection(transport.Connect(remote));
             Ui("Connecting to " + address + ":" + port + " ...");
         }
 
