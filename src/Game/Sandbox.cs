@@ -95,7 +95,8 @@ namespace MirageNet.Game
         /// Copies the save folder <paramref name="source"/> to <paramref name="target"/> and returns the number of
         /// files, or -1 if the target is already there. The files go into the sibling folder "&lt;target&gt;.partial"
         /// first, which becomes the target only once every file is copied, so a copy that stops part-way (a file held
-        /// open, a full disk) is never used as the sandbox; the next start copies into it again, replacing its files.
+        /// open, a full disk) is never used as the sandbox. The next start copies over a partial folder left that way,
+        /// replacing the files it copies; any other file the partial folder already holds stays in it.
         /// </summary>
         public static int SeedSaves(string source, string target)
         {
