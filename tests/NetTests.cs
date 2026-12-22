@@ -675,6 +675,23 @@ internal static class NetTests
         PumpFor(300, host.Poll, guest.Poll);
         Check(received.Count > 0, "nothing received on the unreliable channel");
         for (int i = 1; i < received.Count; i++) Check(received[i] > received[i - 1], "unreliable delivery went backwards");
+
+        // Older sequence numbers, sent straight from the socket: the last one again and one 10 behind. Neither may
+        // reach the game; the next newer one still does.
+        ushort[] seqs = UnreliableSendSeqs(guest, guestConn);
+        ushort last = seqs[Channels.State];
+        int before = received.Count;
+        seqs[Channels.State] = (ushort)(last - 1);
+        SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(-1));
+        seqs[Channels.State] = (ushort)(last - 11);
+        SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(-2));
+        PumpFor(200, host.Poll, guest.Poll);
+        Check(!received.Contains(-1), "a packet with the last sequence number again was delivered");
+        Check(!received.Contains(-2), "a stale packet (10 sequence numbers behind) was delivered");
+        Check(received.Count == before, (received.Count - before) + " stale packet(s) delivered");
+        seqs[Channels.State] = last;
+        SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(1000));
+        PumpUntil(() => received.Contains(1000), 2000, host.Poll, guest.Poll);
         host.Dispose();
         guest.Dispose();
     }
@@ -1129,9 +1146,19 @@ internal static class NetTests
         host.Session.Leave("done");
     }
 
+    private static ushort[] UnreliableSendSeqs(UdpTransport t, int connection)
+    {
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var byHandle = (System.Collections.IDictionary)typeof(UdpTransport).GetField("_byHandle", flags).GetValue(t);
+        object conn = byHandle[connection];
+        var pub = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+        return (ushort[])conn.GetType().GetField("UnreliableSendSeq", pub).GetValue(conn);
+    }
+
     /// <summary>
     /// Sends one unreliable datagram straight from a transport's socket, bypassing its size check, the way a
-    /// modified client could. Uses reflection to reach the connection id and the unreliable sequence counter.
+    /// modified client could. Uses reflection to reach the connection id and the unreliable sequence counter
+    /// (<see cref="UnreliableSendSeqs"/> lets a test set that counter first).
     /// </summary>
     private static void SendRawUnreliable(UdpTransport t, int connection, byte channel, byte[] msg)
     {
