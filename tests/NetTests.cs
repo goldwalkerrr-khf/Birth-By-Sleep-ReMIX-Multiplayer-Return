@@ -118,6 +118,7 @@ internal static class NetTests
         Add("Arena match buffers: enemy counts and the host block's phase are in range", MatchChecksTests.MatchBuffersHaveValidEnemyCountsAndHostBlock);
         Add("Arena match messages: longer than a Start is dropped, and the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
         Add("Arena match banners: one per player every few seconds; a new recruitment waits 2 s after one ended", MatchChecksTests.BannersAndRecruitsArePaced);
+        Add("In-game windows: no format characters reach the game", MatchChecksTests.GameWindowTextHasNoFormatCharacters);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
         Add("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Add("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);

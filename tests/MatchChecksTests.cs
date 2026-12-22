@@ -191,4 +191,11 @@ internal static class MatchChecksTests
         Check(RecruitTaken(ended, 2, 3000), "2 s after the end it is taken (the recruiter repeats every 3 s)");
         Check(RecruitTaken(ended, 4, 1500), "other senders are not affected");
     }
+
+    public static void GameWindowTextHasNoFormatCharacters()
+    {
+        string t = System.Text.Encoding.ASCII.GetString(GameUi.ToGameText("100% sure %s%d%n"));
+        Check(t == "100? sure ?s?d?n", "a percent sign reaches the game's text: " + t);
+        Check(GameUi.Name("%n%n%n") == "?n?n?n", "in a name too");
+    }
 }
