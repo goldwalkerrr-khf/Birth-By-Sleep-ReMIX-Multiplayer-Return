@@ -80,6 +80,9 @@ must update.
 - A player who left a match kept appearing present to the others: an empty buffer is no longer taken as match data.
 - After a match, nothing of it is left behind: the player numbers, the host flag and the player's number in the match
   info are reset, so a later solo match starts clean.
+- The game's info banner shows at most one notice about the same player every 3 seconds (recruiting, joining,
+  stepping into or out of the circle, leaving), and a new recruitment from a player whose last one ended under
+  2 seconds earlier is taken at its next repeat, so the circle light and the banner change at a steady pace.
 
 ### Protocol
 
@@ -125,6 +128,13 @@ must update.
   issues, all fixed with regression tests; the list is in
   [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md#11-review-findings-and-fixes).
 - `MirageNet.ini` still stores the password in plain text.
+- Arena match settings are checked against the values a recruiter can send (an arena match for 2 or 3 players)
+  before they reach game memory; a joiner starts only with the settings it was accepted with.
+- Arena match buffers are taken only with 0 to 12 enemy records, and the host's buffer only with an arena phase of
+  0 to 5, before they reach game memory.
+- Arena match messages longer than the longest one (17 bytes) are not queued, and at most 64 wait at a time.
+- A guest passes session events and state on only once it has joined, and only from session slots.
+- Text in the game's windows and banners carries no `%` (shown as `?`).
 
 ## [0.1.0]
 

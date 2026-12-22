@@ -8,7 +8,8 @@
 
 `tests/` is a standalone test program (`bin\MirageNet.Tests.exe`). It covers the wire format, reliable delivery under
 20% packet loss (including 200 KB fragmented messages), 3-player sessions with relay, rejections and timeouts, LAN
-discovery, player sync, rejoin and packed lobby buffers, the settings file (saving, kept comments, updates from
+discovery, player sync, rejoin and packed lobby buffers, the checks on arena match data from other players
+(`tests/MatchChecksTests.cs`: settings, buffers, the message queue, banner pacing, window text), the settings file (saving, kept comments, updates from
 older versions, safe mode), the native hook and code-patch machinery executed for real, and the third-party
 library (`DependencyTests`: `BouncyCastle.Cryptography.dll` is the pinned file next to `MirageNet.dll` and loads
 from there, the fallback resolver answers only its exact name and public key token, and the runtime hash check
