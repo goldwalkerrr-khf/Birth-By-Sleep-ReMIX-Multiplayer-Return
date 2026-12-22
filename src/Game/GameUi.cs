@@ -46,6 +46,14 @@ namespace MirageNet.Game
         private static int _askHandle;
         private static Action<bool> _onAnswer;
 
+        // The pad's lock mask (docs/RE-NOTES.md §13): while any bit is set the game reads every button and stick as
+        // released (0x1400ECCD0 and its siblings). Bit 4 is "a menu is open": the menu openers set it and only the
+        // menu's close (sub_1403EEF60) clears it, and the lobby's centre circle (sub_14034F8F0) sets it too.
+        public const ushort MenuInputLock = 4;
+        private static ushort* _inputMask;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void MaskFn(ushort bits);
+        private static MaskFn _clearMask;  // sub_1400ED030: mask &= ~bits
+
         public static bool Available { get; private set; }
 
         public static void Install()
@@ -54,12 +62,41 @@ namespace MirageNet.Game
             _box = Bind<BoxFn>(0x1B4490, "80 3D 79 C4 65 00 00 7C 03 33 C0 C3 E9 EF 00 00");
             _menuOpen = Bind<BoolFn>(0x3EF360, "83 3D 39 5C BC 10 00 0F 95 C0 C3");
             _lookup = Bind<LookupFn>(0x1B3D80, "40 53 48 83 EC 20 0F B6 DA 33 D2 03 D9 8D 4A 1A");
+            // not cx; and word ptr [rip + rel32], cx; ret: the mask's address comes from the instruction itself
+            _clearMask = Bind<MaskFn>(0x0ED030, "66 F7 D1 66 21 0D 62 79 E7 08 C3");
+            byte* clear = (byte*)Native.Rva(0x0ED030);
+            _inputMask = (ushort*)(clear + 10 + *(int*)(clear + 6));
             for (int i = 0; i < Buffers; i++)
             {
                 Ring[i] = Marshal.AllocHGlobal(MaxText + 1);
                 *(byte*)Ring[i] = 0;
             }
             Available = true;
+        }
+
+        /// <summary>The pad's lock mask (0 = the player's buttons and sticks reach the game).</summary>
+        public static ushort InputMask { get { return Available ? *_inputMask : (ushort)0; } }
+
+        /// <summary>A terminal or system menu is open (sub_1403EF360).</summary>
+        public static bool MenuOpen { get { return Available && _menuOpen() != 0; } }
+
+        /// <summary>A message box is open or closing.</summary>
+        public static bool BoxOpen
+        {
+            get { return Available && (*(int*)Native.Rva(RvaBoxHandle) != 0 || *(sbyte*)Native.Rva(RvaBoxState) >= 0); }
+        }
+
+        /// <summary>
+        /// Clears the "menu open" input lock the way the menu's own close does. For a lock nothing will clear: a joiner
+        /// in the centre circle has no start question whose close would release it, and without this every button and
+        /// stick stays dead, through the match and back in the lobby (2026-12-22 test). Returns true if it was set.
+        /// </summary>
+        public static bool ReleaseMenuInputLock(string why)
+        {
+            if (!Available || (*_inputMask & MenuInputLock) == 0) return false;
+            _clearMask(MenuInputLock);
+            Log.Info("GameUi: released the game's input lock (" + why + ")");
+            return true;
         }
 
         /// <summary>True when nothing would be covered: no message box and no terminal/system menu.</summary>

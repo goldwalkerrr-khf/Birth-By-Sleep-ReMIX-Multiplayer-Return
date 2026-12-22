@@ -67,9 +67,15 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   fixed together with the move to in-game joining. Second test: the offer appeared, but the joiner's lobby had never
   looked up its hub (no arrival pad), so its circle could not be used and the start left the joiner out; also found
   in the review: the host block a joiner's arena reads from its own buffer, and the empty channel A at match-mode
-  entry. All three are fixed; the arena part has still not run with two players.
-* ⏳ Milestone 2b — the match itself, guided by what the first test shows: the handshake and map change, the other
-  player spawning and moving in the arena, then shared enemies, damage and results.
+  entry. All three are fixed. Third test: both games started the match together and reached the arena, but
+  MirageNet ended the match when the arena object was rebuilt for the arena room, so each game ran its own match;
+  and the joiner's input stayed locked (the centre circle's lock is released only by the recruiter's start
+  question). Both fixed (RE-NOTES §12, §13).
+* 🧪 Milestone 2b — the match itself (built 2026-12-22, not yet run): the match runs through the map change; the
+  recruiter hosts it (the PSP's host flag and `IsNowGameMaster`), so the game's own enemy sync, still in the PC game,
+  shares the host's enemies; the arena's own preload loads every player's character, and the lobby loads another
+  player's character on demand. Next, from what the test shows: the other player spawning and moving in the arena,
+  damage, rounds and results.
 
 ## Phase 3b: co-op Arena details
 Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player

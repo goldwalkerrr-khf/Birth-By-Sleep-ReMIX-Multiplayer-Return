@@ -41,6 +41,9 @@ SteamCallbacks=true  ; receive Steam invites while the game is running
 [Arena]
 AutoOnline=true      ; while you are connected to other players, the Mirage Arena lobby goes online by itself when
                      ; you enter it; false = only when ticked in Mirage Link
+LoadOtherCharacters=true ; in the lobby, load the model of another player's character (Ventus, Aqua, Terra) so you
+                     ; see them; false = players using a character the lobby has not loaded stay hidden there.
+                     ; The arena loads every player's character by itself.
 
 [UI]
 ShowWindow=true      ; show the Mirage Link window at startup (Ctrl+F12 toggles it at any time)

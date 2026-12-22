@@ -142,6 +142,74 @@ internal static class MatchTests
         Check(!PlayerSync.AcceptMatchBuffer(lobby), "other payloads keep the full check");
         Check(!PlayerSync.AcceptMatchBuffer(new byte[0x10]), "short buffer");
         Check(!PlayerSync.AcceptMatchBuffer(null), "no buffer");
+
+        // A player who left the match sends an empty buffer: it is not a match payload, so it never refreshes the
+        // others' view of that player (their arena then notices the departure, as on PSP).
+        var empty = new byte[NetLib.SlotBytes];
+        Check(PlayerSync.IsValidRemote(empty), "an empty buffer would pass the lobby check");
+        Check(!PlayerSync.AcceptMatchBuffer(empty), "but is not taken in a match");
+        Check(!PlayerSync.IsArenaPayload(empty), "and is not an arena payload");
+        foreach (byte kind in new byte[] { 1, 2, 6, 7 })
+        {
+            var other = new byte[NetLib.SlotBytes];
+            other[0x01] = kind;
+            Check(!PlayerSync.AcceptMatchBuffer(other), "payload " + kind + " (race, board, versus) is not taken in an arena match");
+        }
+        Check(PlayerSync.IsArenaPayload(setup) && PlayerSync.IsArenaPayload(inMatch), "4 and 5 are arena payloads");
+    }
+
+    public static void MatchSurvivesTheMapChange()
+    {
+        const int arena = 15;
+        var l = new MatchRules.GapLimits { ArenaWorld = arena, SameLobbyMs = 10000, LeftWorldMs = 15000, TimeoutMs = 90000 };
+        var wait = MatchRules.ArenaGap.Wait;
+        // the arena object is rebuilt in the arena room: while the map changes, the match goes on
+        Check(MatchRules.Gap(false, false, false, arena, 0, l) == wait, "a gap in the arena's world waits");
+        Check(MatchRules.Gap(false, false, false, arena, 60000, l) == wait, "even a long load waits");
+        Check(MatchRules.Gap(false, false, false, 255, 5000, l) == wait, "a loading screen (world 255) waits");
+        Check(MatchRules.Gap(true, true, false, arena, 0, l) == wait, "the start's own lobby can outlast the launcher's arena for a moment");
+        Check(MatchRules.Gap(false, false, true, arena, 1000, l) == wait, "leaving the arena room waits for the lobby");
+        // the end
+        var back = MatchRules.ArenaGap.BackInLobby;
+        Check(MatchRules.Gap(true, false, true, arena, 0, l) == back, "the lobby back after the arena room ends the match");
+        Check(MatchRules.Gap(true, false, false, arena, 0, l) == back, "a new lobby object ends it too");
+        Check(MatchRules.Gap(true, true, false, arena, 10001, l) == back, "the start's lobby without an arena for long: the start failed");
+        Check(MatchRules.Gap(false, false, true, 255, 15001, l) == MatchRules.ArenaGap.LeftWorld, "the title screen ends it");
+        Check(MatchRules.Gap(false, false, true, 3, 20000, l) == MatchRules.ArenaGap.LeftWorld, "another world ends it");
+        Check(MatchRules.Gap(false, false, true, arena, 90001, l) == MatchRules.ArenaGap.TimedOut, "no arena at all for too long ends it");
+    }
+
+    public static void InputLockIsReleasedOnlyWhenNothingElseWould()
+    {
+        // the joiner in the circle (match state 4): nothing would release it
+        Check(MatchRules.InputLockStuck(4, false, false, true, 4, true), "a joiner in the circle");
+        Check(MatchRules.InputLockStuck(4, false, false, true, 0, false), "an idle lobby");
+        Check(MatchRules.InputLockStuck(4, false, false, false, -1, false), "the arena room without a menu");
+        Check(MatchRules.InputLockStuck(0x6, false, false, true, 0, false), "with other bits set too");
+        // legitimate
+        Check(!MatchRules.InputLockStuck(0, false, false, true, 0, false), "no lock");
+        Check(!MatchRules.InputLockStuck(2, false, false, true, 0, false), "other bits are not ours");
+        Check(!MatchRules.InputLockStuck(4, true, false, true, 0, false), "a menu is open");
+        Check(!MatchRules.InputLockStuck(4, false, true, true, 0, false), "a message box is open");
+        Check(!MatchRules.InputLockStuck(4, false, false, true, 2, true), "the recruiter in the circle waits for the start question");
+        Check(!MatchRules.InputLockStuck(4, false, false, true, 1, true), "a solo player in the circle too");
+        Check(MatchRules.InputLockStuck(4, false, false, true, 2, false), "but not once out of the circle");
+    }
+
+    public static void OtherCharactersWaitForTheirModel()
+    {
+        var b = new byte[NetLib.SlotBytes];
+        b[0x9B] = 5; // Aqua
+        b[0x94] = 0x10;
+        byte[] held = CharacterModels.Hold(b, cls => false);
+        Check(held != b && held[0x9B] == 0, "a character whose model is missing is held back (class cleared in a copy)");
+        Check(b[0x9B] == 5, "the received buffer itself is not changed");
+        Check(held[0x94] == 0x10, "everything else is kept");
+        Check(CharacterModels.Hold(b, cls => cls == 5) == b, "once loaded the buffer passes unchanged");
+        var none = new byte[NetLib.SlotBytes];
+        Check(CharacterModels.Hold(none, cls => { throw new Exception("no class, no check"); }) == none, "no character, nothing to load");
+        Check(CharacterModels.Hold(null, cls => false) == null, "no buffer");
+        Check(CharacterModels.Describe(4) == "Ventus" && CharacterModels.Describe(5) == "Aqua" && CharacterModels.Describe(6) == "Terra", "names");
     }
 
     public static void GameWindowTextIsPlainAscii()

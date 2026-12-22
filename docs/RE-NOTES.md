@@ -48,7 +48,7 @@ Script command tables are arrays of `{const char* name, handler}` in `.rdata`. R
 
 | Command | Handler | Behaviour on PC |
 |---|---|---|
-| `IsNowGameMaster` | `0x1402CB000` | **Hard-wired to return 1** (PSP asked the network layer) |
+| `IsNowGameMaster` | `0x1402CB000` | **Hard-wired to return 1** (PSP `0x089EAE30` returned the library's IsGameMaster); MirageNet patches it, §12 |
 | `GetNetMyPlayerNum` | `0x1402C7E30` | Local player (type `0x10001`, `+0x73F == 0`), returns byte `+0x740` |
 | `GetNetworkID` | `0x1402C8170` | Returns player byte `+0x73F` |
 | `IsPlayerFlagNetPlayer` | `0x1402C8FB0` | Bit 31 of player dword `+0x318` |
@@ -132,7 +132,7 @@ code is one library at `0x088C2484`–`0x088C6E4C` (143 functions). It has two P
 | Time of last packet per player (`now` at send[0]+0x40) | `0x09F3BA00` (`0x088C5220`) | `0x148F89988` | `0x1401AD570` (18) |
 | Per-player float | `0x09F3BA18` (`0x088C5208`) | `0x148F899A0` | `0x1401AD4D0` |
 | Per-player word | `0x09F3A0E8` (`0x088C4FB4`, 21 callers) | `0x148F88068` | `0x1401AD4C0` (17) |
-| Host ("game master") flag | `0x09F3A0A8` (`0x088C51FC`) | — (script `IsNowGameMaster` hard-wired to 1) | — |
+| Host ("game master") flag | `0x09F3A0A8` (`0x088C51FC`) | `0x148F88058` (cleared at match-mode entry `0x1401AC7C0`, never set) | `0x1401AD6D0` (enemy takeover check) |
 | Connection state (0…27) | `0x09D66E0C` (`0x088C3204`) | `0x148F8B228` | `0x1401AD550`; `≤2` `0x1401AD660`; `==11` `0x1401AD680`; `==0x1B` `0x1401AD6E0` |
 | Network flags (bit 0x80 = network on, 0x4, 0x8, 0x10, 0x20, 0x40, 0x400, 0x800) | `0x08B42D04` | `0x148F8B210` | `0x1401AD6C0`, `0x1401AD630`… |
 | Pending ad-hoc event / mode | — | `0x148F8B20C` / `0x148F8B208` | consumed by `0x1401ACC10` |
@@ -373,6 +373,47 @@ How the PSP took players from the online lobby into one arena match, what the PC
   centre circle could not be lit or used; joining through Mirage Link's button worked (accepted at once), but the
   joiner could not step into the circle, the recruiter's start took only joiners in the circle, and the match started
   solo. The arena part of a two-player match has therefore still not run.
+* *(runtime, 2026-12-22, third test)* The start ran on both sides: handshake (phase 1), setup and sync (phase 2, steps
+  1–5) and the map change, with the host found on both sides and the host block copied. MirageNet then ended the match
+  because the arena object was gone for the map change, stopped the library on both sides, and each game ran its own
+  (offline) match. The joiner also lost all input (§13).
+* **The arena object is rebuilt in the arena room.** `0x150FA0758` is cleared by the object's destructor
+  (`0x1403502C1`/`0x140350378`) when the map changes. In the arena room the player manager (`sub_14026A260`) sets mode
+  8, creates a new `CNetGameArena` (`0x14026A493`, `sub_140350E60`) and sets it up with `sub_140354D90`: online (the
+  network-game flag) phase 3, payload kind 5 (`+0xA9`); the lobby's launcher uses `sub_140354E60` (phase 1, payload
+  4). After the match the arena room's object goes away and the lobby is rebuilt; its constructor copies the
+  network-game flag into its online bit (`0x14034ADD9`), and menu step 12 then takes it online by itself (online state
+  1, step 13). MirageNet keeps the match running while there is no arena object and ends it when a lobby is back (or
+  after the player left world 15, or 90 s without an arena); it clears the network-game flag as the arena room's
+  object goes, so MirageNet's own lobby flow takes the lobby online.
+* **Mixed characters are the arena's own.** Phase 2 step 3 (`sub_1403545F0`) collects every present player's class
+  code (`A[i]+0x9B`) into the match info's class mask (`0x150FA0550+0x1D1`), their keyblades (`+0x1C8`, count
+  `+0x1D0`) and their decks' commands (`+0x18…`, count `+0x1CE`); step 5 sets the player manager flag `0x20000000`
+  (`0x150F9EE48`) and changes the map. At the arena room's load the player resource loader (`sub_14027BB90`, PSP
+  `0x08998A9C`) sees that flag and runs the match preload `sub_14034F270` (PSP `0x08A40CEC`): the stage (`p10lobby`,
+  `p10vsteam`, `p10vssolo`, `p10arena`, table `0x140818D30`), the base model of every class in the mask (`p11base`,
+  `p12base`, `p13base`, table `0x140818BB0` by class), every keyblade and every command, other players' commands into
+  their own areas. All loads go through `sub_14011FD30(0x4350, name, 0x8FC, 0)` (PSP `0x08843400`), which queues
+  `<name>.arc`. Phase 3's model check (`sub_140279850`) therefore passes for any character in the match. The lobby
+  loads only the local character (PSP the same); MirageNet loads another player's character there with the same
+  loader before letting the presence loop spawn them (`CharacterModels`).
+* **Enemies are shared through channel A, and the code survived.** `Enemy::CEnemy` vfunc `0x198` (`sub_1402DA350`)
+  writes the enemy's record into A[0] when the enemy has a network handle (`+0x1D8`, from the network-id table built
+  at map load while library flag 0x80 is on): the index comes from the enemy manager's counter (`+0x6C`, reset every
+  frame by its update `0x1402DDCD0`; PSP `+0x48`), the count goes to `+0x20C`, and each 0x24-byte record from `+0x210`
+  holds the handle, target handle, change count, velocity, position and rotation ×100, HP (`+0x1C`), motion, state
+  index (`+0x1F`) and flags (`+0x22`). Vfunc `0x1A0` (`sub_1402D6DA0`) reads the others' records
+  (`sub_1402D4380`: a fresh buffer, age ≤ 300, `+0x02` not 1/3): an enemy that is not the network master (`+0x206`
+  bit 0, set by the scripts' `SetNetworkMaster`) takes position, motion and state (`GotoStateIndex`), and every enemy
+  takes the lowest HP any player reports. After 600 frames without a record it becomes master only if the library's
+  host flag is set (`0x1401AD6D0`, PSP `Net_IsGameMaster`). The scripts choose the master with `IsNowGameMaster`.
+  On PC that answered 1 everywhere and nothing set the host flag (`0x148F88058`; the PSP's `NetPdpA_Create` set
+  IsGameMaster for the recruiter), so every player ran their own enemies. MirageNet sets the host flag for player 0
+  at the match-mode entry and patches `IsNowGameMaster` (`0x1402CB004`) to answer the host flag during a network
+  match and 1 otherwise.
+* **Other match payloads:** channel A's `+0x01` is 4/5 for the arena, 1/2 for the race (`0x14035FBE5…`), 6 for the
+  Command Board (`0x140396F90`) and 7 for versus (`0x140359337`). In an arena match MirageNet now takes only 4 and 5,
+  so a member who left (an empty buffer) stops being stamped and their arena notices it as on PSP.
 
 **What MirageNet does:** the recruiter's state 2 announces the match (session events, `MatchWire`), accepts joiners
 and, when the recruiter confirms in the circle, sends the member list with player numbers (recruiter 0, joiners in
@@ -381,9 +422,11 @@ At the library's match-mode entry it clears channel A and the stamps, and every 
 in a joiner's A[0]. Mirage Link's *Join* calls `sub_14034DD90`;
 on acceptance MirageNet does what state 3 did. At the start both sides set the lobby's online bit, the network-game
 flag and library 0x18; at 0x13 they write the numbers and count and request mode 3 (0x1B), so the game's launcher
-runs. Channel A then keeps flowing (every packet stamps the slot's clock), the members sit in net slots 1–2, the
-player setup is completed for players the arena creates, and the prize sync is skipped. Recruiting anything but an
-arena match, or nobody standing in the circle at the start, falls back to the solo start.
+runs, and the recruiter takes the host flag (`IsNowGameMaster` answers it). Channel A then keeps flowing (every
+arena packet stamps the slot's clock) through the map change until a lobby is back, the members sit in net slots 1–2,
+the player setup is completed for players the arena creates, and the prize sync is skipped. A joiner's circle entry
+does not keep the input lock. At the end the numbers, host flag and my match number are reset and A[0] is emptied.
+Recruiting anything but an arena match, or nobody having joined at the start, falls back to the solo start.
 
 ## 13. The game's own windows and the lobby's reactions (in-game UI)
 
@@ -418,6 +461,17 @@ What MirageNet uses to talk to the player inside the game, in its own windows (`
   (`+0x88`, the second one) and `n13ex00` (`+0x8C`). Before that (step 0) the lobby holds no ids, so it can neither
   light the circle nor react to it. Going online moves the player to the hub's spawn point (online state 4), so
   MirageNet looks the gimmicks up itself when a player goes online at step 0.
+* **The pad's lock mask** `0x148F6499C` (word): while any bit is set, the pad accessors (`0x1400EC980…`,
+  `0x1400ECCD0`, `0x1400ECD90`, `0x1400ECDC0`) read every button and stick as released. `sub_1400ECEF0` sets bits,
+  `sub_1400ED030` clears them, `sub_1400ECBF0` (boot only) resets the pad. Bit 2 comes and goes with events
+  (`0x1401CC1C9`/`0x1401CBE8F`). Bit 4 is "a menu is open": the menu openers `sub_1403EEB00` (terminal, task
+  `0x19A28`) and `sub_1403EF370` set it together with the menu flag `0x150FB4FA0` (read by `sub_1403EF360`), and only
+  the menu's close `sub_1403EEF60` clears it. The PC's centre-circle entry `sub_14034F8F0` also sets bit 4 (the
+  PSP's, `0x08A3B1C4`, did not: it made the circle's command "leave", `0x14D`): the recruiter's and solo player's
+  start question (a menu) releases it on closing, but a joiner gets no question, so a joiner stepped into the circle
+  kept every button dead, through the match and back in the lobby (third test). MirageNet releases bit 4 after a
+  joiner's circle entry, and in world 15 whenever it is set with no menu, no message box and no recruiter or solo
+  player waiting in the circle. `0x150FB4FE8` is a different word (pause-menu locks).
 * **Reactions:** each frame the gimmick manager (`sub_1401DEAB0`) picks the nearest gimmick with `+0x190` bit
   `0x20000` (and bit 2 clear) whose squared range `+0x1C0` holds the player, and the player copies it into `+0x46C`
   (`0x140264B2D`); the prompt shows that gimmick's command `+0x1C4`. The lobby resets the circle to range 9.0 with

@@ -55,6 +55,24 @@ namespace MirageNet.Game
         private const int JoinTimeoutMs = 10000;
         private const int RecruitRepeatMs = 3000;
         private const int LaunchTimeoutMs = 120000;
+        private const int WorldMirageArena = 15;
+        private const int ArenaGoneTimeoutMs = 90000;  // no arena object and no lobby for this long: the match is over
+        private const int LeftWorldMs = 15000;         // outside world 15 this long without an arena (quit to the title...)
+        private const int SameLobbyMs = 10000;         // the start's own lobby without an arena this long: the start failed
+        private const int StuckLockMs = 2000;
+
+        // ---- the arena object across the match (it is rebuilt in the arena room, see ArenaGone)
+        private static IntPtr _arenaSeen;          // the arena object last seen (zero while there is none)
+        private static byte _arenaKind;            // its payload kind: 4 = set up in the lobby, 5 = in the arena room
+        private static long _arenaGoneSinceMs = -1;
+        private static bool _reachedArenaRoom;
+        private static IntPtr _startLobby;         // the lobby object the match started from
+        private static long _lockSinceMs = -1;     // the input lock with nothing that would release it (WatchInputLock)
+        private static bool _masterLogged;
+
+        // The patched script command IsNowGameMaster reads this native int: 1 outside network matches (what the PC
+        // hard-wired), and in a network match 1 only for the host, as the PSP's library answered.
+        private static IntPtr _scriptMaster;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void LobbyFn(IntPtr lobby);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int JoinFn(IntPtr lobby, int index);
@@ -177,7 +195,43 @@ namespace MirageNet.Game
                 b.AddRange(Hex("FF D0"));                                                      // call rax
                 return b.ToArray();                                                            // -> back to "test eax, eax"
             });
+
+            // The script command IsNowGameMaster (0x1402CB000) was hard-wired to answer 1 on PC; the PSP (0x089EAE30)
+            // answered the library's IsGameMaster, which only the match's host had. The arena's scripts use it to
+            // decide who runs the enemies, and the enemies of everyone else follow the host's records in channel A
+            // (CEnemy vfuncs 0x198/0x1A0, docs/RE-NOTES.md §12). With 1 everywhere each player ran their own
+            // enemies. Outside a network match the answer stays 1, so single player is unchanged.
+            Verify(0x2CB000, "48 83 EC 28 BA 01 00 00 00 E8 52 ED 2E 00 B8 01 00 00 00 48 83 C4 28 C3");
+            _scriptMaster = Marshal.AllocHGlobal(4);
+            *(int*)_scriptMaster = 1;
+            long master = _scriptMaster.ToInt64();
+            CodePatch.Install("script IsNowGameMaster (match host only)", 0x2CB004, Hex("BA 01 00 00 00"), cave =>
+            {
+                var b = new List<byte>();
+                b.AddRange(Hex("48 BA")); b.AddRange(BitConverter.GetBytes(master)); // mov rdx, &answer
+                b.AddRange(Hex("8B 12"));                                            // mov edx, [rdx]
+                return b.ToArray();                                                  // -> back to the call that returns it
+            });
             Installed = true;
+        }
+
+        /// <summary>What the script command IsNowGameMaster answers.</summary>
+        private static void SetScriptMaster(bool master)
+        {
+            if (_scriptMaster != IntPtr.Zero) *(int*)_scriptMaster = master ? 1 : 0;
+        }
+
+        /// <summary>
+        /// The game's own centre-circle entry (sub_14034F8F0) for a joiner, without the input lock it also sets (bit 4
+        /// of the pad mask). On PC only the start question's close releases that lock, and only the recruiter gets
+        /// the question, so a joiner stepped in this way could never use a button again: through the match and back
+        /// in the lobby (2026-12-22 test). Returns what the entry returned (non-zero: in the circle).
+        /// </summary>
+        private static int EnterCircleAsJoiner(IntPtr lobby)
+        {
+            int entered = _enterCircle(lobby);
+            if (entered != 0 && !GameUi.MenuOpen) GameUi.ReleaseMenuInputLock("a joiner in the centre circle keeps control");
+            return entered;
         }
 
         /// <summary>
@@ -286,7 +340,8 @@ namespace MirageNet.Game
                 if (lobby == IntPtr.Zero) return 0;
                 int match = Match(lobby);
                 Log.Info("MatchNet: centre circle used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
-                if (match == 1 || match == 2 || match == 4) return _enterCircle(lobby);
+                if (match == 1 || match == 2) return _enterCircle(lobby); // the start question follows and releases the lock
+                if (match == 4) return EnterCircleAsJoiner(lobby);
                 if (match == 0 && _phase == Phase.Idle && _offered >= 0) OfferJoin((byte)_offered);
             }
             catch (Exception ex)
@@ -333,8 +388,9 @@ namespace MirageNet.Game
                 case Phase.Joining: TickJoining(lobby, onlineState, view); break;
                 case Phase.Joined: TickJoined(lobby, onlineState, view); break;
                 case Phase.Starting:
-                case Phase.Launched: TickMatch(g, view); break;
+                case Phase.Launched: TickMatch(g, lobby, view); break;
             }
+            if (g.World == WorldMirageArena) WatchInputLock(lobby);
             if (lobby != IntPtr.Zero && onlineState == 7) EnsureHub(lobby);
             if (_openTerminal)
             {
@@ -347,6 +403,32 @@ namespace MirageNet.Game
             if (join >= 0) TryJoin(lobby, onlineState, view, (byte)join);
             UpdateOffer(lobby, view);
             PublishRecruitments(view);
+        }
+
+        /// <summary>
+        /// In the Mirage Arena: the game's input lock (pad mask bit 4) with no menu, no message box and no start
+        /// question on its way would never be released, and the player could not use a button again. The only case
+        /// where the lock waits legitimately without a menu is a recruiter or solo player in the centre circle (match
+        /// state 1 or 2): their start question opens shortly and its close releases it. Anything else is released
+        /// after a moment, and logged so a test shows it happened.
+        /// </summary>
+        private static void WatchInputLock(IntPtr lobby)
+        {
+            if (!GameUi.Available) return;
+            bool inLobby = lobby != IntPtr.Zero;
+            bool stuck = MatchRules.InputLockStuck(GameUi.InputMask, GameUi.MenuOpen, GameUi.BoxOpen, inLobby,
+                inLobby ? Match(lobby) : -1, inLobby && (Flags(lobby) & 0x80) != 0);
+            if (!stuck)
+            {
+                _lockSinceMs = -1;
+                return;
+            }
+            long now = Clock.ElapsedMilliseconds;
+            if (_lockSinceMs < 0) { _lockSinceMs = now; return; }
+            if (now - _lockSinceMs < StuckLockMs) return;
+            _lockSinceMs = -1;
+            GameUi.ReleaseMenuInputLock("nothing else would release it; " + (lobby == IntPtr.Zero ? "no lobby" :
+                "lobby match state " + Match(lobby) + ", menu step " + Menu(lobby)) + ", phase " + _phase);
         }
 
         /// <summary>
@@ -603,7 +685,7 @@ namespace MirageNet.Game
             Status = "Joined: wait for the recruiter to start the match.";
             Log.Info("MatchNet: accepted for arena match index " + settings[5] + " -> " + NetLib.Describe());
             string name = NameOf(NetService.View, _recruiter);
-            if (_enterOnAccept && _enterCircle(lobby) != 0)
+            if (_enterOnAccept && EnterCircleAsJoiner(lobby) != 0)
             {
                 // the player answered Yes standing in the circle: they are in it now, as after the circle's reaction
                 Log.Info("MatchNet: entered the centre circle after joining");
@@ -669,7 +751,7 @@ namespace MirageNet.Game
             if ((Flags(lobby) & 0x80) == 0)
             {
                 // the game starts only players in the circle (state 4 checks library flag 0x20): step in now
-                int entered = _enterCircle(lobby);
+                int entered = EnterCircleAsJoiner(lobby);
                 Log.Info("MatchNet: stepped into the centre circle for the start (" + (entered != 0 ? "ok" : "refused") + ")");
                 if (entered == 0)
                 {
@@ -704,6 +786,12 @@ namespace MirageNet.Game
             _rosterApplied = false;
             for (int i = 0; i < Repaired.Length; i++) { Repaired[i] = false; ClassReported[i] = false; }
             _lastArenaState = "";
+            _arenaSeen = IntPtr.Zero;
+            _arenaKind = 0;
+            _arenaGoneSinceMs = -1;
+            _reachedArenaRoom = false;
+            _masterLogged = false;
+            _startLobby = lobby;
             // Match members other than me take net slots 1..n-1 in number order: the arena reads slots 1 and 2.
             var others = new List<int>();
             for (int n = 0; n < MatchWire.MaxMembers; n++)
@@ -723,7 +811,7 @@ namespace MirageNet.Game
             Status = "Starting the match...";
         }
 
-        private static void TickMatch(GameSnapshot g, NetView view)
+        private static void TickMatch(GameSnapshot g, IntPtr lobby, NetView view)
         {
             // Lobby state 5 turns the library "network on" (0x18 -> 0x13, flag 0x80). On PSP the library then moved
             // to the match's own ad-hoc group and numbered the players; here the session already connects everyone.
@@ -736,7 +824,7 @@ namespace MirageNet.Game
                 {
                     SetPhase(Phase.Launched);
                     Status = "In the match.";
-                    Log.Info("MatchNet: the arena match object exists (" + Native.Hex(arena) + ") -> " + NetLib.Describe());
+                    ArenaChanged(arena);
                 }
                 else if (Clock.ElapsedMilliseconds - _phaseSinceMs > LaunchTimeoutMs)
                 {
@@ -747,11 +835,89 @@ namespace MirageNet.Game
             }
             if (arena == IntPtr.Zero)
             {
-                EndMatch("the arena match ended");
+                ArenaGone(g, lobby);
                 return;
             }
+            if (arena != _arenaSeen) ArenaChanged(arena);
+            _arenaGoneSinceMs = -1;
+            KeepHost();
             LogArena(arena);
             RepairMatchPlayers();
+        }
+
+        /// <summary>A new arena object: the one the lobby's launcher made, or the arena room's own.</summary>
+        private static void ArenaChanged(IntPtr arena)
+        {
+            byte* a = (byte*)arena;
+            _arenaSeen = arena;
+            _arenaKind = a[0xA9]; // set by its setup: 4 = sub_140354E60 (lobby), 5 = sub_140354D90 (arena room), 0 = offline
+            if (_arenaKind == 5)
+            {
+                _reachedArenaRoom = true;
+                for (int i = 0; i < ClassReported.Length; i++) ClassReported[i] = false;
+            }
+            if (_reachedArenaRoom && _arenaKind != 5)
+            {
+                // Leaving the arena room cleared the network-game flag (ArenaGone); an arena built after that set itself
+                // up offline. Not seen in any test: put the flag back for what follows and say so.
+                *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 1;
+                Log.Warn("MatchNet: an arena object was built after the arena room (another room?); it runs offline");
+            }
+            Log.Info("MatchNet: arena object " + Native.Hex(arena) + (_arenaKind == 4 ? " (set up in the lobby)" :
+                _arenaKind == 5 ? " (in the arena room)" : " (OFFLINE, payload kind " + _arenaKind + ": the network-game flag was clear)") +
+                ", host flag " + NetLib.GameMaster + ", scripts' host answer " + (_scriptMaster == IntPtr.Zero ? -1 : *(int*)_scriptMaster) +
+                ", input mask 0x" + GameUi.InputMask.ToString("X") + " -> " + NetLib.Describe());
+        }
+
+        /// <summary>
+        /// The arena object is gone. That happens twice in a match: phase 2 changes the map, the launcher's arena
+        /// object goes with the lobby and the arena room's player manager builds a new one (0x14026A493, set up by
+        /// sub_140354D90); and at the end, when the player leaves the arena room for the lobby. Ending the match at
+        /// the first gap stopped the network during the map change, and each player then ran their own match
+        /// (2026-12-22 test). The match ends when the lobby is back, when the player left the Mirage Arena, or when no
+        /// arena came back at all.
+        /// </summary>
+        private static void ArenaGone(GameSnapshot g, IntPtr lobby)
+        {
+            long now = Clock.ElapsedMilliseconds;
+            if (_arenaGoneSinceMs < 0)
+            {
+                _arenaGoneSinceMs = now;
+                bool leaving = _arenaKind == 5;
+                Log.Info("MatchNet: the arena object is gone (" + (leaving ? "leaving the arena room" : "the map change into the arena") +
+                         "); the match keeps running -> " + NetLib.Describe());
+                if (leaving)
+                {
+                    // The next lobby copies the network-game flag into its online bit when it is built (0x14034ADD9)
+                    // and would then try to go online by itself; MirageNet's own lobby flow takes it online instead.
+                    *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0;
+                }
+                _arenaSeen = IntPtr.Zero;
+            }
+            var limits = new MatchRules.GapLimits { ArenaWorld = WorldMirageArena, SameLobbyMs = SameLobbyMs, LeftWorldMs = LeftWorldMs, TimeoutMs = ArenaGoneTimeoutMs };
+            switch (MatchRules.Gap(lobby != IntPtr.Zero, lobby == _startLobby, _reachedArenaRoom, g.World, now - _arenaGoneSinceMs, limits))
+            {
+                case MatchRules.ArenaGap.BackInLobby:
+                    EndMatch(_reachedArenaRoom ? "back in the lobby" : "back in the lobby before the arena room");
+                    break;
+                case MatchRules.ArenaGap.LeftWorld:
+                    EndMatch("left the Mirage Arena (world " + g.World + ")");
+                    break;
+                case MatchRules.ArenaGap.TimedOut:
+                    EndMatch("no arena for " + ArenaGoneTimeoutMs / 1000 + " s");
+                    break;
+            }
+        }
+
+        /// <summary>The host flag the PSP's NetPdpA_Create set; re-asserted in case anything cleared it.</summary>
+        private static void KeepHost()
+        {
+            int want = _myNumber == 0 ? 1 : 0;
+            if (NetLib.GameMaster == want) return;
+            NetLib.GameMaster = want;
+            if (_masterLogged) return;
+            _masterLogged = true;
+            Log.Info("MatchNet: the host flag had been reset; set it back to " + want);
         }
 
         private static void ApplyRoster(NetView view)
@@ -780,11 +946,17 @@ namespace MirageNet.Game
                 byte* nick = (byte*)Native.Rva(NetLib.RvaNickname);
                 for (int i = 0; i < 16 && nick[i] != 0; i++) p0[i] = nick[i];
             }
-            NetLib.RequestedMode = 3; // sub_1401ACC10: mode 3, conn 0x1B
+            NetLib.RequestedMode = 3; // sub_1401ACC10: mode 3, conn 0x1B (0x1401AC7C0 also clears the host flag)
             NetLib.GameUpdate();
+            // PSP NetPdpA_Create: the recruiter (player 0) hosts the match. The enemies' takeover check reads the flag
+            // (0x1401AD6D0) and the arena's scripts ask IsNowGameMaster, so only the host runs the enemies and the
+            // others' enemies follow the host's records.
+            NetLib.GameMaster = _myNumber == 0 ? 1 : 0;
+            SetScriptMaster(_myNumber == 0);
             _rosterApplied = true;
-            Log.Info(string.Format("MatchNet: players numbered (me {0}, words {1} {2} {3}, count {4}) -> {5}", _myNumber,
-                words[0], words[1], words[2], _rosterSlots.Length, NetLib.Describe()));
+            Log.Info(string.Format("MatchNet: players numbered (me {0}, words {1} {2} {3}, count {4}, {5}) -> {6}", _myNumber,
+                words[0], words[1], words[2], _rosterSlots.Length, _myNumber == 0 ? "host: runs the enemies" : "follows the host's enemies",
+                NetLib.Describe()));
         }
 
         /// <summary>
@@ -874,34 +1046,63 @@ namespace MirageNet.Game
             int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
             string s = string.Format("phase {0} steps {1}/{2}/{3} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
                 "host block phase mine {11} A1 {12}; A1 payload {13} number {14} (word {15}) class {16} handle {17}; A2 payload {18}; " +
-                "count {19}, {20}; {21}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
+                "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
                 a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
                 a0[0x44], a1[0x44], a1[1], a1[0x9A], words[1], a1[0x9B], *(int*)(a1 + 0x94) > 0 ? "yes" : "no", a2[1],
-                *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local);
-            for (int i = 1; i < 3; i++)
+                *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local, NetLib.GameMaster,
+                EnemyRecords(a0), EnemyRecords(a1));
+            // In the arena room the match preload (sub_14034F270) has loaded every class in the match's class mask;
+            // phase 3 creates a remote player only if its model is there (else error 0x1C008001). Checking earlier,
+            // in the lobby, would only show the lobby's own character.
+            for (int i = 1; i < 3 && _arenaKind == 5; i++)
             {
                 byte cls = NetLib.SlotA(i)[0x9B];
                 if (cls == 0 || ClassReported[i]) continue;
                 ClassReported[i] = true;
                 int loaded = _classLoaded(cls);
-                Log.Info("MatchNet: net slot " + i + " plays class " + cls + "; its model is " + (loaded != 0 ? "loaded" :
-                    "NOT loaded here, so the arena will stop the match (use the same character on both sides for now)"));
+                Log.Info("MatchNet: net slot " + i + " plays " + CharacterModels.Describe(cls) + "; its model is " + (loaded != 0 ? "loaded" :
+                    "NOT loaded in the arena room (match class mask 0x" + ((byte*)Native.Rva(RvaNetInfo))[0x1D1].ToString("X") +
+                    "), so the arena will stop the match"));
             }
             if (s == _lastArenaState) return;
             _lastArenaState = s;
             Log.Info("MatchNet: arena " + s);
         }
 
+        /// <summary>
+        /// Enemy records in a channel-A buffer (+0x20C, at most 12 of 0x24 bytes from +0x210): the host's enemies
+        /// write them (CEnemy vfunc 0x198, sub_1402DA350), everyone else's enemies follow them (vfunc 0x1A0).
+        /// </summary>
+        private static int EnemyRecords(byte* buffer)
+        {
+            int n = *(int*)(buffer + 0x20C);
+            return n < 0 || n > 12 ? -1 : n;
+        }
+
         private static void EndMatch(string why)
         {
-            Log.Info("MatchNet: " + why + " -> " + NetLib.Describe());
+            Log.Info("MatchNet: match over (" + why + ") -> " + NetLib.Describe());
             *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0; // MirageNet's lobby flow runs with the flag clear
+            // Undo what the match start filled in, so nothing of this match is read later: the scripts' host answer,
+            // the host flag, the player numbers and count, and my number in the match info (a solo start reads it).
+            SetScriptMaster(true);
+            NetLib.GameMaster = 0;
+            int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
+            for (int i = 0; i < NetLib.MaxSlots; i++) words[i] = -1;
+            *(int*)Native.Rva(NetLib.RvaPlayerCount) = 0;
+            ((byte*)Native.Rva(RvaNetInfo))[8] = 0;
+            // The others must stop seeing this player's match state: an empty buffer is not a match payload, so their
+            // arenas stop stamping this player's packets and notice the departure as on PSP.
+            NetLib.Clear(NetLib.SlotA(0), NetLib.SlotStride);
             _rosterSlots = null;
             _rosterNumbers = null;
+            _arenaSeen = IntPtr.Zero;
+            _arenaGoneSinceMs = -1;
             Members.Clear();
             SetPhase(Phase.Idle);
             Status = "";
             LobbyNet.MatchEnded(why);
+            if (!GameUi.MenuOpen) GameUi.ReleaseMenuInputLock("match over");
         }
 
         // ---------------------------------------------------------------- messages
@@ -1107,11 +1308,17 @@ namespace MirageNet.Game
 
         private static T Bind<T>(long rva, string expected) where T : class
         {
+            Verify(rva, expected);
+            return (T)(object)Marshal.GetDelegateForFunctionPointer(Native.Rva(rva), typeof(T));
+        }
+
+        /// <summary>Throws unless the code at <paramref name="rva"/> starts with <paramref name="expected"/>.</summary>
+        private static void Verify(long rva, string expected)
+        {
             byte[] want = Hex(expected);
             byte* p = (byte*)Native.Rva(rva);
             for (int i = 0; i < want.Length; i++)
-                if (p[i] != want[i]) throw new InvalidOperationException("function at RVA 0x" + rva.ToString("X") + " does not match");
-            return (T)(object)Marshal.GetDelegateForFunctionPointer(Native.Rva(rva), typeof(T));
+                if (p[i] != want[i]) throw new InvalidOperationException("code at RVA 0x" + rva.ToString("X") + " does not match");
         }
 
         private static byte[] Hex(string s)
@@ -1120,6 +1327,45 @@ namespace MirageNet.Game
             var b = new byte[parts.Length];
             for (int i = 0; i < parts.Length; i++) b[i] = Convert.ToByte(parts[i], 16);
             return b;
+        }
+    }
+
+    /// <summary>Decisions of the match flow that need no game memory: unit-tested (tests/MatchTests.cs).</summary>
+    public static class MatchRules
+    {
+        public enum ArenaGap { Wait, BackInLobby, LeftWorld, TimedOut }
+
+        public struct GapLimits
+        {
+            public int ArenaWorld;     // the Mirage Arena's world (15)
+            public long SameLobbyMs;   // the start's own lobby, no arena: the start failed after this long
+            public long LeftWorldMs;   // outside the arena's world without an arena: left after this long
+            public long TimeoutMs;     // no arena at all: over after this long
+        }
+
+        /// <summary>
+        /// What a gap without an arena object means. A lobby is back after the arena room, or a new lobby object: the
+        /// match is over. The lobby the match started from can outlast the launcher's arena object by a moment while
+        /// the map changes into the arena, so only a long gap there means the start failed. Otherwise the map is
+        /// changing, unless the player has been outside the Mirage Arena's world, or without any arena, too long.
+        /// </summary>
+        public static ArenaGap Gap(bool lobbyPresent, bool startLobby, bool reachedArenaRoom, int world, long goneMs, GapLimits limits)
+        {
+            if (lobbyPresent && (reachedArenaRoom || !startLobby || goneMs > limits.SameLobbyMs)) return ArenaGap.BackInLobby;
+            if (!lobbyPresent && world != limits.ArenaWorld && goneMs > limits.LeftWorldMs) return ArenaGap.LeftWorld;
+            if (goneMs > limits.TimeoutMs) return ArenaGap.TimedOut;
+            return ArenaGap.Wait;
+        }
+
+        /// <summary>
+        /// Whether the game's input lock (pad mask bit 4) is held with nothing that would release it: no menu, no
+        /// message box, and not a recruiter or solo player in the lobby's centre circle (match state 1 or 2), whose
+        /// start question opens shortly and releases it when it closes.
+        /// </summary>
+        public static bool InputLockStuck(ushort mask, bool menuOpen, bool boxOpen, bool inLobby, int matchState, bool inCircle)
+        {
+            if ((mask & 4) == 0 || menuOpen || boxOpen) return false;
+            return !(inLobby && inCircle && (matchState == 1 || matchState == 2));
         }
     }
 

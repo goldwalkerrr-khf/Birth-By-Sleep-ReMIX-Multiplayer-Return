@@ -12,11 +12,10 @@ the messages MirageNet shows.
 
 ## Multiplayer gameplay isn't there yet
 
-* **Matches don't work yet.** Starting a co-op arena match together is built (joining happens in the game, at the
-  lobby's centre circle) but has not run with two players yet
-  ([TESTING.md](TESTING.md#experimental-an-arena-match-together)); what happens inside the match is the next step.
-  Use the same character on both sides for now: the arena stops a match when the other player's character model
-  isn't loaded.
+* **Matches are not confirmed yet.** Starting a co-op arena match together works up to the move into the arena
+  (joining happens in the game, at the lobby's centre circle). The match itself, with both players and shared enemies
+  in one arena, has not run in a test yet ([TESTING.md](TESTING.md#experimental-an-arena-match-together)). Different
+  characters (Ventus, Aqua, Terra) are meant to work together; that is untested too.
   Versus, Command Board and Rumble Racing are not started ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or

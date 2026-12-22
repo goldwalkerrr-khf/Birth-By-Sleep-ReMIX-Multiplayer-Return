@@ -24,6 +24,13 @@ must update.
   by itself when you enter it.
 - In network matches the prize manager's network sync is skipped: the PC port left it reading from address 0, which
   would crash the game on the first match frame.
+- Shared enemies in arena matches: the recruiter's game now hosts the match, as on PSP. The game's own enemy sync
+  (still in the PC game) then makes everyone else's enemies follow the host's, instead of each player fighting their
+  own. The script command `IsNowGameMaster`, which the PC answered with "yes" everywhere, answers "yes" only for the
+  host during a network match; single player is unchanged.
+- Different characters together: in the lobby MirageNet loads the model of another player's character (Ventus,
+  Aqua or Terra) when they arrive, with the game's own loader (`[Arena] LoadOtherCharacters`). The arena loads every
+  player's character by itself.
 
 ### Changed
 
@@ -45,6 +52,16 @@ must update.
   (phase, timer, settings), and channel A starts empty when the match mode begins. Without it the setup step would
   stall and the players would not appear to each other.
 - The other player's name in a match no longer falls back to a placeholder (the buffer's name flag is set).
+- Both players ended up in separate arena matches: when the game loaded the arena map, its match object was briefly
+  gone (the arena room builds a new one) and MirageNet took that for the end of the match. It stopped the connection
+  on both sides, and each game ran a match of its own. The match now runs through the map change and ends when the
+  game is back in the lobby (or has left the Mirage Arena).
+- A joined player could not use any button or the controller again, in the match and back in the lobby: stepping
+  into the centre circle sets the game's input lock, which only the recruiter's start question releases. MirageNet
+  now releases it for joiners. It also releases this lock in the Mirage Arena whenever nothing else would.
+- A player who left a match kept appearing present to the others: an empty buffer is no longer taken as match data.
+- After a match, nothing of it is left behind: the player numbers, the host flag and the player's number in the match
+  info are reset, so a later solo match starts clean.
 
 ### Protocol
 

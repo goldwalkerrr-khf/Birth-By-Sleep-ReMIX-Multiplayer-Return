@@ -96,6 +96,9 @@ SteamCallbacks=true
 ; While you are connected to other players, the Mirage Arena lobby goes online by itself when you enter it,
 ; so they see you there and can join your matches. false = only when ticked in Mirage Link.
 AutoOnline=true
+; Load another character's model in the lobby when a player using that character is there, so Ventus, Aqua and
+; Terra can meet in the lobby (the arena loads every player's character by itself). false = such players stay hidden.
+LoadOtherCharacters=true
 
 [UI]
 ; Show the Mirage Link window at startup. Ctrl+F12 toggles it at any time.
@@ -217,6 +220,7 @@ VerboseLog=false
             NetService.SteamEnabled = Settings.GetBool("Network.Steam", true);
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
             LobbyNet.AutoOnline = Settings.GetBool("Arena.AutoOnline", true);
+            CharacterModels.LoadOthers = Settings.GetBool("Arena.LoadOtherCharacters", true);
         }
 
         /// <summary>

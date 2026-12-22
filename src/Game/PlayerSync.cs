@@ -125,7 +125,9 @@ namespace MirageNet.Game
         /// decks, so +0x13E is a deck byte, not a target number) and 5 in the arena (the player state of
         /// <see cref="Pack"/> from +0x94). For 4 only the number and class are checked. For 5 a target number that is
         /// out of range (deck data left over from 4 before the sender's first state) is cleared to 0xFF, "no target",
-        /// in <paramref name="buffer"/> before the full check. Anything else gets <see cref="IsValidRemote(byte[])"/>.
+        /// in <paramref name="buffer"/> before the full check. Anything else is not an arena match payload (an empty
+        /// buffer before the sender's arena exists or after it left the match; 1/2, 6 and 7 belong to the race, the
+        /// board and versus) and is not taken, so a player who left stops counting as present, as on PSP.
         /// </summary>
         public static bool AcceptMatchBuffer(byte[] buffer)
         {
@@ -135,12 +137,16 @@ namespace MirageNet.Game
                 byte number = buffer[0x9A], cls = buffer[0x9B];
                 return (number < NetLib.MaxSlots || number == 0xFF) && cls <= 6;
             }
-            if (buffer[0x01] == 5)
-            {
-                byte target = buffer[0x13E];
-                if (target >= NetLib.MaxSlots && target != 0xFF) buffer[0x13E] = 0xFF;
-            }
+            if (buffer[0x01] != 5) return false;
+            byte target = buffer[0x13E];
+            if (target >= NetLib.MaxSlots && target != 0xFF) buffer[0x13E] = 0xFF;
             return IsValidRemote(buffer);
+        }
+
+        /// <summary>The arena's payload kinds (+0x01): 4 while handshaking in the lobby, 5 in the arena room.</summary>
+        public static bool IsArenaPayload(byte[] buffer)
+        {
+            return buffer != null && buffer.Length > 1 && (buffer[0x01] == 4 || buffer[0x01] == 5);
         }
 
         /// <summary>Forces a NUL into the last byte of a copied 0x26-byte profile, so the nickname always ends.</summary>

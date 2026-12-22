@@ -258,13 +258,16 @@ players yet, so the first tests are about what happens, not about playing:
    answer *Yes* (at the terminal, *No* opens the terminal as usual). The recruiter's banner says who joined. Only one
    player should create a match: two recruiters can't join each other.
 4. **The recruiter starts:** step into the circle and answer *Yes* to the start question. Everyone who joined goes
-   along, standing in the circle or not.
-5. Both games should then run the match start together and move to the arena.
+   along, standing in the circle or not. A joined player keeps control while waiting.
+5. Both games should then run the match start together and move into **one** arena: each sees the other player, and
+   the recruiter's game runs the enemies, which the other player sees and fights too.
 
-Use the same character on both sides for now: the arena stops a match when the other player's character model isn't
-loaded (the log says so). If nobody has joined when the recruiter confirms, or the match is not an arena match, it
-starts solo (that part worked in the 2026-12-22 tests). Mirage Link's *Mirage Arena* box shows the same steps in
-words and still has a *Join* button as a fallback. To call a match off, use the terminal as usual.
+Different characters can play together: the arena loads every player's character by itself, and in the lobby
+MirageNet loads another player's character when they arrive (`[Arena] LoadOtherCharacters`; the log says when). If
+nobody has joined when the recruiter confirms, or the match is not an arena match, it starts solo (that part worked
+in the 2026-12-22 tests). Mirage Link's *Mirage Arena* box shows the same steps in words and still has a *Join*
+button as a fallback. To call a match off, use the terminal as usual.
 
-Please send both logs (the lines start with `MatchNet:` and `GameUi:`) and a clip from each side, and say how far it
-got: the notices, the question, the start, the move to the arena, whether the other player appears there and moves.
+Please send both logs (the lines start with `MatchNet:`, `GameUi:`, `LobbyNet:` and `CharacterModels:`) and a clip
+from each side, and say how far it got: the notices, the question, the start, the move to the arena, whether the
+other player appears there and moves, and whether the enemies are the same on both screens.

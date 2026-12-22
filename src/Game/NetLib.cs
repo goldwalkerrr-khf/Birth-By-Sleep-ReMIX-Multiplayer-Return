@@ -27,6 +27,7 @@ namespace MirageNet.Game
         public const long RvaStatus = 0x10F9EEB0;       // save status (sub_140285550; PSP 0x09F19AE0): +0x35 keyblade id
         public const long RvaPlayerCount = 0x8F88054;   // int: players in the match (sub_1401AD4E0; PSP 0x09F3A0BC)
         public const long RvaPlayerWords = 0x8F88068;   // int[6]: player number of the player in each slot, [0] = me (sub_1401AD4C0; PSP 0x09F3A0E8)
+        public const long RvaGameMaster = 0x8F88058;    // int: this player hosts the match (sub_1401AD6D0; PSP IsGameMaster 0x09F3A0A8)
 
         public const int SlotStride = 0x404;
         public const int SlotBytes = 0x400;
@@ -37,6 +38,13 @@ namespace MirageNet.Game
         public static int RequestedMode { get { return *(int*)Native.Rva(RvaRequestedMode); } set { *(int*)Native.Rva(RvaRequestedMode) = value; } }
         public static uint Flags { get { return *(uint*)Native.Rva(RvaFlags); } set { *(uint*)Native.Rva(RvaFlags) = value; } }
         public static int ConnState { get { return *(int*)Native.Rva(RvaConnState); } set { *(int*)Native.Rva(RvaConnState) = value; } }
+
+        /// <summary>
+        /// The match host flag. The PSP's NetPdpA_Create set it for the recruiter when the match connection opened;
+        /// the PC's match-mode entry (0x1401AC7C0) still clears it but nothing sets it. The enemies' takeover check
+        /// reads it (0x1402D7111).
+        /// </summary>
+        public static int GameMaster { get { return *(int*)Native.Rva(RvaGameMaster); } set { *(int*)Native.Rva(RvaGameMaster) = value; } }
 
         public static byte* SlotA(int i) { return (byte*)Native.Rva(RvaSlotsA + (long)i * SlotStride); }
         public static byte* SlotB(int i) { return (byte*)Native.Rva(RvaSlotsB + (long)i * SlotStride); }

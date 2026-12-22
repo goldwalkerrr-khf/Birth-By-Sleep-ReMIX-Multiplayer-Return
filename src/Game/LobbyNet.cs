@@ -82,6 +82,14 @@ namespace MirageNet.Game
             }
             try
             {
+                CharacterModels.Bind();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("CharacterModels: not available (" + ex.Message + "); a player using another character may not appear in the lobby");
+            }
+            try
+            {
                 NetPlayers.Bind();
                 NetPlayers.InstallProfileNameRepair(); // must succeed before the despawn repair (see NetPlayers)
                 NetPlayers.InstallDespawnRepair();
@@ -142,6 +150,7 @@ namespace MirageNet.Game
         private const short MenuStateOffset = 0x6E;
 
         private static bool _libraryStarted;
+        private static IntPtr _lastLobby;
 
         /// <summary>Set when the lobby reported an error; the UI unticks "online" so the flow is not retried in a loop.</summary>
         public static volatile string LastError = "";
@@ -194,6 +203,11 @@ namespace MirageNet.Game
             }
             Status = state < 0 ? "not in the Mirage Arena lobby" : "lobby state " + state + ", " + NetLib.Describe();
             Summary = Describe(lobby, state);
+            if (lobby != _lastLobby)
+            {
+                _lastLobby = lobby;
+                CharacterModels.Reset(); // extra models belong to the map they were loaded in
+            }
 
             // Arena matches (milestone 2): recruiting and joining run in the online lobby; from the start until the
             // arena is gone the library and channel A keep running wherever the player is (lobby object or not).
@@ -454,9 +468,10 @@ namespace MirageNet.Game
                     local = string.Format("local kind={0} number={1} class={2} keyblade={3}", pl[PlayerSync.Kind], pl[PlayerSync.Number],
                         *(ushort*)(pl + 0x33C), *(ushort*)(pl + 0x33E));
                 }
-                Log.Info(string.Format("LobbyNet: ONLINE lobby (state 7), sync {0}. {1}. B0: handle={2} class={3} keyblade={4} pos=({5},{6},{7}) nick {8}; frame delta={9}",
+                Log.Info(string.Format("LobbyNet: ONLINE lobby (state 7), sync {0}. {1}. B0: handle={2} class={3} keyblade={4} pos=({5},{6},{7}) nick {8}; frame delta={9}; character models here: {10}; input mask 0x{11:X}",
                     PlayerSync.Enabled ? "on" : "off", local, *(int*)(b0 + 0x94), b0[0x9B], b0[0x9C], *(short*)(b0 + 0xF0),
-                    *(short*)(b0 + 0xF2), *(short*)(b0 + 0xF4), NickState(NetLib.ReadCString(b0 + 0x10, NetLib.ProfileBytes)), NetLib.FrameDelta));
+                    *(short*)(b0 + 0xF2), *(short*)(b0 + 0xF4), NickState(NetLib.ReadCString(b0 + 0x10, NetLib.ProfileBytes)), NetLib.FrameDelta,
+                    CharacterModels.Summary(), GameUi.InputMask));
             }
             if (_frames < _nextDiagnosticFrame) return;
             _nextDiagnosticFrame = _frames + 120;
@@ -526,6 +541,8 @@ namespace MirageNet.Game
                 // A buffer whose numbers or codes are out of range never reaches game memory; the slot keeps the
                 // last good one. Nicknames are NUL-terminated wherever they are copied.
                 byte[] b = match ? null : Accept(net, r.B, "B");
+                // A player of another character spawns only once that character's model is loaded here.
+                if (b != null && CharacterModels.Available) b = CharacterModels.HoldUntilLoaded(b);
                 byte[] a = match ? AcceptMatch(net, r.A) : Accept(net, r.A, "A");
                 if (b != null)
                 {
@@ -586,6 +603,7 @@ namespace MirageNet.Game
         private static byte[] AcceptMatch(int net, byte[] buffer)
         {
             if (buffer == null || PlayerSync.AcceptMatchBuffer(buffer)) return buffer;
+            if (!PlayerSync.IsArenaPayload(buffer)) return null; // not (or no longer) in the match: expected, not logged
             if (!RejectLogged[net])
             {
                 RejectLogged[net] = true;
