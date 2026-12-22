@@ -52,6 +52,8 @@ namespace MirageNet.Net
         public const ulong PacketNumberLimit = 1UL << 24;
         /// <summary>Test hook: records per key epoch instead of PacketNumberLimit (0 in production).</summary>
         internal static ulong TestRecordsPerKey;
+        /// <summary>Test hook: sees every key set Derive makes (null in production), so a test can check it is zeroed.</summary>
+        internal static Action<Keys> TestDerived;
         /// <summary>Bits of an SRP private value (a and b): RFC 5054's minimum (section 2.5: at least 256 bits).</summary>
         public const int SrpExponentBits = 256;
         /// <summary>The SRP identity I: there are no user names, one password per session.</summary>
@@ -238,6 +240,8 @@ namespace MirageNet.Net
             k.HostToGuestKey = Hkdf(ikm, salt, Info("MirageNet v2 key host->guest", th), KeyLen);
             k.GuestToHostIv = Hkdf(ikm, salt, Info("MirageNet v2 iv guest->host", th), IvLen);
             k.HostToGuestIv = Hkdf(ikm, salt, Info("MirageNet v2 iv host->guest", th), IvLen);
+            Action<Keys> seen = TestDerived;
+            if (seen != null) seen(k);
             return k;
         }
 
@@ -380,6 +384,7 @@ namespace MirageNet.Net
             _done = true;
             acceptBody = k.HostProof;
             channel = new SecureChannel(k.HostToGuestKey, k.HostToGuestIv, k.GuestToHostKey, k.GuestToHostIv, _cred.Mode);
+            k.Clear(); // the channel holds its own copies; Clear leaves the proofs, so acceptBody stays
             return ProofResult.Ok;
         }
     }
@@ -474,6 +479,7 @@ namespace MirageNet.Net
             if (_keys == null || body == null || off < 0 || len != UdpCrypto.ProofLen || off + len > body.Length) return null;
             if (!UdpCrypto.FixedTimeEquals(UdpCrypto.Slice(body, off, len), _keys.HostProof)) return null;
             var ch = new SecureChannel(_keys.GuestToHostKey, _keys.GuestToHostIv, _keys.HostToGuestKey, _keys.HostToGuestIv, _mode);
+            _keys.Clear(); // the channel holds its own copies
             _keys = null;
             return ch;
         }

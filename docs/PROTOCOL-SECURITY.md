@@ -419,7 +419,8 @@ control.
     new epoch is 64 records old, for late records. Please check.
 15. **The handshake budget was set from Mono measurements** on one machine (section 8). On Windows' .NET Framework
     the same budget probably costs less; on a slow PC it may cost more.
-16. **Keys in memory.** Keys are dropped as soon as they aren't needed and their arrays zeroed, but copies inside
+16. **Keys in memory.** Keys are dropped as soon as they aren't needed and their arrays zeroed (the key and IV
+    arrays a handshake derives as soon as the channel has its own copies, on both sides), but copies inside
     BouncyCastle and the runtime stay until the garbage collector reclaims them (section 5). Someone who can read the
     game process's memory can read the keys anyway while the connection is up.
 

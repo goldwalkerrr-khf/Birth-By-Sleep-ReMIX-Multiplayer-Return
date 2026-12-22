@@ -86,6 +86,7 @@ internal static class NetTests
         Add("UDP: a lost REFUSE of a wrong password is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseWrongPassword);
         Add("UDP: a lost REFUSE of a lockout at PROOF is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseLockout);
         Add("UDP: the recent-refusals table matches the exact attempt, expires and stays bounded", LostRefuseTests.RecentRefusalsBounded);
+        Add("UDP: the key sets a handshake derives are zeroed once the channel has its copies", KeyWipeTests.HandshakeKeysZeroed);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
@@ -251,6 +252,7 @@ internal static class NetTests
             UdpTransport.TestClock = null;
             UdpTransport.TestDropFilter = null;
             UdpTransport.TestWireTap = null;
+            UdpCrypto.TestDerived = null;
             Session.SilenceTimeoutMs = 12000;
             Session.HeartbeatIntervalMs = 1000;
         }
