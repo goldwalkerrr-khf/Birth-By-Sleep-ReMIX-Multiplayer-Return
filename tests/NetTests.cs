@@ -119,6 +119,7 @@ internal static class NetTests
         Add("Command Styles: a style change waits for confirmation only so long", StyleTests.StyleChangeNeverWaitsForever);
         Add("In-game Mirage Link: offers what the window offers", LinkPanelTests.OffersWhatTheWindowOffers);
         Add("In-game Mirage Link: pages, lists, leaving and the character", LinkPanelTests.SteeringAndPages);
+        Add("In-game Mirage Link: a session that can't be joined asks first, No selected", LinkPanelTests.IncompatibleSessionsAskFirst);
         Add("In-game Mirage Link: the address editor and keyboard typing", LinkPanelTests.AddressAndTyping);
         Add("In-game Mirage Link: every page fits the game's window", LinkPanelTests.FitsTheGameWindow);
         Add("In-game Mirage Link: lines and pages fit in game text bytes, whatever characters other players send", LinkPanelTests.FitsTheGameTextBuffers);

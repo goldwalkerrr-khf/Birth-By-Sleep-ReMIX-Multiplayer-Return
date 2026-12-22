@@ -131,6 +131,47 @@ internal static class LinkPanelTests
         Check(a.Command == LinkCommand.SetReady && a.Value == 1, "ready");
     }
 
+    /// <summary>A session marked as not joinable asks first, as the Mirage Link window does: the reason, then No first.</summary>
+    public static void IncompatibleSessionsAskFirst()
+    {
+        LinkState s = Alone();
+        s.SteamLobbies = new[]
+        {
+            new LinkSession { Label = "Terra's Mirage Arena (1/3)", Id = 42 },
+            new LinkSession { Label = "Aqua's Mirage Arena  [can't join: different game version]", Id = 43, Joinable = false, Reason = "different game version" },
+        };
+        s.LanSessions = new[] { new LinkSession { Label = "LAN game  [can't join: older MirageNet protocol]", Host = "192.168.1.5", Port = 7777, Joinable = false, Reason = "older MirageNet protocol (host 3, you 4)" } };
+        var p = new LinkPanel();
+        Select(p, s, "Join a session"); p.Confirm(s);
+        Select(p, s, "Steam lobbies"); p.Confirm(s);
+        Select(p, s, "Terra's Mirage Arena");
+        Check(p.Confirm(s).Command == LinkCommand.JoinSteam, "a joinable lobby joins at once");
+
+        Select(p, s, "Aqua's Mirage Arena");
+        int cursor = p.Cursor;
+        LinkAction a = p.Confirm(s);
+        string text = p.Render(s);
+        Check(a.Command == LinkCommand.None && p.Page == LinkPage.ConfirmJoin, "a lobby that can't be joined asks first: " + a.Command + ", " + p.Page);
+        Check(text.Contains("different game version") && text.Contains("> No"), "the question gives the reason, No first:\n" + text);
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Page == LinkPage.SteamList && p.Cursor == cursor, "No goes back to the list");
+        p.Confirm(s);
+        p.Down(s);
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinSteam && a.Id == 43, "Yes tries the join: " + a.Command + " " + a.Id);
+
+        p = new LinkPanel();
+        Select(p, s, "Join a session"); p.Confirm(s);
+        Select(p, s, "LAN sessions"); p.Confirm(s);
+        Select(p, s, "LAN game");
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Page == LinkPage.ConfirmJoin, "a LAN session that can't be joined asks first");
+        Check(p.Render(s).Contains("older MirageNet protocol"), "with the reason:\n" + p.Render(s));
+        Check(p.Cancel().Command == LinkCommand.None && p.Page == LinkPage.LanList, "Cancel goes back to the list");
+        p.Confirm(s);
+        p.Down(s);
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinAddress && a.Host == "192.168.1.5" && a.Port == 7777, "Yes tries the LAN join");
+    }
+
     public static void AddressAndTyping()
     {
         int[] f;

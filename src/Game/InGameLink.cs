@@ -394,9 +394,9 @@ namespace MirageNet.Game
             }
             s.Players = players.ToArray();
             s.SteamLobbies = NetService.SteamLobbies.OrderBy(l => l.Compatible ? 0 : 1)
-                .Select(l => new LinkSession { Label = l.ToString(), Joinable = l.Compatible, Id = l.Id }).ToArray();
+                .Select(l => new LinkSession { Label = l.ToString(), Joinable = l.Compatible, Reason = l.Reason, Id = l.Id }).ToArray();
             s.LanSessions = NetService.LanHosts.OrderBy(h => h.Compatible ? 0 : 1)
-                .Select(h => new LinkSession { Label = h.ToString(), Joinable = h.Compatible, Host = h.EndPoint.Address.ToString(), Port = h.EndPoint.Port }).ToArray();
+                .Select(h => new LinkSession { Label = h.ToString(), Joinable = h.Compatible, Reason = h.Reason, Host = h.EndPoint.Address.ToString(), Port = h.EndPoint.Port }).ToArray();
 
             // another player's match to join, as the window's "Join arena match" button picks it
             MatchNet.Recruitment pick = null;
