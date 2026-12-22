@@ -290,8 +290,8 @@ flowchart TD
   changes without making them. The build check uses `Get-ExeBuild` and the constants in `scripts/common.ps1`.
 - `uninstall.ps1` removes `MirageNet.dll` only when its SHA-256 matches `install.json` (or, without a record, when it
   is an assembly named MirageNet), `BouncyCastle.Cryptography.dll` only when its SHA-256 matches `install.json` (or,
-  without a record, the pin), and the config only when it names `MirageNet.Loader`. It keeps the `MirageNet`
-  folder (settings, logs, research dumps) unless `-Purge`.
+  without a record, the pin next to a MirageNet assembly), and the config only when it names `MirageNet.Loader`. It
+  keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`.
 - Double-clicked (no options, an interactive console), `install.cmd` and `uninstall.cmd` run the guided mode: a menu
   (install, uninstall, check only), the game found through the Steam registry key and every library in
   `libraryfolders.vdf`, the `-WhatIf` plan, then a y/N question. Any option, CI or redirected input or output means

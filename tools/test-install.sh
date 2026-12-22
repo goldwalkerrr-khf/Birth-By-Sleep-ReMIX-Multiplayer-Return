@@ -562,6 +562,17 @@ case_no_record() {
     ((RC == 0)) && [[ -f $g2/MirageNet.dll ]]; check 'a DLL that is not MirageNet is kept' $? "$OUT"
     [[ -f $g2/$CONFIG_NAME ]]; check 'a foreign config is kept' $?
     [[ -f $g2/$BC_NAME ]]; check 'a BouncyCastle DLL that is not the pinned one is kept' $?
+    # The pinned file with no MirageNet.dll next to it (removed by hand, or another mod's copy): kept, as install does.
+    new_game
+    cp -- "$PKG/$BC_NAME" "$G/$BC_NAME"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ -f $G/$BC_NAME && $OUT =~ Kept:\ +BouncyCastle.Cryptography.dll ]]; check 'the pinned BouncyCastle DLL without MirageNet.dll is kept' $? "$OUT"
+    # Next to a MirageNet.dll that is not MirageNet's: kept too.
+    new_game
+    new_fake_dll "$G/MirageNet.dll" '000000000000' 'Other.dll'
+    cp -- "$PKG/$BC_NAME" "$G/$BC_NAME"
+    run "$UNINSTALL" --game-dir "$G"
+    ((RC == 0)) && [[ -f $G/$BC_NAME && -f $G/MirageNet.dll ]]; check 'the pinned BouncyCastle DLL next to a foreign MirageNet.dll is kept' $? "$OUT"
 }
 
 case_purge() {

@@ -97,8 +97,10 @@ questions. It refuses while the game is running, then:
 * removes `MirageNet.dll` only if it matches the SHA-256 in the install record, or, without a record (a manual
   install), if it is a MirageNet assembly; otherwise it keeps the file and warns;
 * removes `BouncyCastle.Cryptography.dll` only if it matches the SHA-256 in the install record, or, without a record,
-  if it is the exact file MirageNet ships (the pinned SHA-256). A record from a version that didn't install it, or
-  a record that marks it as there before MirageNet, means the file is someone else's, so it stays;
+  if it is the exact file MirageNet ships (the pinned SHA-256) and a MirageNet assembly was found next to it. A record
+  from a version that didn't install it, a record that marks it as there before MirageNet, or no record and no
+  MirageNet assembly (the pinned file left for another mod, as install treats it) means the file may be someone
+  else's, so it stays;
 * removes the config only if it is MirageNet's (it names `MirageNet.Loader`);
 * puts back the config backup recorded at install. Without a record it doesn't guess: it names the newest
   `...exe.config.bak-*` file, and `-RestoreBackup` restores it;

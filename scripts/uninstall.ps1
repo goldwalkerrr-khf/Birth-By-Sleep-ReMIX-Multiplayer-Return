@@ -32,6 +32,7 @@ $manifest = Read-InstallManifest $manifestPath
 if (-not $manifest) { Write-Host 'No install record (MirageNet\install.json) found; only files that are clearly MirageNet''s are removed.' }
 
 # MirageNet.dll: the one recorded at install (same SHA-256), or, without a record, an assembly named MirageNet.
+$dllIsMine = $false
 if (Test-Path -LiteralPath $dll) {
     $mine = $false
     $why = ''
@@ -43,6 +44,7 @@ if (Test-Path -LiteralPath $dll) {
         try { $mine = ([System.Reflection.AssemblyName]::GetAssemblyName($dll).Name -eq 'MirageNet') } catch { }
         if (-not $mine) { $why = 'it is not a MirageNet assembly' }
     }
+    $dllIsMine = $mine
     if ($mine) {
         Act 'remove MirageNet.dll'
         if (-not $WhatIf) { Remove-Item -LiteralPath $dll -Force }
@@ -54,8 +56,10 @@ if (Test-Path -LiteralPath $dll) {
 }
 
 # BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
-# install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
-# that did not install it, and an entry marked preExisting means the file was there before MirageNet: both stay.
+# install), the exact file MirageNet ships (the pinned SHA-256) next to a MirageNet assembly found above. A record
+# without an entry for it comes from a version that did not install it, and an entry marked preExisting means the file
+# was there before MirageNet: both stay. So does the pinned file without MirageNet next to it, as install treats it:
+# it may be another mod's copy.
 $bcName = $script:BouncyCastleFile
 $bcDll = Join-Path $GameDir $bcName
 if (Test-Path -LiteralPath $bcDll) {
@@ -69,8 +73,9 @@ if (Test-Path -LiteralPath $bcDll) {
         elseif ($entry) { $why = "it is not the $bcName recorded at install (different SHA-256)" }
         else { $why = 'the install record does not list it' }
     } else {
-        if ($have -eq $script:BouncyCastleSha256) { $mine = $true }
-        else { $why = "it is not the $bcName MirageNet ships (different SHA-256)" }
+        if ($have -ne $script:BouncyCastleSha256) { $why = "it is not the $bcName MirageNet ships (different SHA-256)" }
+        elseif (-not $dllIsMine) { $why = 'there is no install record and no MirageNet assembly next to it, so it may be another mod''s' }
+        else { $mine = $true }
     }
     if ($mine) {
         Act "remove $bcName"

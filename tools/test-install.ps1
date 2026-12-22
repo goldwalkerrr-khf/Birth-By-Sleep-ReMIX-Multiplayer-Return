@@ -483,6 +483,17 @@ Case 'uninstall without an install record (manual install)' {
     Check 'a DLL that is not MirageNet is kept' (-not $u3.Error -and (Test-Path -LiteralPath (Join-Path $g2 'MirageNet.dll'))) $u3.Error
     Check 'a foreign config is kept' (Test-Path -LiteralPath (Join-Path $g2 $configName)) ''
     Check 'a BouncyCastle DLL that is not the pinned one is kept' (Test-Path -LiteralPath (Join-Path $g2 $bcName)) ''
+    # The pinned file with no MirageNet.dll next to it (removed by hand, or another mod's copy): kept, as install does.
+    $g3 = New-Game
+    Copy-Item -LiteralPath $builtBc (Join-Path $g3 $bcName)
+    $u4 = Run $uninstall @{ GameDir = $g3 }
+    Check 'the pinned BouncyCastle DLL without MirageNet.dll is kept' (-not $u4.Error -and (Test-Path -LiteralPath (Join-Path $g3 $bcName)) -and $u4.Output -match 'Kept:\s+BouncyCastle\.Cryptography\.dll') "$($u4.Error) $($u4.Output)"
+    # Next to a MirageNet.dll that is not MirageNet's: kept too.
+    $g4 = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g4 'MirageNet.dll'), 'some other file')
+    Copy-Item -LiteralPath $builtBc (Join-Path $g4 $bcName)
+    $u5 = Run $uninstall @{ GameDir = $g4 }
+    Check 'the pinned BouncyCastle DLL next to a foreign MirageNet.dll is kept' (-not $u5.Error -and (Test-Path -LiteralPath (Join-Path $g4 $bcName)) -and (Test-Path -LiteralPath (Join-Path $g4 'MirageNet.dll'))) "$($u5.Error) $($u5.Output)"
 }
 
 Case 'settings and logs are kept unless -Purge' {

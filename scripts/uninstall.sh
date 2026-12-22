@@ -60,6 +60,7 @@ if ((!MANIFEST_OK)); then echo "No install record (MirageNet/install.json) found
 
 # MirageNet.dll: the one recorded at install (same SHA-256), or, without a record, a DLL whose version information
 # names it MirageNet.dll.
+DLL_IS_MINE=0
 if [[ -e $DLL ]]; then
     mine=0
     why=''
@@ -70,6 +71,7 @@ if [[ -e $DLL ]]; then
         name=$(version_string "$DLL" OriginalFilename 2> /dev/null) || name=''
         if [[ $name == MirageNet.dll ]]; then mine=1; else why='it is not a MirageNet assembly'; fi
     fi
+    DLL_IS_MINE=$mine
     if ((mine)); then
         act 'remove MirageNet.dll'
         if ((!WHAT_IF)); then rm -f -- "$DLL"; fi
@@ -81,8 +83,10 @@ if [[ -e $DLL ]]; then
 fi
 
 # BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
-# install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
-# that did not install it, and an entry marked preExisting means the file was there before MirageNet: both stay.
+# install), the exact file MirageNet ships (the pinned SHA-256) next to a MirageNet.dll found above. A record without
+# an entry for it comes from a version that did not install it, and an entry marked preExisting means the file was
+# there before MirageNet: both stay. So does the pinned file without MirageNet next to it, as install treats it: it
+# may be another mod's copy.
 if [[ -e $BC_DLL ]]; then
     mine=0
     why=''
@@ -93,7 +97,9 @@ if [[ -e $BC_DLL ]]; then
         elif [[ -n $MANIFEST_BC_SHA ]]; then why="it is not the $BC_DLL_NAME recorded at install (different SHA-256)"
         else why='the install record does not list it'; fi
     else
-        if [[ $have == "$BOUNCYCASTLE_SHA256" ]]; then mine=1; else why="it is not the $BC_DLL_NAME MirageNet ships (different SHA-256)"; fi
+        if [[ $have != "$BOUNCYCASTLE_SHA256" ]]; then why="it is not the $BC_DLL_NAME MirageNet ships (different SHA-256)"
+        elif ((!DLL_IS_MINE)); then why="there is no install record and no MirageNet assembly next to it, so it may be another mod's"
+        else mine=1; fi
     fi
     if ((mine)); then
         act "remove $BC_DLL_NAME"
