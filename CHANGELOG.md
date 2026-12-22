@@ -84,7 +84,7 @@ must update.
   joining, stepping into or out of the circle, leaving); a notice the game could not show is tried again rather than
   counted. A new recruitment from a player whose last one ended under 2 seconds earlier is taken at its next repeat,
   so the circle light and the banner change at a steady pace.
-- A joined player no longer waits without end when the recruiter's start never arrives: after 10 seconds without
+- A joined player no longer waits without end when the recruiter's start never arrives: after 30 seconds without
   any message from the recruiter (which repeats its recruitment every 3 seconds) the joiner leaves the match and
   says why.
 

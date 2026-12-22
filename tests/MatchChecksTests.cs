@@ -289,8 +289,9 @@ internal static class MatchChecksTests
     {
         Func<long, long, bool> quiet = (heard, now) => (bool)Call(typeof(MatchRules), "RecruiterQuiet", heard, now);
         Check(!quiet(0, 3000), "one repeat (3 s) is normal");
-        Check(!quiet(0, 9999), "under 10 s without a repeat");
-        Check(quiet(0, 10001), "over 10 s without the recruiter's repeat or start: the joiner gives up");
+        Check(MatchRules.RecruiterQuietMs >= 30000, "the wait outlasts a long hitch on the recruiter's game thread");
+        Check(!quiet(0, MatchRules.RecruiterQuietMs - 1), "just under the wait without a repeat");
+        Check(quiet(0, MatchRules.RecruiterQuietMs + 1), "over the wait without the recruiter's repeat or start: the joiner gives up");
         Check(!quiet(50000, 55000), "measured from the last message heard");
     }
 

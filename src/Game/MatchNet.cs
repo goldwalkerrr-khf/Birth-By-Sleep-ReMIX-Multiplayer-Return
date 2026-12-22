@@ -1444,8 +1444,9 @@ namespace MirageNet.Game
         /// <summary>What an info banner about another player says.</summary>
         public enum BannerKind { Recruiting, Joined, InCircle, OutOfCircle, Left }
 
-        /// <summary>How long a joiner waits without any message from its recruiter (which repeats every 3 s).</summary>
-        public const long RecruiterQuietMs = 10000;
+        /// <summary>How long a joiner waits without any message from its recruiter (which repeats every 3 s). The repeat
+        /// comes from the recruiter's game thread, so the wait is long enough to outlast a long hitch there.</summary>
+        public const long RecruiterQuietMs = 30000;
 
         /// <summary>Whether a joiner has heard nothing from its recruiter since <paramref name="heardMs"/> for too long.</summary>
         public static bool RecruiterQuiet(long heardMs, long nowMs)
