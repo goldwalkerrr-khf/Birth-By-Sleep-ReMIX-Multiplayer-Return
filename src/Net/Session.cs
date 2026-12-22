@@ -44,7 +44,9 @@ namespace MirageNet.Net
     /// </summary>
     public sealed class Session
     {
-        public const ushort ProtocolVersion = 3; // 3: HELLO carries the build id and the host requires it to match
+        // 3: HELLO carries the build id and the host requires it to match. 4: HELLO no longer carries the password: over
+        // UDP the transport proves it (SRP-6a) before the session sees the connection, and everything is encrypted.
+        public const ushort ProtocolVersion = 4;
         public const int MaxSlots = 6;
         public const byte ToAll = 255;
 
@@ -63,8 +65,9 @@ namespace MirageNet.Net
         public static int JoinTimeoutMs = 20000;
 
         // LAN / direct IP only. A rejected connection gets RejectGraceMs for the reliable reject to arrive, then the
-        // host drops it (the disconnect carries the reason too). An address that sends PasswordAttemptLimit wrong
-        // passwords within PasswordLockoutMs has every HELLO refused for PasswordLockoutMs after the last of them.
+        // host drops it (the disconnect carries the reason too). An address that gives PasswordAttemptLimit wrong
+        // password proofs within PasswordLockoutMs has every new connection refused by the transport for
+        // PasswordLockoutMs after the last of them.
         public static int RejectGraceMs = 1000;
         // A UDP connection that has not joined (or been rejected) within HandshakeTimeoutMs is dropped, so silent
         // connections that only answer heartbeats cannot hold the connection cap and block real joins.
@@ -134,7 +137,14 @@ namespace MirageNet.Net
             s.SessionName = string.IsNullOrEmpty(name) ? "Mirage Arena" : name;
             s.MaxPlayers = Math.Max(2, Math.Min(MaxSlots, maxPlayers));
             var udp = transport as UdpTransport;
-            if (udp != null) udp.MaxConnections = s.MaxPlayers - 1 + ConnectionMargin;
+            if (udp != null)
+            {
+                udp.MaxConnections = s.MaxPlayers - 1 + ConnectionMargin;
+                // The transport keeps only the SRP salt and verifier; the password itself stays in the settings.
+                udp.SetHostPassword(local.Password);
+                udp.AdmissionCheck = s.CheckAdmission;
+                udp.WrongPassword += s.CountWrongPassword;
+            }
             s.LocalSlot = 0;
             s.Members[0] = new Member { Slot = 0, Name = local.Name, Character = local.Character, PingMs = 0 };
             s.State = SessionState.Joined;
@@ -145,6 +155,8 @@ namespace MirageNet.Net
         public static Session CreateGuest(ITransport transport, LocalPlayerInfo local, int hostConnection)
         {
             var s = new Session(transport, local, SessionRole.Guest);
+            var udp = transport as UdpTransport;
+            if (udp != null) udp.SetGuestPassword(local.Password);
             s._hostConnection = hostConnection;
             s.State = SessionState.Connecting;
             s._joinStartedMs = s._clock.ElapsedMilliseconds;
@@ -160,8 +172,19 @@ namespace MirageNet.Net
 
         private long Now { get { return _clock.ElapsedMilliseconds; } }
 
-        /// <summary>The password is for LAN / direct-IP only: it is never sent or required over Steam.</summary>
-        private string SessionPassword { get { return _transport is SteamTransport ? "" : _local.Password ?? ""; } }
+        /// <summary>
+        /// How this session is protected, for the UI: over UDP "encrypted, password-verified" or "encrypted, not
+        /// verified (no password)" (for a guest, once the transport connected); null over Steam, which handles it.
+        /// </summary>
+        public string SecurityText
+        {
+            get
+            {
+                var udp = _transport as UdpTransport;
+                if (udp == null) return null;
+                return Role == SessionRole.Host ? udp.HostSecurityText : udp.SecurityText(_hostConnection);
+            }
+        }
 
         public int PlayerCount
         {
@@ -452,7 +475,6 @@ namespace MirageNet.Net
             string modVersion = Trim(r.Str(), 40);
             string name = Trim(r.Str(), 32);
             byte character = r.U8();
-            string password = r.Str();
 
             Member existing = FindByConnection(conn);
             if (existing != null)
@@ -463,17 +485,6 @@ namespace MirageNet.Net
             if (proto != ProtocolVersion) { Reject(conn, "MirageNet protocol mismatch (host " + ProtocolVersion + ", you " + proto + "). Install the same MirageNet version."); return; }
             if (build != GameBuild.Fingerprint) { Reject(conn, "different game build. Both players need the same game version and MirageNet version."); return; }
             if (modVersion != _local.BuildId) { Reject(conn, "different MirageNet build (host " + _local.BuildId + ", you " + modVersion + "). Both players need to install the same code."); return; }
-            if (SessionPassword.Length > 0)
-            {
-                PasswordAttempts a = Attempts(conn);
-                if (a != null && Now < a.LockedUntilMs) { Reject(conn, "too many wrong passwords from this address; try again later"); return; }
-                if (password != SessionPassword)
-                {
-                    if (a != null) CountWrongPassword(a);
-                    Reject(conn, "wrong session password");
-                    return;
-                }
-            }
 
             int slot = -1;
             for (int i = 1; i < MaxPlayers; i++)
@@ -514,12 +525,16 @@ namespace MirageNet.Net
             _dropReason[conn] = reason;
         }
 
-        /// <summary>Wrong-password bookkeeping for the connection's remote address (UDP only; null otherwise).</summary>
-        private PasswordAttempts Attempts(int conn)
+        /// <summary>The transport asks before it starts a handshake: a locked-out address is refused (UDP only).</summary>
+        private string CheckAdmission(System.Net.IPAddress address)
         {
-            var udp = _transport as UdpTransport;
-            System.Net.IPAddress address = udp != null ? udp.RemoteAddress(conn) : null;
-            if (address == null) return null;
+            PasswordAttempts a = Attempts(address);
+            return Now < a.LockedUntilMs ? "too many wrong passwords from this address; try again later" : null;
+        }
+
+        /// <summary>Wrong-password bookkeeping for a remote address.</summary>
+        private PasswordAttempts Attempts(System.Net.IPAddress address)
+        {
             string key = address.ToString();
             PasswordAttempts a;
             if (_attempts.TryGetValue(key, out a)) return a;
@@ -534,8 +549,11 @@ namespace MirageNet.Net
             return a;
         }
 
-        private void CountWrongPassword(PasswordAttempts a)
+        /// <summary>The transport reports a wrong password proof from this address.</summary>
+        private void CountWrongPassword(System.Net.IPAddress address)
         {
+            PasswordAttempts a = Attempts(address);
+            Log.Info("Refused a connection: wrong session password");
             long now = Now;
             if (now - a.WindowStartMs > PasswordLockoutMs)
             {
@@ -665,7 +683,7 @@ namespace MirageNet.Net
             _lastHelloMs = Now;
             _sentName = Trim(_local.Name, 32);
             Begin(MHello).U16(ProtocolVersion).U32(GameBuild.Fingerprint).Str(_local.BuildId)
-                .Str(_sentName).U8(_local.Character).Str(SessionPassword);
+                .Str(_sentName).U8(_local.Character);
             SendControl(_hostConnection);
         }
 

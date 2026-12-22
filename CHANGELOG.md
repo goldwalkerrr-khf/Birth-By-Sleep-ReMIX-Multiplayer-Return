@@ -32,7 +32,7 @@ must update.
   Aqua or Terra) when they arrive, with the game's own loader (`[Arena] LoadOtherCharacters`). The arena loads every
   player's character by itself.
 - One third-party library, shipped unmodified next to `MirageNet.dll`: BouncyCastle.Cryptography 2.7.0 (MIT), for
-  the coming encryption of LAN and direct-IP connections. It is never committed: `build.cmd` downloads the NuGet
+  the encryption of LAN and direct-IP connections. It is never committed: `build.cmd` downloads the NuGet
   package into `deps\`, checks the package's and the DLL's SHA-256 against pins in `src/Core/Dependencies.cs`, and
   stops with a named error on a failed download or any mismatch. A package placed in `deps\` by hand allows offline
   builds. The pins are part of the build id.
@@ -41,6 +41,28 @@ must update.
   release ZIP carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
 - At start, MirageNet logs whether BouncyCastle loaded and is the pinned file; if not, LAN and direct-IP play will
   be off while Steam play still works.
+- The Mirage Link window's session line shows how a LAN or direct-IP session is protected: "encrypted,
+  password-verified" or "encrypted, not verified (no password)".
+
+### Protocol
+
+- LAN and direct IP use UDP protocol version 2, and the session protocol is 4: every player must update. An older
+  build that tries to join a new host is refused with "different MirageNet build"; a new build that tries to join an
+  old host gets "no answer from host". LAN discovery still lists sessions of either version (greyed out).
+- The session HELLO no longer carries the password; the transport handshake proves it before the session starts.
+
+### Security
+
+- Every LAN and direct-IP connection is encrypted and integrity-protected (AES-256-GCM records with replay
+  protection). With a session password, guest and host prove the password to each other with SRP-6a: the password
+  never goes on the wire and can't be tested offline from recorded traffic, and a wrong password is refused at
+  once. Without a password, an ephemeral X25519 exchange encrypts the traffic but can't tell who is on the other
+  end, so someone on the network path could sit in the middle; such sessions are shown as "not verified". There is
+  no unencrypted mode. Design, threat model and open risks: [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md).
+- A guest with a password refuses a host that has none. Wrong passwords still lock an address out (five a minute),
+  now counted by the handshake. Handshakes are rate-limited, and a first datagram must be padded to 320 bytes so
+  the host can't be used to amplify traffic.
+- `MirageNet.ini` still stores the password in plain text.
 
 ### Changed
 

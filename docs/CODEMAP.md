@@ -44,7 +44,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/SessionCompat.cs` | `WhyNotJoinable`: the join check for listed sessions |
 | `src/Net/Transport.cs` | `ITransport`, `Delivery` and `Channels` |
 | `src/Net/UdpCrypto.cs` | The LAN and direct-IP cryptography ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)): `HostHandshake` and `GuestHandshake` (SRP-6a with a password, X25519 without), the HKDF key schedule bound to the transcript, `SecureChannel` (AES-256-GCM records, packet numbers) and `ReplayWindow`; every primitive is BouncyCastle's |
-| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket |
+| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket: the encrypted handshake (HELLO, CHALLENGE, PROOF, ACCEPT), records sealed with `UdpCrypto.SecureChannel`, handshake limits, the refusal to older builds |
 | `src/Net/SteamTransport.cs` | `SteamTransport`, `SteamLobby` (with `ISteamLobbyApi` for tests) and `LobbyInfo` |
 | `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
 | `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
@@ -161,10 +161,10 @@ sequenceDiagram
     participant G as Guest
     participant H as Host
     participant O as Other guest
-    Note over G,H: UDP only: the transport refuses connections past MaxPlayers - 1 + 4
-    G->>H: HELLO protocol, game fingerprint, build id, name, character, password
+    Note over G,H: UDP only: the transport refuses connections past MaxPlayers - 1 + 4, and its encrypted handshake proves the password (with the lockout) first
+    G->>H: HELLO protocol, game fingerprint, build id, name, character
     Note over H: a guest that sends no HELLO is dropped after HandshakeTimeoutMs, UDP only
-    Note over H: checks protocol, fingerprint, build id, password with lockout, free slot
+    Note over H: checks protocol, fingerprint, build id, free slot
     alt accepted
         H->>G: WELCOME slot, max players, session name, version, mode
         Note over G: closes if max players is not 2 to 6 or the slot is not 1 to max - 1
@@ -188,9 +188,13 @@ sequenceDiagram
 Details worth knowing (`Session.HandleHello`, `HandleAsHost`, `HandleAsGuest`):
 
 - The HELLO checks run in this order: a repeated HELLO from a joined connection gets its WELCOME again; then
-  `ProtocolVersion`, `GameBuild.Fingerprint`, the build id (`Mod.BuildId`), the password, and a free slot.
-- The password is for LAN and direct IP only (`SessionPassword` is empty over Steam). `PasswordAttemptLimit` wrong
-  passwords from one address within `PasswordLockoutMs` lock that address out for `PasswordLockoutMs`.
+  `ProtocolVersion`, `GameBuild.Fingerprint`, the build id (`Mod.BuildId`), and a free slot.
+- The password is for LAN and direct IP only, and the session no longer checks it: `CreateHost` gives the transport
+  the password (`SetHostPassword`, which keeps only an SRP salt and verifier) and two hooks, `AdmissionCheck` (the
+  lockout) and `WrongPassword` (counts a wrong proof); `CreateGuest` calls `SetGuestPassword`. `PasswordAttemptLimit`
+  wrong passwords from one address within `PasswordLockoutMs` lock that address out for `PasswordLockoutMs`.
+- `Session.SecurityText` gives the UI the connection's protection ("encrypted, password-verified" or "encrypted, not
+  verified (no password)"; null over Steam); `NetService.FormatStatus` appends it to the window's session line.
 - Everything other than HELLO, PING and PONG is ignored from a connection that has not joined.
 - The guest also sends `UPDATE_SELF` (`MUpdateSelf`: character, ready), and the host sends `MODE` (`MMode`) from
   `Session.SetMode`. The host's own `Session.Leave` sends LEAVE to everyone, which closes each guest's session.
@@ -221,7 +225,11 @@ flowchart TD
 ```
 
 - Channels (`Channels` in `Transport.cs`): `Control` 0 (reliable), `State` 1 (unreliable), `Events` 2 (reliable).
-- `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes,
+- `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes. Connections
+  use version 2: a four-message handshake (`UdpCrypto`, see [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)), then every
+  datagram is a record sealed by the connection's `SecureChannel` (24 bytes of overhead; `TestDropFilter` sees the
+  plaintext, `TestWireTap` the sealed bytes). Connectionless datagrams (LAN discovery) and the refusal to older builds
+  stay version 1. The rest of this paragraph is inside the records:
   reliable messages up to 1 MB split into 1100-byte fragments, unreliable payloads up to `MaxUnreliablePayload`.
   Reliable channels use a 512-sequence window. An ACK (`UdpTransport.Ack`) carries the next expected sequence number,
   a 32-bit mask and, when the receiver holds more, a bitmap of up to 60 bytes for the rest of the window; builds

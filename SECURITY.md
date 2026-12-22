@@ -17,6 +17,9 @@ A maintainer answers within a week, works on a fix privately, and credits you in
 
 * Anything a remote player or a stranger on the network can do through MirageNet: crashing or stalling a host or a
   guest, writing unexpected data into game memory, joining without the session password, exhausting connections.
+* The LAN and direct-IP encryption: its design, threat model and open risks are in
+  [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md), written for review. Findings against it, or against how
+  the code follows it, are welcome.
 * Personal data leaking into logs, research dumps or the network (Steam IDs, names, paths, public IP addresses).
 * The install and uninstall scripts touching anything outside the files they document.
 

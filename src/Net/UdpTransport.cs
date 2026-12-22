@@ -14,7 +14,12 @@ namespace MirageNet.Net
     /// <summary>
     /// Connection-oriented messaging over a single UDP socket, used for LAN and direct-IP play.
     ///
-    /// Datagram header (8 bytes): 'M' 'N' version type connId(u32)
+    /// Datagram header (8 bytes): 'M' 'N' version type connId(u32). Every connection is encrypted (version 2,
+    /// docs/PROTOCOL-SECURITY.md): a four-message handshake (HELLO, CHALLENGE, PROOF, ACCEPT; SRP-6a with the session
+    /// password, X25519 without one) agrees on keys, then every datagram of the connection is an AES-256-GCM record
+    /// (UdpCrypto.SecureChannel). There is no plaintext mode. Connectionless datagrams (LAN discovery) stay version 1,
+    /// so builds of either version still see each other's sessions, and a version-1 CONNECT from an older build gets
+    /// a version-1 refusal that it can show.
     /// Per channel it provides either reliable-ordered delivery (selective-repeat ARQ with RTT-based
     /// retransmission, ordering, duplicate suppression and fragmentation) or unreliable-sequenced delivery
     /// (late packets dropped). Connections time out after 10 s of silence; reliable data that cannot be
@@ -22,20 +27,28 @@ namespace MirageNet.Net
     /// </summary>
     public sealed class UdpTransport : ITransport
     {
-        public const byte ProtocolVersion = 1;
+        /// <summary>The header version of connections (handshake and records).</summary>
+        public const byte ProtocolVersion = 2;
+        /// <summary>The header version of connectionless datagrams (LAN discovery) and of the refusal to older builds.</summary>
+        public const byte UnconnectedVersion = 1;
+        /// <summary>
+        /// A HELLO is padded to at least this many bytes, and shorter ones get no answer: the CHALLENGE (305 bytes with a
+        /// password) is never larger than what a spoofed sender had to send, so the host can't be used to amplify.
+        /// </summary>
+        public const int MinHelloLength = 320;
         public const int DefaultPort = 47821;
         public const int DefaultMaxConnections = 16;
 
         private const byte Magic0 = (byte)'M';
         private const byte Magic1 = (byte)'N';
-        private const byte TConnect = 1, TAccept = 2, TData = 3, TAck = 4, TPing = 5, TPong = 6,
-                           TDisconnect = 7, TUnconnected = 8, TRefuse = 9;
+        private const byte THello = 1, TAccept = 2, TData = 3, TAck = 4, TPing = 5, TPong = 6,
+                           TDisconnect = 7, TUnconnected = 8, TRefuse = 9, TChallenge = 10, TProof = 11;
         private const byte FReliable = 1, FFirst = 2, FLast = 4;
 
         private const int HeaderSize = 8;
         private const int MaxDatagram = 1400;
         private const int FragmentPayload = 1100;
-        public const int MaxUnreliablePayload = MaxDatagram - HeaderSize - 4;
+        public const int MaxUnreliablePayload = MaxDatagram - HeaderSize - 4 - UdpCrypto.RecordOverhead;
         private const int Window = 512;
         private const int MaxMessageBytes = 1 << 20;
         private const int ConnectRetryMs = 250;
@@ -46,6 +59,12 @@ namespace MirageNet.Net
         private const int LongPollGapMs = 100;
         private const int PingIntervalMs = 500;
         private const int SIO_UDP_CONNRESET = -1744830452;
+        // Damping for handshakes, which cost the host up to two 2048-bit exponentiations each: at most this many
+        // unfinished handshakes per remote address, and this many new ones per second in all. Over the limit a HELLO
+        // gets no answer; the guest's resend tries again.
+        private const int MaxPendingPerAddress = 4;
+        private const int MaxHandshakesPerSecond = 32;
+        private const string OlderBuildRefusal = "different MirageNet build (the host's is newer and encrypted); install the same release";
 
         /// <summary>Test hook: fraction of outgoing datagrams to drop (0 in production).</summary>
         internal static double TestDropRate;
@@ -69,7 +88,17 @@ namespace MirageNet.Net
         /// <summary>Test hook: returns true to drop an outgoing datagram (buffer, length); null in production.</summary>
         internal static Func<byte[], int, bool> TestDropFilter;
 
-        private enum ConnState { Connecting, Connected }
+        /// <summary>
+        /// Test hook: sees every datagram exactly as it goes on the wire (records sealed), also those the drop hooks
+        /// then drop; null in production. TestDropFilter sees the datagram before sealing.
+        /// </summary>
+        internal static Action<byte[], int> TestWireTap;
+
+        /// <summary>Records of a live connection that failed to open (changed, replayed, too old): dropped silently.</summary>
+        internal int RejectedRecords { get; private set; }
+
+        // Guest: Connecting (HELLO sent), Proving (PROOF sent). Host: Handshaking (CHALLENGE sent). Both: Connected.
+        private enum ConnState { Connecting, Proving, Handshaking, Connected }
 
         private sealed class Segment
         {
@@ -175,6 +204,12 @@ namespace MirageNet.Net
             public readonly ushort[] UnreliableSendSeq = new ushort[Channels.Count];
             public readonly ushort[] UnreliableRecvSeq = new ushort[Channels.Count];
             public readonly bool[] UnreliableHasRecv = new bool[Channels.Count];
+            public SecureChannel Channel;        // set once connected; every datagram after that goes through it
+            public GuestHandshake Guest;         // guest, until connected
+            public HostHandshake Host;           // host, until connected
+            public byte[] Hello, Challenge;      // the exact first two datagrams (the transcript), until connected
+            public byte[] Proof, Accept;         // kept to resend: the guest's PROOF, the host's ACCEPT
+            public bool Announced;               // Connected was raised (guests: from the start), so Disconnected is too
 
             public Conn()
             {
@@ -205,6 +240,11 @@ namespace MirageNet.Net
         private bool _disposed;
         private long _lastPollMs;
         private bool _pollGapWasLong;
+        private string _guestPassword = "";
+        private HostCredentials _hostCredentials = HostCredentials.For(null);
+        private long _handshakeWindowMs;
+        private int _handshakesInWindow;
+        private readonly Dictionary<string, long> _olderBuildRefusedMs = new Dictionary<string, long>();
 
         public string Name { get { return "UDP"; } }
         public int LocalPort { get; private set; }
@@ -218,6 +258,43 @@ namespace MirageNet.Net
         /// player count.
         /// </summary>
         public int MaxConnections { get; set; }
+
+        /// <summary>
+        /// Asked for each new connection attempt before any work is done; a non-null reason refuses it (the session's
+        /// wrong-password lockout).
+        /// </summary>
+        public Func<IPAddress, string> AdmissionCheck;
+
+        /// <summary>A guest's password proof was wrong (the address, for the lockout). The guest was refused.</summary>
+        public event Action<IPAddress> WrongPassword;
+
+        /// <summary>
+        /// Hosting: guests must prove this password (SRP-6a); null or empty means no password (X25519, not verified).
+        /// Only a random salt and the SRP verifier are kept, never the password.
+        /// </summary>
+        public void SetHostPassword(string password)
+        {
+            _hostCredentials = HostCredentials.For(password);
+        }
+
+        /// <summary>Joining: the password the next Connect proves; null or empty for a host without one.</summary>
+        public void SetGuestPassword(string password)
+        {
+            _guestPassword = password ?? "";
+        }
+
+        /// <summary>How this host's connections are protected, for the UI.</summary>
+        public string HostSecurityText
+        {
+            get { return _hostCredentials.HasPassword ? "encrypted, password-verified" : "encrypted, not verified (no password)"; }
+        }
+
+        /// <summary>How one connection is protected, for the UI; null until it is connected.</summary>
+        public string SecurityText(int connection)
+        {
+            Conn c;
+            return _byHandle.TryGetValue(connection, out c) && c.Channel != null ? c.Channel.StatusText : null;
+        }
 
         public event Action<int> Connected;
         public event Action<int, string> Disconnected;
@@ -270,9 +347,16 @@ namespace MirageNet.Net
                 State = ConnState.Connecting,
                 CreatedMs = Now,
                 LastRecvMs = Now,
+                Announced = true,
+                Guest = new GuestHandshake(_guestPassword),
             };
+            // HELLO: nonce, the guest's random, zero padding up to MinHelloLength.
+            BeginPacket(THello, 0);
+            _out.U32(c.Nonce).Raw(c.Guest.Crand, 0, c.Guest.Crand.Length);
+            while (_out.Length < MinHelloLength) _out.U8(0);
+            c.Hello = _out.ToArray();
             _byHandle[c.Handle] = c;
-            SendConnect(c);
+            SendHandshake(c.Hello, c);
             return c.Handle;
         }
 
@@ -289,7 +373,7 @@ namespace MirageNet.Net
                 ushort seq = ++c.UnreliableSendSeq[channel];
                 BeginPacket(TData, c.ConnId);
                 _out.U8(channel).U8(0).U16(seq).Raw(data, offset, count);
-                Flush(c.Remote);
+                Flush(c);
                 return;
             }
 
@@ -323,7 +407,7 @@ namespace MirageNet.Net
         public void SendUnconnected(IPEndPoint remote, byte[] data, int offset, int count)
         {
             if (count > MaxUnreliablePayload) throw new ArgumentException("unconnected payload too large");
-            BeginPacket(TUnconnected, 0);
+            BeginPacket(TUnconnected, 0, UnconnectedVersion);
             _out.Raw(data, offset, count);
             Flush(remote);
         }
@@ -338,7 +422,7 @@ namespace MirageNet.Net
                 {
                     BeginPacket(TDisconnect, c.ConnId);
                     _out.Str(reason ?? "", 200);
-                    Flush(c.Remote);
+                    Flush(c);
                 }
             }
             Remove(c, reason ?? "disconnected");
@@ -391,14 +475,21 @@ namespace MirageNet.Net
             foreach (Conn c in snapshot)
             {
                 if (!_byHandle.ContainsKey(c.Handle)) continue;
-                if (c.State == ConnState.Connecting)
+                if (c.State != ConnState.Connected)
                 {
                     if (now - c.CreatedMs > ConnectTimeoutMs)
                     {
                         Remove(c, "no answer from host (check the address, port and firewall)");
                         continue;
                     }
-                    if (now - c.LastConnectSendMs >= ConnectRetryMs) SendConnect(c);
+                    // The guest resends its last handshake message; the host answers repeats from what it kept.
+                    if (c.State == ConnState.Handshaking || now - c.LastConnectSendMs < ConnectRetryMs) continue;
+                    SendHandshake(c.State == ConnState.Connecting ? c.Hello : c.Proof, c);
+                    continue;
+                }
+                if (c.Channel.Exhausted)
+                {
+                    Remove(c, "the connection used up its packet numbers; join again");
                     continue;
                 }
                 if (now - c.LastRecvMs > IdleTimeoutMs)
@@ -411,7 +502,7 @@ namespace MirageNet.Net
                     c.LastPingMs = now;
                     BeginPacket(TPing, c.ConnId);
                     _out.U32((uint)now);
-                    Flush(c.Remote);
+                    Flush(c);
                 }
                 if (!ServiceReliable(c, now)) continue;
                 FlushAcks(c);
@@ -442,18 +533,52 @@ namespace MirageNet.Net
 
         private void BeginPacket(byte type, uint connId)
         {
-            _out.Reset();
-            _out.U8(Magic0).U8(Magic1).U8(ProtocolVersion).U8(type).U32(connId);
+            BeginPacket(type, connId, ProtocolVersion);
         }
 
+        private void BeginPacket(byte type, uint connId, byte version)
+        {
+            _out.Reset();
+            _out.U8(Magic0).U8(Magic1).U8(version).U8(type).U32(connId);
+        }
+
+        /// <summary>Sends the packet in _out as one of connection c's records (sealed with its channel).</summary>
+        private void Flush(Conn c)
+        {
+            if (c.Channel == null || c.Channel.Exhausted) return; // Poll closes an exhausted connection
+            Emit(_out.Buffer, _out.Length, c.Remote, c.Channel);
+        }
+
+        /// <summary>Sends the packet in _out as it is: handshake, refusal or connectionless datagrams only.</summary>
         private void Flush(EndPoint remote)
         {
-            if (TestDropRate > 0 && _dropRandom.NextDouble() < TestDropRate) return;
+            Emit(_out.Buffer, _out.Length, remote, null);
+        }
+
+        private void SendHandshake(byte[] datagram, Conn c)
+        {
+            c.LastConnectSendMs = Now;
+            Emit(datagram, datagram.Length, c.Remote, null);
+        }
+
+        private void Emit(byte[] buf, int len, EndPoint remote, SecureChannel seal)
+        {
+            bool drop = TestDropRate > 0 && _dropRandom.NextDouble() < TestDropRate;
             Func<byte[], int, bool> filter = TestDropFilter;
-            if (filter != null && filter(_out.Buffer, _out.Length)) return;
+            if (!drop && filter != null && filter(buf, len)) drop = true;
+            if (seal != null)
+            {
+                var header = new byte[HeaderSize];
+                Buffer.BlockCopy(buf, 0, header, 0, HeaderSize);
+                buf = seal.Seal(header, buf, HeaderSize, len - HeaderSize);
+                len = buf.Length;
+            }
+            Action<byte[], int> tap = TestWireTap;
+            if (tap != null) tap(buf, len);
+            if (drop) return;
             try
             {
-                _socket.SendTo(_out.Buffer, 0, _out.Length, SocketFlags.None, remote);
+                _socket.SendTo(buf, 0, len, SocketFlags.None, remote);
             }
             catch (SocketException)
             {
@@ -464,14 +589,6 @@ namespace MirageNet.Net
             }
         }
 
-        private void SendConnect(Conn c)
-        {
-            c.LastConnectSendMs = Now;
-            BeginPacket(TConnect, 0);
-            _out.U32(c.Nonce);
-            Flush(c.Remote);
-        }
-
         private void Transmit(Conn c, byte channel, Segment seg)
         {
             long now = Now;
@@ -480,7 +597,7 @@ namespace MirageNet.Net
             seg.SendCount++;
             BeginPacket(TData, c.ConnId);
             _out.U8(channel).U8(seg.Flags).U16(seg.Seq).Raw(seg.Payload, 0, seg.Payload.Length);
-            Flush(c.Remote);
+            Flush(c);
         }
 
         /// <summary>Retransmits overdue segments and drains backlogs. Returns false if the connection was dropped.</summary>
@@ -546,7 +663,7 @@ namespace MirageNet.Net
                 r.AckPending = false;
                 BeginPacket(TAck, c.ConnId);
                 Ack.Write(_out, ch, r.Expected, r.OutOfOrder.Keys, _ackScratch);
-                Flush(c.Remote);
+                Flush(c);
             }
         }
 
@@ -584,126 +701,286 @@ namespace MirageNet.Net
         private void HandleDatagram(IPEndPoint from, int length)
         {
             if (length < HeaderSize || _recvBuffer[0] != Magic0 || _recvBuffer[1] != Magic1) return;
-            if (_recvBuffer[2] != ProtocolVersion) return;
+            byte version = _recvBuffer[2];
             byte type = _recvBuffer[3];
             var r = new WireReader(_recvBuffer, 4, length - 4);
             uint connId = r.U32();
 
-            if (type == TUnconnected)
+            if (version == UnconnectedVersion)
             {
-                var h = UnconnectedReceived;
-                if (h != null) h(from, _recvBuffer, HeaderSize, length - HeaderSize);
-                return;
-            }
-            if (type == TConnect)
-            {
-                HandleConnect(from, r.U32());
-                return;
-            }
-            if (type == TAccept || type == TRefuse)
-            {
-                uint nonce = r.U32();
-                foreach (Conn pending in _byHandle.Values)
+                if (type == TUnconnected)
                 {
-                    if (pending.State != ConnState.Connecting || pending.Nonce != nonce || !SameEndpoint(pending.Remote, from)) continue;
-                    if (type == TRefuse)
-                    {
-                        Remove(pending, "host refused the connection: " + r.Str());
-                        return;
-                    }
-                    pending.ConnId = r.U32();
-                    pending.State = ConnState.Connected;
-                    pending.LastRecvMs = Now;
-                    _byConnId[pending.ConnId] = pending;
-                    var h = Connected;
-                    if (h != null) h(pending.Handle);
-                    return;
+                    var h = UnconnectedReceived;
+                    if (h != null) h(from, _recvBuffer, HeaderSize, length - HeaderSize);
+                }
+                else if (type == THello && length >= HeaderSize + 4)
+                {
+                    RefuseOlderBuild(from, r.U32()); // an unencrypted build's CONNECT
                 }
                 return;
             }
-
-            Conn c;
-            if (!_byConnId.TryGetValue(connId, out c) || !SameEndpoint(c.Remote, from)) return;
-            c.LastRecvMs = Now;
+            if (version != ProtocolVersion) return;
 
             switch (type)
             {
+                case THello:
+                    if (length < MinHelloLength) return; // see MinHelloLength: no answer, so no amplification
+                    HandleHello(from, r.U32(), Copy(_recvBuffer, HeaderSize + 4, UdpCrypto.RandLen), Copy(_recvBuffer, 0, length));
+                    return;
+                case TChallenge:
+                {
+                    uint nonce = r.U32();
+                    uint id = r.U32();
+                    byte[] datagram = Copy(_recvBuffer, 0, length);
+                    HandleChallenge(from, nonce, id, datagram, HeaderSize + 8, length - HeaderSize - 8);
+                    return;
+                }
+                case TProof:
+                {
+                    uint nonce = r.U32();
+                    HandleProof(from, nonce, r.U32(), _recvBuffer, HeaderSize + 8, length - HeaderSize - 8);
+                    return;
+                }
+                case TAccept:
+                {
+                    uint nonce = r.U32();
+                    HandleAccept(from, nonce, r.U32(), _recvBuffer, HeaderSize + 8, length - HeaderSize - 8);
+                    return;
+                }
+                case TRefuse:
+                {
+                    uint nonce = r.U32();
+                    Conn pending = FindGuestHandshake(from, nonce);
+                    if (pending != null) Remove(pending, "host refused the connection: " + r.Str());
+                    return;
+                }
+            }
+
+            // Everything else is a record of a live connection: nothing in it is read before it opens.
+            Conn c;
+            if (!_byConnId.TryGetValue(connId, out c) || !SameEndpoint(c.Remote, from) || c.State != ConnState.Connected) return;
+            byte[] plain = c.Channel.Open(_recvBuffer, length);
+            if (plain == null)
+            {
+                RejectedRecords++;
+                return;
+            }
+            c.LastRecvMs = Now;
+            var p = new WireReader(plain, 0, plain.Length);
+            switch (type)
+            {
                 case TData:
-                    HandleData(c, r);
+                    HandleData(c, plain, p);
                     break;
                 case TAck:
-                    HandleAck(c, r);
+                    HandleAck(c, p);
                     break;
                 case TPing:
                 {
-                    uint t = r.U32();
+                    uint t = p.U32();
                     BeginPacket(TPong, c.ConnId);
                     _out.U32(t);
-                    Flush(c.Remote);
+                    Flush(c);
                     break;
                 }
                 case TPong:
                 {
-                    uint t = r.U32();
+                    uint t = p.U32();
                     long sample = (long)((uint)Now - t);
                     if (sample >= 0 && sample < 10000) AddRttSample(c, sample);
                     break;
                 }
                 case TDisconnect:
-                    Remove(c, "peer disconnected: " + (r.Remaining > 0 ? r.Str() : ""));
+                    Remove(c, "peer disconnected: " + (p.Remaining > 0 ? p.Str() : ""));
                     break;
             }
         }
 
-        private void HandleConnect(IPEndPoint from, uint nonce)
+        private static byte[] Copy(byte[] b, int offset, int count)
         {
-            foreach (Conn existing in _byHandle.Values)
+            var r = new byte[count];
+            Buffer.BlockCopy(b, offset, r, 0, count);
+            return r;
+        }
+
+        private Conn FindGuestHandshake(IPEndPoint from, uint nonce)
+        {
+            foreach (Conn c in _byHandle.Values)
             {
-                if (existing.Nonce == nonce && SameEndpoint(existing.Remote, from))
+                if (c.Guest != null && c.Nonce == nonce && SameEndpoint(c.Remote, from)) return c;
+            }
+            return null;
+        }
+
+        private Conn FindHostSide(IPEndPoint from, uint nonce)
+        {
+            foreach (Conn c in _byHandle.Values)
+            {
+                if (c.Accept != null || c.Host != null)
                 {
-                    if (existing.State == ConnState.Connected) SendAccept(existing); // our ACCEPT was lost
-                    return;
+                    if (c.Nonce == nonce && SameEndpoint(c.Remote, from)) return c;
                 }
             }
-            if (!AcceptIncoming)
+            return null;
+        }
+
+        private void Refuse(IPEndPoint to, uint nonce, string reason)
+        {
+            BeginPacket(TRefuse, 0);
+            _out.U32(nonce).Str(reason, 100);
+            Flush(to);
+        }
+
+        /// <summary>
+        /// A version-1 CONNECT comes from a build without encryption. It gets a refusal in its own format, which it shows
+        /// as "host refused the connection: different MirageNet build ...". At most one per address a second.
+        /// </summary>
+        private void RefuseOlderBuild(IPEndPoint from, uint nonce)
+        {
+            long now = Now, last;
+            string key = from.Address.ToString();
+            if (_olderBuildRefusedMs.TryGetValue(key, out last) && now - last < 1000) return;
+            if (_olderBuildRefusedMs.Count > 256) _olderBuildRefusedMs.Clear();
+            _olderBuildRefusedMs[key] = now;
+            BeginPacket(TRefuse, 0, UnconnectedVersion);
+            _out.U32(nonce).Str(OlderBuildRefusal, 100);
+            Flush(from);
+        }
+
+        /// <summary>Host, message 1: refuse, or start a handshake and answer with the CHALLENGE (kept for repeats).</summary>
+        private void HandleHello(IPEndPoint from, uint nonce, byte[] crand, byte[] hello)
+        {
+            Conn existing = FindHostSide(from, nonce);
+            if (existing != null)
             {
-                BeginPacket(TRefuse, 0);
-                _out.U32(nonce).Str("not hosting", 100);
-                Flush(from);
+                // A repeated HELLO: our CHALLENGE was lost. Once connected, the guest is past it.
+                if (existing.State == ConnState.Handshaking) Emit(existing.Challenge, existing.Challenge.Length, from, null);
                 return;
             }
-            if (_byHandle.Count >= MaxConnections)
+            if (!AcceptIncoming) { Refuse(from, nonce, "not hosting"); return; }
+            Func<IPAddress, string> check = AdmissionCheck;
+            string why = check != null ? check(from.Address) : null;
+            if (why != null) { Refuse(from, nonce, why); return; }
+            if (_byHandle.Count >= MaxConnections) { Refuse(from, nonce, "the host is full"); return; }
+            int pendingHere = 0;
+            foreach (Conn c2 in _byHandle.Values)
             {
-                BeginPacket(TRefuse, 0);
-                _out.U32(nonce).Str("the host is full", 100);
-                Flush(from);
-                return;
+                if (c2.State == ConnState.Handshaking && c2.Remote.Address.Equals(from.Address)) pendingHere++;
             }
+            if (pendingHere >= MaxPendingPerAddress) return;
+            long now = Now;
+            if (now - _handshakeWindowMs >= 1000)
+            {
+                _handshakeWindowMs = now;
+                _handshakesInWindow = 0;
+            }
+            if (_handshakesInWindow >= MaxHandshakesPerSecond) return;
+            _handshakesInWindow++;
+
             var c = new Conn
             {
                 Handle = _nextHandle++,
                 ConnId = NonZeroRandom(),
                 Nonce = nonce,
                 Remote = from,
-                State = ConnState.Connected,
-                CreatedMs = Now,
-                LastRecvMs = Now,
+                State = ConnState.Handshaking,
+                CreatedMs = now,
+                LastRecvMs = now,
+                Host = new HostHandshake(_hostCredentials, crand),
+                Hello = hello,
             };
+            BeginPacket(TChallenge, 0);
+            _out.U32(nonce).U32(c.ConnId).Raw(c.Host.ChallengeBody, 0, c.Host.ChallengeBody.Length);
+            c.Challenge = _out.ToArray();
             _byHandle[c.Handle] = c;
             _byConnId[c.ConnId] = c;
-            SendAccept(c);
+            Emit(c.Challenge, c.Challenge.Length, from, null);
+        }
+
+        /// <summary>Guest, message 2: answer with the PROOF, or give up with the reason (wrong mode, damaged).</summary>
+        private void HandleChallenge(IPEndPoint from, uint nonce, uint connId, byte[] challenge, int offset, int count)
+        {
+            Conn c = FindGuestHandshake(from, nonce);
+            if (c == null || c.State != ConnState.Connecting) return; // a repeat: our PROOF is already on its way
+            byte[] proof;
+            string error = c.Guest.OnChallenge(c.Hello, challenge, challenge, offset, count, out proof);
+            if (error != null)
+            {
+                Remove(c, error);
+                return;
+            }
+            c.ConnId = connId;
+            c.State = ConnState.Proving;
+            BeginPacket(TProof, 0);
+            _out.U32(nonce).U32(connId).Raw(proof, 0, proof.Length);
+            c.Proof = _out.ToArray();
+            SendHandshake(c.Proof, c);
+        }
+
+        /// <summary>Host, message 3: check the proof; connect and answer with ACCEPT, or refuse and forget.</summary>
+        private void HandleProof(IPEndPoint from, uint nonce, uint connId, byte[] buf, int offset, int count)
+        {
+            Conn c = FindHostSide(from, nonce);
+            if (c == null || c.ConnId != connId) return;
+            if (c.State == ConnState.Connected)
+            {
+                Emit(c.Accept, c.Accept.Length, from, null); // a repeated PROOF: our ACCEPT was lost
+                return;
+            }
+            byte[] hostProof;
+            SecureChannel channel;
+            ProofResult result = c.Host.OnProof(c.Hello, c.Challenge, buf, offset, count, out hostProof, out channel);
+            if (result != ProofResult.Ok)
+            {
+                Remove(c, "handshake failed");
+                if (result == ProofResult.WrongPassword)
+                {
+                    var wp = WrongPassword;
+                    if (wp != null) wp(from.Address);
+                    Refuse(from, nonce, "wrong session password");
+                }
+                else
+                {
+                    Refuse(from, nonce, "the handshake failed (damaged or changed on the way)");
+                }
+                return;
+            }
+            c.Channel = channel;
+            c.State = ConnState.Connected;
+            c.LastRecvMs = Now;
+            c.Host = null;
+            c.Hello = c.Challenge = null;
+            BeginPacket(TAccept, 0);
+            _out.U32(nonce).U32(c.ConnId).Raw(hostProof, 0, hostProof.Length);
+            c.Accept = _out.ToArray();
+            Emit(c.Accept, c.Accept.Length, from, null);
+            c.Announced = true;
             var h = Connected;
             if (h != null) h(c.Handle);
         }
 
-        private void SendAccept(Conn c)
+        /// <summary>Guest, message 4: check the host's proof, then the connection is up.</summary>
+        private void HandleAccept(IPEndPoint from, uint nonce, uint connId, byte[] buf, int offset, int count)
         {
-            BeginPacket(TAccept, 0);
-            _out.U32(c.Nonce).U32(c.ConnId);
-            Flush(c.Remote);
+            Conn c = FindGuestHandshake(from, nonce);
+            if (c == null || c.State != ConnState.Proving || c.ConnId != connId) return;
+            SecureChannel channel = c.Guest.OnAccept(buf, offset, count);
+            if (channel == null)
+            {
+                Remove(c, "the host could not prove the session password (a changed handshake, or someone in between); not connected");
+                return;
+            }
+            c.Channel = channel;
+            c.Guest = null;
+            c.Hello = c.Proof = null;
+            c.State = ConnState.Connected;
+            c.LastRecvMs = Now;
+            _byConnId[c.ConnId] = c;
+            var h = Connected;
+            if (h != null) h(c.Handle);
         }
 
-        private void HandleData(Conn c, WireReader r)
+        private void HandleData(Conn c, byte[] buf, WireReader r)
         {
             byte channel = r.U8();
             byte flags = r.U8();
@@ -717,7 +994,7 @@ namespace MirageNet.Net
                 if (c.UnreliableHasRecv[channel] && (short)(seq - c.UnreliableRecvSeq[channel]) <= 0) return; // stale
                 c.UnreliableHasRecv[channel] = true;
                 c.UnreliableRecvSeq[channel] = seq;
-                RaiseReceived(c, channel, _recvBuffer, payloadOffset, payloadLength);
+                RaiseReceived(c, channel, buf, payloadOffset, payloadLength);
                 return;
             }
 
@@ -726,7 +1003,7 @@ namespace MirageNet.Net
             int distance = (short)(seq - rx.Expected);
             if (distance < 0 || distance >= Window) return; // duplicate or far ahead (ack still goes out)
             var seg = new Segment { Seq = seq, Flags = flags, Payload = new byte[payloadLength] };
-            Buffer.BlockCopy(_recvBuffer, payloadOffset, seg.Payload, 0, payloadLength);
+            Buffer.BlockCopy(buf, payloadOffset, seg.Payload, 0, payloadLength);
             if (distance > 0)
             {
                 if (!rx.OutOfOrder.ContainsKey(seq)) rx.OutOfOrder[seq] = seg;
@@ -821,7 +1098,9 @@ namespace MirageNet.Net
         private void Remove(Conn c, string reason)
         {
             if (!_byHandle.Remove(c.Handle)) return;
-            if (c.ConnId != 0) _byConnId.Remove(c.ConnId);
+            Conn mapped;
+            if (c.ConnId != 0 && _byConnId.TryGetValue(c.ConnId, out mapped) && mapped == c) _byConnId.Remove(c.ConnId);
+            if (!c.Announced) return; // a host-side handshake that never connected: nobody knew about it
             var h = Disconnected;
             if (h != null) h(c.Handle, reason);
         }

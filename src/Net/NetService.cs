@@ -113,6 +113,8 @@ namespace MirageNet.Net
         public ulong SteamLobby;
         public bool Scanning;
         public bool SteamBusy;
+        /// <summary>How the session is protected (UDP), or null.</summary>
+        public string Security;
     }
 
     /// <summary>
@@ -699,11 +701,24 @@ namespace MirageNet.Net
                 var members = new List<Member>();
                 foreach (Member m in s.Members) if (m != null) members.Add(m.Clone());
                 v.Members = members.ToArray();
-                v.Status = v.Joined
-                    ? (v.IsHost ? "Hosting" : "Connected") + " via " + v.TransportName + " — " + v.SessionName + " (" + members.Count + "/" + v.MaxPlayers + ")"
-                    : "Connecting via " + v.TransportName + "...";
+                v.Security = s.SecurityText;
+                v.Status = FormatStatus(v.Joined, v.IsHost, v.TransportName, v.SessionName, members.Count, v.MaxPlayers, v.Security);
             }
             View = v;
+        }
+
+        /// <summary>
+        /// The session line of the Mirage Link window. Over LAN and direct IP it ends with how the session is protected:
+        /// "encrypted, password-verified", or "encrypted, not verified (no password)" when anyone on the path could
+        /// sit in the middle.
+        /// </summary>
+        internal static string FormatStatus(bool joined, bool isHost, string transport, string sessionName, int count, int max, string security)
+        {
+            string line = joined
+                ? (isHost ? "Hosting" : "Connected") + " via " + transport + " \u2014 " + sessionName + " (" + count + "/" + max + ")"
+                : "Connecting via " + transport + "...";
+            if (!string.IsNullOrEmpty(security)) line += " \u2014 " + security;
+            return line;
         }
 
         /// <summary>

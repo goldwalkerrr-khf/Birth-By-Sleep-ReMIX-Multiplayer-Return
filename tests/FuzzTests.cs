@@ -219,7 +219,7 @@ internal static class FuzzTests
     private static byte[] Hello(string name)
     {
         return Msg(new WireWriter().U8(1).U16(Session.ProtocolVersion).U32(MirageNet.Core.GameBuild.Fingerprint)
-                                   .Str(MirageNet.Mod.BuildId).Str(name).U8(3).Str(""));
+                                   .Str(MirageNet.Mod.BuildId).Str(name).U8(3));
     }
 
     private static byte[] Welcome(byte slot)

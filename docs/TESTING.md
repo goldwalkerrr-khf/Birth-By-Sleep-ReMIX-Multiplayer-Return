@@ -17,7 +17,10 @@ BouncyCastle parts it uses (RFC 5054 SRP-6a, RFC 5869 HKDF-SHA256, RFC 7748 X255
 cases); the password handshake with a right, wrong and missing password and the refused downgrade to a host without
 one; the no-password handshake marked "not verified"; proofs and keys bound to the transcript; replayed, reflected,
 changed and truncated records dropped; the nonce layout, packet numbers and the 2^48 limit; the replay window
-against a model). Add tests there for anything that can be tested without the game.
+against a model), and the same over real sockets (the "UDP security" tests: nothing readable or the password on the
+wire, a wrong password refused at once, changed and replayed records dropped, an older build refused cleanly, the
+"not verified" status of a no-password session, the downgrade refusal, no answer to an unpadded first datagram;
+the log test also checks for the password and long hex values). Add tests there for anything that can be tested without the game.
 
 ### Running some of the tests
 

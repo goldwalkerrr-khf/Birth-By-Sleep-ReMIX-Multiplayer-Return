@@ -56,10 +56,16 @@ the messages MirageNet shows.
   that misses heartbeats for 12 seconds is dropped. A connection that hasn't finished joining in 10 seconds is dropped
   by the host, and a guest gives up joining after 20 seconds.
 * **Wrong passwords:** five wrong passwords within a minute lock the sender's IP address out for a minute. Players
-  sharing one router or public IP address share that count.
-* **LAN and direct-IP traffic is unencrypted (being studied), and shows IP addresses:** the host and guests see each
-  other's IP addresses, and the password and chat travel as plain text ([PRIVACY.md](PRIVACY.md#your-ip-address)).
-  Steam play doesn't have these issues.
+  sharing one router or public IP address share that count. Someone on the network path who changes join attempts
+  can also cause wrong-password counts ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#10-open-risks-and-questions-for-review)).
+* **LAN and direct-IP sessions without a password are encrypted but not verified:** nothing proves who is on the
+  other end, so someone on the network path could sit in the middle and read or change the traffic. The Mirage Link
+  window shows "encrypted, not verified (no password)". Set `[Network] Password` to get "encrypted,
+  password-verified" ([PRIVACY.md](PRIVACY.md#your-ip-address)).
+* **The password is stored in plain text** in `MirageNet.ini`. The encryption protects it on the network only.
+* **LAN and direct IP show IP addresses:** the host and guests see each other's IP addresses. Steam play doesn't.
+* **Mixed versions:** a build with encryption and an older one can't play together. An older guest joining a new
+  host is told "different MirageNet build"; a new guest joining an older host only gets "no answer from host".
 * **IPv4 only**, and internet play over direct IP needs the host to forward its UDP port (default 47821). Steam
   hosting needs no forwarding.
 * **LAN scans** reach only the local network segment, and only hosts using the same `LanPort` as you.
