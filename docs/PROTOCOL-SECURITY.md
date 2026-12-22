@@ -368,11 +368,14 @@ control.
    been served in the last minute goes ahead of every address that has, and is served within one or two rounds
    (tested with 16 and 32 flooding addresses: under 1 s). What remains: once the guest is waiting, only addresses that
    were waiting before it and haven't been served in the last minute go first, at most 63 of them, so it waits at
-   most about 8 s of its 15 (tested with 64 addresses, about half not yet served when the guest arrives: 4.2 s). To keep it from getting a place at all, the attacker must keep all 64 places filled with
-   such fresh addresses, replacing each one served, 8 a second: about 64 + 8 x 15 = 184 addresses it receives at to
-   outlast one 15 s join attempt, and about 64 + 480 = 544 to keep it up (an address counts as fresh again after
-   60 s), every one of them passing the cookie. The guest's HELLO still gets in whenever it reaches a freed place
-   first. Players behind the same router as the attacker share its per-address limits and its turns.
+   most about 8 s of its 15 (tested with 64 addresses, about half not yet served when the guest arrives: 4.2 s). So
+   the attacker doesn't have to keep the guest out for the whole 15 s: keeping all 64 places filled with such fresh
+   addresses, replacing each one served (8 a second), for the first 15 - 8 = 7 s is enough, because the guest then
+   waits its last 8 s behind them. That takes about 64 + 8 x 7 = 120 addresses it receives at to defeat one join
+   attempt (measured: the guest joined with 120 flooding addresses and failed with 140, at about 3 Mbit/s), and
+   about 64 + 480 = 544 to keep it up (an address counts as fresh again after 60 s), every one of them passing the
+   cookie. A longer guest wait would raise the first figure (30 s: about 240). The guest's HELLO still gets in
+   whenever it reaches a freed place first. Players behind the same router as the attacker share its per-address limits and its turns.
 6. **Spoofed requests can use the reply budgets**, which only valid requests take from: an attacker that sends real
    discovery queries or old-build CONNECTs from many spoofed addresses can use up the shared 20 a second, so for a
    while a real older build gets no refusal (it times out) and a real LAN scan may miss the host. One source address
@@ -411,7 +414,8 @@ control.
 
 An independent review of the first implementation found the cryptographic design sound and reported the following
 (rows 1-6 and i1-i5). A second review of the fixed code confirmed those fixes and reported rows R2-1 to R2-7, and a
-third confirmed those and reported rows R3-1 to R3-5. Each fix has a test in `tests/HardeningTests.cs` (first
+third confirmed those and reported rows R3-1 to R3-5. A final pass over the third round's fixes found nothing
+material and reported rows R4-1 and R4-2. Each fix has a test in `tests/HardeningTests.cs` (first
 review), `tests/Hardening2Tests.cs` (second), `tests/Hardening3Tests.cs` (third) or the installer tests that runs the
 attack; each test failed on the code before its fix and passes after it, unless the row says it is a guard (a test
 that passes on both and fails when the fix is taken out).
@@ -441,6 +445,8 @@ that passes on both and fails when the fix is taken out).
 | R3-3 | Low | One scan sends 4 discovery queries, exactly the per-source burst, so a spoofer sending 2 queries a second from a chosen player's address kept that player's share empty and hid the host from their scans | The per-source discovery share is a burst of 8, then 4 a second (refusals keep 4 and 2); the global 20 a second still bounds replies; the residual is in section 10, item 6 | "two back-to-back scans are answered while a 2/s spoofer uses the same address" (scripted clock; 0 of 4 answered before) |
 | R3-4 | Info | Key residue: `Epoch.Clear` zeroed the arrays but BouncyCastle's `KeyParameter` keeps its own copy, the derived next receive key lingered, and a closed connection's channel was never wiped | A closed connection's channel zeroes and drops every epoch, refuses to seal and opens nothing; cleared epochs drop their `KeyParameter`; section 5 now says erasure is best effort and why | "a closed connection's keys are zeroed and its channel refuses to seal" |
 | R3-5 | Info | Nothing guarded that the guest's SRP client is the 256-bit `UdpCrypto.SrpClient` (it is built where it is used, and the exponent test builds its own) | A source scan: nothing in `src/` constructs BouncyCastle's `Srp6Server` or `Srp6Client` directly or derives another class from them, both host and guest construct the 256-bit classes, and both override `SelectPrivateValue` | "only the 256-bit SRP classes are constructed" (a guard) |
+| R4-1 | Low | Section 10 item 5 said about 184 addresses were needed to defeat one join; a guest that gets a place still waits up to 8 s, so about 120 are enough | The figure is corrected (about 120; 140 measured to defeat a join) | none (documentation) |
+| R4-2 | Info | With MirageNet already present, a byte-identical BouncyCastle DLL that another mod added later is taken as MirageNet's, and uninstall removes it | Documented in INSTALL.md: the file can be restored from that mod | none (documentation) |
 
 ## 12. Tests
 

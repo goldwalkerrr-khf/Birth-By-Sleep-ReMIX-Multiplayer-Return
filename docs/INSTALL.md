@@ -33,7 +33,9 @@ ZIP. Double-clicked, it starts the guided mode (below); with any option it runs 
    install record lists it with the same SHA-256, or MirageNet is already there (also copied by hand) and the file is
    one of the BouncyCastle DLLs MirageNet releases have shipped. Without MirageNet there, the exact pinned file is
    kept as it is and recorded as there before MirageNet. Any other file (another mod's, perhaps) stops the install,
-   and nothing is changed, overwritten or moved;
+   and nothing is changed, overwritten or moved. One case can't be told apart: if MirageNet is already there and
+   another mod later adds the very same pinned file, it is taken as MirageNet's and uninstall removes it; restore it
+   from that mod if it stops loading;
 4. backs up an existing `...exe.config` that isn't MirageNet's (for example another mod's) to
    `...exe.config.bak-<date>-<time>`;
 5. copies the three files through temporary files, so a failed copy never leaves a half-written file;
