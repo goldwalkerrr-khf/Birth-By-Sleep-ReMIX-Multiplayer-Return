@@ -85,6 +85,35 @@ internal static class MatchChecksTests
         return b;
     }
 
+    public static void MatchBuffersHaveValidEnemyCountsAndHostBlock()
+    {
+        foreach (byte payload in new byte[] { 4, 5 })
+        {
+            foreach (int n in new[] { 0, 1, 12 })
+            {
+                byte[] b = MatchBuffer(payload);
+                BitConverter.GetBytes(n).CopyTo(b, 0x20C);
+                Check(PlayerSync.AcceptMatchBuffer(b), "payload " + payload + " with " + n + " enemy records is taken");
+            }
+            foreach (int n in new[] { 13, -1, 1000, int.MinValue })
+            {
+                byte[] b = MatchBuffer(payload);
+                BitConverter.GetBytes(n).CopyTo(b, 0x20C);
+                Check(!PlayerSync.AcceptMatchBuffer(b), "payload " + payload + " with " + n + " enemy records is dropped");
+            }
+            // the host's buffer also refreshes the host block in A[0]: its phase must be one the arena has
+            for (byte phase = 0; phase <= 5; phase++)
+                Check((bool)Call(typeof(PlayerSync), "AcceptMatchBuffer", With(MatchBuffer(payload), 0x44, phase), true),
+                      "host buffer with phase " + phase + " is taken");
+            foreach (byte phase in new byte[] { 6, 0x7F, 0xFF })
+            {
+                byte[] b = With(MatchBuffer(payload), 0x44, phase);
+                Check(!(bool)Call(typeof(PlayerSync), "AcceptMatchBuffer", b, true), "host buffer with phase " + phase + " is dropped");
+                Check((bool)Call(typeof(PlayerSync), "AcceptMatchBuffer", b, false), "another member's +0x44 is not the host block");
+            }
+        }
+    }
+
     private static IEnumerable Inbox()
     {
         FieldInfo f = typeof(MatchNet).GetField("Inbox", Any);

@@ -128,6 +128,9 @@ internal static class MatchTests
         var badClass = (byte[])setup.Clone();
         badClass[0x9B] = 7;
         Check(!PlayerSync.AcceptMatchBuffer(badClass), "setup buffer with class 7 is dropped");
+        var badEnemies = (byte[])setup.Clone();
+        BitConverter.GetBytes(13).CopyTo(badEnemies, 0x20C);
+        Check(!PlayerSync.AcceptMatchBuffer(badEnemies), "setup buffer with 13 enemy records is dropped");
 
         var inMatch = (byte[])setup.Clone();
         inMatch[0x01] = 5;    // in the arena, before the sender's first player state
@@ -136,6 +139,9 @@ internal static class MatchTests
         Check(PlayerSync.IsValidRemote(inMatch), "and then passes the full check");
         inMatch[0x9A] = 8;
         Check(!PlayerSync.AcceptMatchBuffer(inMatch), "match buffer with player number 8 is dropped");
+        inMatch[0x9A] = 1;
+        BitConverter.GetBytes(-1).CopyTo(inMatch, 0x20C);
+        Check(!PlayerSync.AcceptMatchBuffer(inMatch), "match buffer with a negative enemy count is dropped");
 
         var lobby = (byte[])setup.Clone();
         lobby[0x01] = 2;

@@ -543,7 +543,7 @@ namespace MirageNet.Game
                 byte[] b = match ? null : Accept(net, r.B, "B");
                 // A player of another character spawns only once that character's model is loaded here.
                 if (b != null && CharacterModels.Available) b = CharacterModels.HoldUntilLoaded(b);
-                byte[] a = match ? AcceptMatch(net, r.A) : Accept(net, r.A, "A");
+                byte[] a = match ? AcceptMatch(net, r.A, kv.Key == MatchNet.HostSessionSlot) : Accept(net, r.A, "A");
                 if (b != null)
                 {
                     NetLib.Write(NetLib.SlotB(net), b, NetLib.SlotBytes);
@@ -600,9 +600,9 @@ namespace MirageNet.Game
         }
 
         /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer"/> takes it, else null (logged once per slot).</summary>
-        private static byte[] AcceptMatch(int net, byte[] buffer)
+        private static byte[] AcceptMatch(int net, byte[] buffer, bool fromHost)
         {
-            if (buffer == null || PlayerSync.AcceptMatchBuffer(buffer)) return buffer;
+            if (buffer == null || PlayerSync.AcceptMatchBuffer(buffer, fromHost)) return buffer;
             if (!PlayerSync.IsArenaPayload(buffer)) return null; // not (or no longer) in the match: expected, not logged
             if (!RejectLogged[net])
             {

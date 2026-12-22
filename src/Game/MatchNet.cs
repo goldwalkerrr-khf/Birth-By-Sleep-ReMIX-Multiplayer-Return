@@ -1076,7 +1076,7 @@ namespace MirageNet.Game
         private static int EnemyRecords(byte* buffer)
         {
             int n = *(int*)(buffer + 0x20C);
-            return n < 0 || n > 12 ? -1 : n;
+            return n < 0 || n > PlayerSync.MaxEnemyRecords ? -1 : n;
         }
 
         private static void EndMatch(string why)
