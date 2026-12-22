@@ -1,9 +1,12 @@
-# Makes the release ZIP from an already built bin\MirageNet.dll (CI runs scripts\build.ps1 -Test first).
+# Makes the release ZIP from an already built bin\ (CI runs scripts\build.ps1 -Test first): bin\MirageNet.dll and
+# bin\BouncyCastle.Cryptography.dll, which must have the SHA-256 pinned in scripts\common.ps1.
 #   tools\release\make-package.ps1 -Tag v0.1.0 -OutDir <new or empty folder outside the repository>
 # Writes <OutDir>\MirageNet-<tag>.zip with:
-#   MirageNet.dll and KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config   the two files that go next to the game exe
+#   MirageNet.dll, BouncyCastle.Cryptography.dll and                       the three files that go next to the
+#   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config                     game exe
+#   THIRD-PARTY-NOTICES.txt                                                BouncyCastle's MIT licence notice
 #   INSTALL.txt, VERSION.txt, SHA256SUMS.txt                               manual install notes, tag, file hashes
-#   install.cmd, uninstall.cmd, scripts\                                   the installer, which uses the two files
+#   install.cmd, uninstall.cmd, scripts\                                   the installer, which uses the files
 #                                                                          as they are when there are no sources
 #   scripts/install.sh, uninstall.sh, common.sh                            the experimental Linux and Steam Deck
 #                                                                          installer (LF line endings; ZIP keeps no
@@ -19,6 +22,13 @@ if ($Tag -notmatch '^v[0-9A-Za-z][0-9A-Za-z.+-]*$') { throw "Unexpected tag '$Ta
 
 $dll = Join-Path (Join-Path $repo 'bin') 'MirageNet.dll'
 if (-not (Test-Path -LiteralPath $dll)) { throw 'bin\MirageNet.dll not found; run scripts\build.ps1 first.' }
+$bcFile = $script:BouncyCastleFile
+$bc = Join-Path (Join-Path $repo 'bin') $bcFile
+if (-not (Test-Path -LiteralPath $bc)) { throw "bin\$bcFile not found; run scripts\build.ps1 first (it fetches and checks it)." }
+$bcHave = (Get-FileHash -LiteralPath $bc -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($bcHave -ne $script:BouncyCastleSha256) {
+    throw "bin\$bcFile is not the pinned file (SHA-256 $bcHave, expected $($script:BouncyCastleSha256)); run scripts\build.ps1 again."
+}
 $name = "MirageNet-$Tag"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
@@ -28,6 +38,7 @@ if (Test-Path -LiteralPath $zip) { throw "$zip already exists." }
 # Package path -> source file. INSTALL.txt is written with Windows line endings for Notepad.
 $files = [ordered]@{
     'MirageNet.dll' = $dll
+    $bcFile = $bc
     $configName = (Join-Path (Join-Path $repo 'loader') $configName)
     'install.cmd' = (Join-Path $repo 'install.cmd')
     'uninstall.cmd' = (Join-Path $repo 'uninstall.cmd')
@@ -38,6 +49,7 @@ $files = [ordered]@{
 $texts = [ordered]@{
     'INSTALL.txt' = ([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'INSTALL.txt')).Replace("`r", '').Replace("`n", "`r`n"))
     'VERSION.txt' = "$($Tag.Substring(1))`r`n"
+    'THIRD-PARTY-NOTICES.txt' = ([System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt')).Replace("`r", '').Replace("`n", "`r`n").Replace('@BOUNCYCASTLE_SHA256@', $script:BouncyCastleSha256))
 }
 # The Linux scripts keep LF line endings, whatever the checkout did (bash fails on a CR at the end of a line).
 foreach ($sh in @('common.sh', 'install.sh', 'uninstall.sh')) {

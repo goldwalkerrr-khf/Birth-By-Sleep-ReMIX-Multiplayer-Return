@@ -16,7 +16,7 @@ MirageNet therefore receives everything every player sends.
 |---|---|---|
 | Your player name (at most 32 characters) and character | When you join, and in the player list the host sends to everyone | `[General] PlayerName`; when empty, your Steam name (if Steam is running) or `Player` |
 | The MirageNet protocol version, a fingerprint of your game exe and the MirageNet build id | When you join | So the host can refuse different builds |
-| The session password | When you join a LAN or direct-IP session | Sent as typed, unencrypted (see below). Never sent over Steam |
+| Proof that you know the session password | When you join a LAN or direct-IP session with one | The password itself is never sent: the join proves it (SRP-6a). Not used over Steam |
 | Your ready flag and ping | In the player list | |
 | Where you are: world, room, character, position and facing | About 15 times a second while in a session | |
 | The game's own network buffers for your player | About 30 times a second, only while you are in the online Mirage Arena lobby (automatic while connected, or *Go online without a session*) or in a match together | What the PSP game exchanged: character, position, movement, equipment and the nickname the game keeps there; in a match also the game's match data (the command decks you play with, scores and ready flags) |
@@ -55,8 +55,18 @@ session" or "In a Mirage Arena session", which Steam can show to your friends; l
 
 * **LAN and direct IP (UDP):** MirageNet talks to the other PC directly, so the host sees each guest's IP address and
   each guest sees the host's. Guests don't talk to each other, so they don't see each other's addresses. Over the
-  internet that is your public IP address. This traffic, including the session password and chat, is **not
-  encrypted**: anyone on the network path can read it. Use a password you use nowhere else.
+  internet that is your public IP address. This traffic is **encrypted** (AES-256-GCM), and the session password
+  never goes on the wire ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)). How much that protects depends on the
+  password:
+  * **With a session password** ("encrypted, password-verified" in the Mirage Link window): only players who know
+    the password can join, read or change the traffic.
+  * **Without one** ("encrypted, not verified (no password)"): a passive listener can't read the traffic, but nothing
+    proves who is on the other end, so someone on the network path could sit in the middle and read or change
+    everything, chat included. Set a password when you play over a network you don't control.
+
+  What stays visible on the network: the IP addresses and ports, the size and timing of the traffic, and LAN
+  discovery replies (session name, host name, player counts, mode and build id), which are not encrypted. Discovery
+  never carries the password, anything derived from it, or whether the session has one.
 * **Steam:** MirageNet sends through Steam networking (`ISteamNetworkingMessages`) and addresses other players by
   Steam account, not by IP address. MirageNet never sends your IP address itself. Steam carries and encrypts the
   traffic and normally relays it through Valve's network, so other players don't see your IP address. Whether Steam
@@ -74,8 +84,8 @@ session" or "In a Mirage Arena session", which Steam can show to your friends; l
 
 Everything is in the `MirageNet` folder next to the game exe (`<game>\MirageNet\`). Nothing is uploaded.
 
-* **`MirageNet.ini`**, your settings: your player name, character and the session password, **in plain text**.
-  Don't share this file.
+* **`MirageNet.ini`**, your settings: your player name, character and the session password, **in plain text**:
+  the encryption covers the network, not this file. Don't share it, and use a password you use nowhere else.
 * **`logs\MirageNet.log`** (and `MirageNet.prev.log`, the run before; `MirageNet.instance2.log` for the test copy):
   what MirageNet did, at most 64 MB per run. Logs are meant to be shareable in bug reports, so:
   * player names, session and lobby names, chat, Steam IDs, Steam names and Steam lobby IDs are kept out. Lines

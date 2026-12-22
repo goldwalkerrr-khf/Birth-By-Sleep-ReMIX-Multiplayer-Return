@@ -17,6 +17,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Mod.cs` | `Loader` (the `AppDomainManager` the runtime loads) and `Mod`: version, build id, `DefaultSettings`, `SettingsVersion` and `DefaultChanges`, `Mod.Start`, safe mode (`SafeModeReason`), `SaveSetting` |
 | `loader/KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` | Tells the game's .NET runtime to load `MirageNet.Loader` from `MirageNet.dll` |
 | `src/Core/` | Game-independent plumbing |
+| `src/Core/Dependencies.cs` | The one third-party library, BouncyCastle.Cryptography (MIT): its version and SHA-256 pins (read by `scripts/build.ps1`, part of the build id), the exact-name `AssemblyResolve` fallback (`InstallResolver`, `Resolve`) and the runtime check `CheckBouncyCastle` |
 | `src/Core/Log.cs` | Size-capped file logger; `Log.Redact` masks public IPv4 addresses |
 | `src/Core/Settings.cs` | INI settings, keys `Section.Key`: `Load` adds keys new in a release and moves changed defaults (`DefaultChange`, `settings_version`); `Save` and the debounced `SaveSoon` rewrite only changed lines |
 | `src/Core/GameBuild.cs` | Checks the exe's PE timestamp, image size and code signatures; `Fingerprint` for the handshake |
@@ -42,7 +43,10 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/Session.cs` | Transport-independent session: handshake, slots, roster, chat, state and event relay, heartbeats |
 | `src/Net/SessionCompat.cs` | `WhyNotJoinable`: the join check for listed sessions |
 | `src/Net/Transport.cs` | `ITransport`, `Delivery` and `Channels` |
-| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket |
+| `src/Net/UdpCrypto.cs` | The LAN and direct-IP cryptography ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)): `HostHandshake` and `GuestHandshake` (SRP-6a with a password, X25519 without), the HKDF key schedule bound to the transcript, `SecureChannel` (AES-256-GCM records, packet numbers, key epochs) and `ReplayWindow`, SRP with 256-bit private values; every primitive is BouncyCastle's |
+| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket: the stateless cookie round trip and the encrypted handshake (HELLO, COOKIE, HELLO with the cookie, CHALLENGE, PROOF, ACCEPT), records sealed with `UdpCrypto.SecureChannel`, handshake limits, the reply budgets, the refusal to older builds |
+| `src/Net/RateLimit.cs` | Token buckets for work a host does for others (handshakes, discovery replies, refusals): one for all sources and one per source address |
+| `src/Net/HandshakeQueue.cs` | Fair turns for new handshakes: cookie-valid HELLOs wait one per address, and each serving round takes never-served addresses first, then the one served longest ago (bounded tables) |
 | `src/Net/SteamTransport.cs` | `SteamTransport`, `SteamLobby` (with `ISteamLobbyApi` for tests) and `LobbyInfo` |
 | `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
 | `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
@@ -50,18 +54,19 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/MatchWire.cs` | The arena-match session events (recruit, join, accept, ready, start, ...) |
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
-| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input) |
+| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`, `Hardening2Tests.cs` and `Hardening3Tests.cs`: one regression test per finding of the three protocol reviews, attacks over raw sockets) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
 | `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |
 | `tools/test-install.sh` | The same for the Linux scripts (fake `HOME` and Steam roots), plus install records shared with the PowerShell scripts |
-| `tools/test-release.ps1` | Test for the version check and the stable release ZIP, on temporary copies |
-| `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` goes into the ZIP |
+| `tools/test-release.ps1` | Test for the version check and the stable release ZIP (with BouncyCastle and its notice), on temporary copies |
+| `tools/test-build-deps.ps1` | Test for the BouncyCastle fetch in `build.ps1 -DepsOnly`: offline use of `deps\`, a failed download, wrong package or DLL hashes (no network) |
+| `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` and `THIRD-PARTY-NOTICES.txt` (BouncyCastle's licence, with the pinned hash filled in) go into the ZIP |
 | `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
 | `tools/re/check-game.py` | Read-only check of an exe against the supported build parsed from `Addresses.cs` (`--deep`: the code bytes the mod checks); tests in `test_check_game.py`, which also compare the installer constants with `Addresses.cs` |
 | `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README) |
-| `scripts/build.ps1` | Builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
-| `scripts/common.ps1` | Shared installer helpers, the supported-build constants, Steam library discovery (`Get-SteamLibraryPaths`, `Get-GameCandidates`) and the guided mode (`Invoke-Guided`) |
+| `scripts/build.ps1` | Fetches BouncyCastle into `deps\` (ignored) and checks the package and DLL SHA-256 pins from `src/Core/Dependencies.cs`, copies the DLL to `bin\`, then builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
+| `scripts/common.ps1` | Shared installer helpers, the supported-build constants, the BouncyCastle DLL pin, Steam library discovery (`Get-SteamLibraryPaths`, `Get-GameCandidates`) and the guided mode (`Invoke-Guided`) |
 | `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder; with no options in an interactive console, the guided mode (see diagram e) |
 | `scripts/common.sh` | Bash versions of the `common.ps1` helpers: the same constants, backup-name rule, `install.json` reader and writer helpers, discovery and guided mode |
 | `scripts/install.sh`, `uninstall.sh` | Experimental Linux and Steam Deck installer and uninstaller (bash and coreutils; never builds), same checks and record as the PowerShell scripts |
@@ -119,7 +124,7 @@ sequenceDiagram
     participant Game as FrameHook and LobbyNet
     participant Net as NetService
     participant UI as LinkWindow
-    CLR->>Mod: Loader.InitializeNewDomain calls Mod.Start
+    CLR->>Mod: Loader.InitializeNewDomain: Dependencies.InstallResolver, then Mod.Start
     Note over Mod: returns unless the process is the game exe
     Mod->>Mod: create the MirageNet folder, Sandbox.Detect
     Mod->>Log: Log.Init
@@ -131,6 +136,7 @@ sequenceDiagram
         Note over Mod: log one line and return, no hooks, network or window
     end
     Mod->>Mod: ApplySettings
+    Mod->>Mod: Dependencies.CheckBouncyCastle, logs OK or why LAN and direct IP are off
     opt test instance
         Mod->>Mod: Sandbox.Install, exit the game if it fails, Steam off
     end
@@ -157,10 +163,10 @@ sequenceDiagram
     participant G as Guest
     participant H as Host
     participant O as Other guest
-    Note over G,H: UDP only: the transport refuses connections past MaxPlayers - 1 + 4
-    G->>H: HELLO protocol, game fingerprint, build id, name, character, password
+    Note over G,H: UDP only: the transport refuses connections past MaxPlayers - 1 + 4, and its encrypted handshake proves the password (with the lockout) first
+    G->>H: HELLO protocol, game fingerprint, build id, name, character
     Note over H: a guest that sends no HELLO is dropped after HandshakeTimeoutMs, UDP only
-    Note over H: checks protocol, fingerprint, build id, password with lockout, free slot
+    Note over H: checks protocol, fingerprint, build id, free slot
     alt accepted
         H->>G: WELCOME slot, max players, session name, version, mode
         Note over G: closes if max players is not 2 to 6 or the slot is not 1 to max - 1
@@ -184,9 +190,16 @@ sequenceDiagram
 Details worth knowing (`Session.HandleHello`, `HandleAsHost`, `HandleAsGuest`):
 
 - The HELLO checks run in this order: a repeated HELLO from a joined connection gets its WELCOME again; then
-  `ProtocolVersion`, `GameBuild.Fingerprint`, the build id (`Mod.BuildId`), the password, and a free slot.
-- The password is for LAN and direct IP only (`SessionPassword` is empty over Steam). `PasswordAttemptLimit` wrong
-  passwords from one address within `PasswordLockoutMs` lock that address out for `PasswordLockoutMs`.
+  `ProtocolVersion`, `GameBuild.Fingerprint`, the build id (`Mod.BuildId`), and a free slot.
+- The password is for LAN and direct IP only, and the session no longer checks it: `CreateHost` gives the transport
+  the password (`SetHostPassword`, which keeps only an SRP salt and verifier) and two hooks, `AdmissionCheck` (the
+  lockout, asked at HELLO and again at PROOF) and `WrongPassword` (counts a wrong proof); `CreateGuest` calls
+  `SetGuestPassword`. `PasswordAttemptLimit` wrong passwords from one address within `PasswordLockoutMs` lock that
+  address out for `PasswordLockoutMs`. Only `CountWrongPassword` adds to the table (`_attempts`, at most 4096
+  addresses, least recently failed out); `SweepLockouts` clears quiet entries from `Poll` every 10 s.
+- `NetService.HostLan` and `JoinUdp` refuse when `Dependencies.CheckBouncyCastle` failed (Steam is unaffected).
+- `Session.SecurityText` gives the UI the connection's protection ("encrypted, password-verified" or "encrypted, not
+  verified (no password)"; null over Steam); `NetService.FormatStatus` appends it to the window's session line.
 - Everything other than HELLO, PING and PONG is ignored from a connection that has not joined.
 - The guest also sends `UPDATE_SELF` (`MUpdateSelf`: character, ready), and the host sends `MODE` (`MMode`) from
   `Session.SetMode`. The host's own `Session.Leave` sends LEAVE to everyone, which closes each guest's session.
@@ -217,7 +230,12 @@ flowchart TD
 ```
 
 - Channels (`Channels` in `Transport.cs`): `Control` 0 (reliable), `State` 1 (unreliable), `Events` 2 (reliable).
-- `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes,
+- `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes. Connections
+  use version 2: a cookie round trip and a four-message handshake (`UdpCrypto`, see
+  [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)), then every datagram is a record sealed by the connection's
+  `SecureChannel` (24 bytes of overhead; `TestDropFilter` sees the plaintext, `TestWireTap` the sealed bytes).
+  Connectionless datagrams (LAN discovery) and the refusal to older builds stay version 1. The rest of this paragraph
+  is inside the records:
   reliable messages up to 1 MB split into 1100-byte fragments, unreliable payloads up to `MaxUnreliablePayload`.
   Reliable channels use a 512-sequence window. An ACK (`UdpTransport.Ack`) carries the next expected sequence number,
   a 32-bit mask and, when the receiver holds more, a bitmap of up to 60 bytes for the rest of the window; builds
@@ -242,10 +260,10 @@ flowchart TD
     ish["scripts/install.sh, Linux and Steam Deck, experimental"] --> lfind["same checks; never builds: the ZIP's files or bin/"]
     lfind --> backup
     find --> srcq{"src folder present?"}
-    srcq -- "yes" --> build["scripts/build.ps1"]
+    srcq -- "yes" --> build["scripts/build.ps1: fetch BouncyCastle by hash, compile"]
     srcq -- "no, release ZIP" --> backup
     build --> backup["back up a config that is not MirageNet's"]
-    backup --> copy["copy MirageNet.dll and the exe.config"]
+    backup --> copy["check the BouncyCastle pin, copy MirageNet.dll, BouncyCastle.Cryptography.dll and the exe.config"]
     copy --> rec["write MirageNet/install.json with SHA-256"]
     ucmd["uninstall.cmd"] --> ups["scripts/uninstall.ps1"]
     rec -. "read by" .-> ups
@@ -267,7 +285,8 @@ flowchart TD
 - `install.ps1` refuses an unsupported exe unless `-Force` (the mod then stays passive), and `-WhatIf` lists the
   changes without making them. The build check uses `Get-ExeBuild` and the constants in `scripts/common.ps1`.
 - `uninstall.ps1` removes `MirageNet.dll` only when its SHA-256 matches `install.json` (or, without a record, when it
-  is an assembly named MirageNet) and the config only when it names `MirageNet.Loader`. It keeps the `MirageNet`
+  is an assembly named MirageNet), `BouncyCastle.Cryptography.dll` only when its SHA-256 matches `install.json` (or,
+  without a record, the pin), and the config only when it names `MirageNet.Loader`. It keeps the `MirageNet`
   folder (settings, logs, research dumps) unless `-Purge`.
 - Double-clicked (no options, an interactive console), `install.cmd` and `uninstall.cmd` run the guided mode: a menu
   (install, uninstall, check only), the game found through the Steam registry key and every library in
@@ -276,7 +295,8 @@ flowchart TD
 - `scripts/install.sh` and `uninstall.sh` (experimental) do the same on Linux and the Steam Deck. They search the native
   and Flatpak Steam roots, never build, and write and read the same `install.json`, so either platform's uninstaller
   can undo the other's install.
-- The release ZIP (`tools/release/make-package.ps1`) holds the DLL, the config, `install.cmd`, `uninstall.cmd`,
+- The release ZIP (`tools/release/make-package.ps1`) holds the DLL, the pinned `BouncyCastle.Cryptography.dll` with
+  `THIRD-PARTY-NOTICES.txt`, the config, `install.cmd`, `uninstall.cmd`,
   `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, the Linux `scripts/common.sh`, `install.sh` and
   `uninstall.sh` (LF line endings), `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`, sorted
   and all dated with the tag commit's time. The build job has a read-only token; only the `draft-release` job, which
@@ -296,6 +316,7 @@ flowchart TD
 | Support a new game build | The procedure is in [GAME-UPDATES.md](GAME-UPDATES.md); `tools/re/check-game.py --deep` gives the new exe's facts. `Addresses.PeTimeDateStamp`, `PeSizeOfImage`, `Signatures` and every RVA in `Addresses.cs` and `NetLib.cs`, plus the RVAs written inline in `LobbyNet.cs`, `NetPlayers.cs`, `PlayerSync.cs` and `NetLib.InstallLobbyRepairs`. Then `$script:SupportedTimeDateStamp`, `SupportedSizeOfImage` and `SupportedBuildText` in `scripts/common.ps1` and the `SUPPORTED_...` values in `scripts/common.sh` (`tools/test-install.ps1`, `test-install.sh` and `tools/re/test_check_game.py` check they match `Addresses.cs`), the build text in `tools/release/make-package.ps1` and `INSTALL.txt`, and the docs that name the build. |
 | Add a test | A static method in a `tests/*.cs` class (each has its own `Check`), registered with `Add("description", ...)` in `NetTests.Main`, the only entry point (a filter argument runs a subset; see [TESTING.md](TESTING.md)). Code that reads network bytes also gets cases in `tests/FuzzTests.cs`. `scripts/build.ps1` compiles every file in `tests/`. Network tests run over loopback UDP. |
 | Change install or uninstall | `scripts/install.ps1`, `uninstall.ps1`, helpers in `common.ps1`; cover it in `tools/test-install.ps1`. Make the same change in `scripts/install.sh`, `uninstall.sh` and `common.sh` and cover it in `tools/test-install.sh`; keep `install.json` readable by both. |
+| Update BouncyCastle | The three constants in `src/Core/Dependencies.cs` (package version, package SHA-256, DLL SHA-256; check the package against nuget.org's signed hash), `$script:BouncyCastleSha256` in `scripts/common.ps1` and `BOUNCYCASTLE_SHA256` in `scripts/common.sh` (`tools/test-install.ps1` and `test-install.sh` check they match), the assembly version in `Dependencies.BouncyCastleAssembly` if it changed, the copyright year in `NOTICE.md` and `tools/release/THIRD-PARTY-NOTICES.txt`, and a CHANGELOG line (the build id changes). |
 | Change the release | `tools/release/make-package.ps1`, `check-version.ps1`, `INSTALL.txt`, `.github/workflows/release.yml` and `.github/release.yml`; cover it in `tools/test-release.ps1`, and update [RELEASING.md](RELEASING.md). |
 | Make a release | A `CHANGELOG.md` line under `[Unreleased]` with each change players notice; to release, follow [RELEASING.md](RELEASING.md). |
 | Add a message players see | The message, then its cause and fix in [TROUBLESHOOTING.md](TROUBLESHOOTING.md); if it changes what is sent, stored or logged, [PRIVACY.md](PRIVACY.md) too. |

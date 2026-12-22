@@ -34,7 +34,7 @@ settings_version=2   ; the settings layout the file was last updated for; Mirage
 [Network]
 LanPort=47821        ; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet)
 MaxPlayers=3         ; most players when hosting, 2-6 (Arena / Command Board used 3 on PSP, Versus / Rumble Racing 6)
-Password=            ; optional password for LAN / direct-IP sessions (not used for Steam lobbies)
+Password=            ; optional password for LAN / direct-IP sessions (not used for Steam lobbies); stored here in plain text
 Steam=true           ; use Steam lobbies and Steam networking for online play
 SteamCallbacks=true  ; receive Steam invites while the game is running
 

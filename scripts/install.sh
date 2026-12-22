@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Installs MirageNet into the KINGDOM HEARTS HD 1.5+2.5 ReMIX folder on Linux or a Steam Deck (the game runs through
 # Proton). EXPERIMENTAL: the Linux counterpart of install.cmd, with the same checks and the same install record.
-# Adds two files next to the game exe, plus a MirageNet folder for settings, logs and the install record:
+# Adds three files next to the game exe, plus a MirageNet folder for settings, logs and the install record:
 #   MirageNet.dll
+#   BouncyCastle.Cryptography.dll   (the encryption library, MIT; checked against its pinned SHA-256)
 #   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config
 #   MirageNet/install.json   (what was installed, with SHA-256 hashes, and any config backup)
 # A config that belongs to something else is backed up first; uninstall.sh (or uninstall.cmd) restores it.
@@ -12,8 +13,8 @@
 #   bash scripts/install.sh --what-if           list every change without making any
 #   bash scripts/install.sh --force             install even if the exe isn't the supported Steam build
 #   bash scripts/install.sh --steam-root <dir>  look for the game in that Steam folder only (MIRAGENET_STEAM_ROOT too)
-# It never builds: it installs the files of an unzipped release ZIP (MirageNet.dll and the config next to the scripts
-# folder), or a repository checkout's already built bin/MirageNet.dll.
+# It never builds: it installs the files of an unzipped release ZIP (the three files next to the scripts folder), or a
+# repository checkout's already built bin/ (MirageNet.dll and BouncyCastle.Cryptography.dll).
 set -euo pipefail
 export LC_ALL=C
 
@@ -55,6 +56,7 @@ VERSION=''
 if [[ -f $ROOT/MirageNet.dll && -f $ROOT/$CONFIG_NAME ]]; then
     FROM='release package'
     DLL_SRC="$ROOT/MirageNet.dll"
+    BC_SRC="$ROOT/$BC_DLL_NAME"
     CONFIG_SRC="$ROOT/$CONFIG_NAME"
     if [[ -f $ROOT/VERSION.txt ]]; then
         IFS= read -r VERSION < "$ROOT/VERSION.txt" || true
@@ -64,6 +66,7 @@ if [[ -f $ROOT/MirageNet.dll && -f $ROOT/$CONFIG_NAME ]]; then
 elif [[ -f $ROOT/bin/MirageNet.dll && -f $ROOT/loader/$CONFIG_NAME ]]; then
     FROM='sources'
     DLL_SRC="$ROOT/bin/MirageNet.dll"
+    BC_SRC="$ROOT/bin/$BC_DLL_NAME"
     CONFIG_SRC="$ROOT/loader/$CONFIG_NAME"
     mod=''
     if [[ -f $ROOT/src/Mod.cs ]]; then mod=$(< "$ROOT/src/Mod.cs"); fi
@@ -72,6 +75,10 @@ elif [[ -f $ROOT/bin/MirageNet.dll && -f $ROOT/loader/$CONFIG_NAME ]]; then
 else
     die "Found neither a release package (MirageNet.dll and $CONFIG_NAME next to the scripts folder) nor a built bin/MirageNet.dll in $ROOT. install.sh never builds: download a release ZIP and unzip it."
 fi
+# The encryption library must be the pinned file; checked before anything in the game folder is touched.
+[[ -f $BC_SRC ]] || die "$BC_DLL_NAME is missing next to MirageNet.dll ($BC_SRC). Unzip the whole release ZIP (or run scripts/build.ps1 for a checkout). Nothing was changed."
+bc_have=$(sha256_of "$BC_SRC")
+[[ $bc_have == "$BOUNCYCASTLE_SHA256" ]] || die "$BC_SRC is not the pinned $BC_DLL_NAME (SHA-256 $bc_have, expected $BOUNCYCASTLE_SHA256). Nothing was changed."
 
 # The game folder and its exe.
 find_game_dir "$GAME_DIR_ARG" "$ROOT"
@@ -98,6 +105,33 @@ MANIFEST="$DATA_DIR/install.json"
 # A config backup recorded by an earlier install stays recorded, so a reinstall doesn't lose track of it.
 BACKUP=''
 read_manifest "$MANIFEST"
+
+# An existing BouncyCastle.Cryptography.dll is MirageNet's own, and replaced like MirageNet.dll (so a release with a
+# new pin updates it), only when the file itself shows it: the install record lists it as MirageNet's (not
+# pre-existing) with the same SHA-256, or MirageNet was here before (a record or MirageNet.dll) and the file is one of
+# MirageNet's published pins (a hand install). A file recorded as pre-existing, or the exact current pin with no
+# MirageNet here, belongs to someone else (another mod) and is kept as it is and recorded as pre-existing, so
+# uninstall leaves it. Any other file stops the install before anything is changed: it is never overwritten or moved.
+# Same rule as install.ps1.
+BC_TARGET="$GAME_DIR/$BC_DLL_NAME"
+BC_PRE=0
+if [[ -e $BC_TARGET ]]; then
+    bc_there=$(sha256_of "$BC_TARGET")
+    bc_mirage_here=0
+    if ((MANIFEST_OK)) || [[ -e $GAME_DIR/MirageNet.dll ]]; then bc_mirage_here=1; fi
+    if ((MANIFEST_OK)) && ((MANIFEST_BC_PRE)); then
+        [[ $bc_there == "$BOUNCYCASTLE_SHA256" ]] || die "$BC_TARGET belongs to another mod (it was there before MirageNet) and has changed (SHA-256 $bc_there, expected $BOUNCYCASTLE_SHA256). Nothing was changed; move it away (or remove that mod) and install again."
+        BC_PRE=1
+    elif ((MANIFEST_OK)) && [[ -n $MANIFEST_BC_SHA && $bc_there == "$MANIFEST_BC_SHA" ]]; then
+        : # MirageNet's own, as recorded
+    elif ((bc_mirage_here)) && is_published_bc_pin "$bc_there"; then
+        : # MirageNet's own, installed by hand or recorded before the record listed it
+    elif ((!bc_mirage_here)) && [[ $bc_there == "$BOUNCYCASTLE_SHA256" ]]; then
+        BC_PRE=1
+    else
+        die "$BC_TARGET is already there and is not one MirageNet installed (SHA-256 $bc_there; this MirageNet needs $BOUNCYCASTLE_SHA256). It may belong to another mod. Nothing was changed; move it away (or remove that mod) and install again."
+    fi
+fi
 if ((MANIFEST_OK)) && valid_backup_name "$MANIFEST_BACKUP" && [[ -e $GAME_DIR/$MANIFEST_BACKUP ]]; then BACKUP=$MANIFEST_BACKUP; fi
 if [[ -f $CONFIG ]] && ! is_mirage_config "$CONFIG"; then
     if [[ -n $BACKUP ]]; then warn "An earlier config backup stays on disk but is no longer recorded: $BACKUP"; fi
@@ -113,9 +147,13 @@ if [[ ! -d $DATA_DIR ]]; then
     step 'create the folder MirageNet/ (settings, logs, install record)'
     if ((!WHAT_IF)); then mkdir -- "$DATA_DIR"; fi
 fi
-for pair in "$DLL_SRC|MirageNet.dll" "$CONFIG_SRC|$CONFIG_NAME"; do
+for pair in "$DLL_SRC|MirageNet.dll" "$BC_SRC|$BC_DLL_NAME" "$CONFIG_SRC|$CONFIG_NAME"; do
     src=${pair%|*}
     name=${pair##*|}
+    if ((BC_PRE)) && [[ $name == "$BC_DLL_NAME" ]]; then
+        step "keep the existing $BC_DLL_NAME (the pinned file, there before MirageNet; uninstall leaves it)"
+        continue
+    fi
     verb=add
     if [[ -e $GAME_DIR/$name ]]; then verb=replace; fi
     step "$verb $name"
@@ -150,6 +188,11 @@ tmp="$MANIFEST.miragenet-tmp"
     printf '  "gameExe": %s,\n' "$exe_json"
     printf '  "files": [\n'
     printf '    {\n      "path": "MirageNet.dll",\n      "sha256": "%s"\n    },\n' "$(sha256_of "$GAME_DIR/MirageNet.dll")"
+    if ((BC_PRE)); then
+        printf '    {\n      "path": "%s",\n      "sha256": "%s",\n      "preExisting": true\n    },\n' "$BC_DLL_NAME" "$(sha256_of "$BC_TARGET")"
+    else
+        printf '    {\n      "path": "%s",\n      "sha256": "%s"\n    },\n' "$BC_DLL_NAME" "$(sha256_of "$BC_TARGET")"
+    fi
     printf '    {\n      "path": %s,\n      "sha256": "%s"\n    }\n' "$(json_str "$CONFIG_NAME")" "$(sha256_of "$CONFIG")"
     printf '  ],\n'
     printf '  "configBackup": %s\n' "$(json_str "$BACKUP")"

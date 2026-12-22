@@ -38,6 +38,51 @@ internal static class NetTests
         Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Add("Session: wrong password and full session are rejected", SessionRejects);
         Add("Session: a different MirageNet build is rejected", SessionBuildMismatch);
+        Add("UDP security: every connection datagram is encrypted; no payload, name or password on the wire", UdpEncryptedOnTheWire);
+        Add("UDP security: a wrong password is refused at once, before the session sees the guest", UdpWrongPasswordAtOnce);
+        Add("UDP security: replayed and changed records are dropped by the record layer", UdpReplayAndTamper);
+        Add("UDP security: an old (unencrypted) build gets a clean different-build refusal", UdpOldBuildRefused);
+        Add("UDP security: a no-password session is encrypted but shown as not verified", UdpNoPasswordNotVerified);
+        Add("UDP security: a guest with a password refuses a host without one; a guest without one is told it is needed", UdpPasswordModeMismatch);
+        Add("UDP security: a first datagram too short to rule out amplification gets no answer", UdpShortHelloIgnored);
+        Add("Hardening: HELLOs and admission checks create no lockout entries", HardeningTests.LockoutTableNotGrownByHellos);
+        Add("Hardening: the lockout table stays bounded, with linear work, under 20000 wrong passwords", HardeningTests.LockoutTableBounded);
+        Add("Hardening: no System.Random behind connection ids, nonces or handshakes", HardeningTests.NoSystemRandomInHandshake);
+        Add("Hardening: an off-path attacker can't predict a connection id and lock a player out", HardeningTests.OffPathLockout);
+        Add("Hardening: a HELLO without a cookie gets a smaller COOKIE reply and leaves no state", HardeningTests.CookieReplySmallAndStateless);
+        Add("Hardening: a cookie works only for its address, port and nonce, and expires", HardeningTests.CookieBinding);
+        Add("Hardening: spoofed HELLOs and unfinished handshakes don't fill the connection cap", HardeningTests.SpoofedHellosDontFillCap);
+        Add("Hardening: spoofed HELLOs from a player's own address don't keep it from joining", HardeningTests.SpoofedHellosDontBlockVictim);
+        Add("Hardening: spoofed HELLOs start no handshake work on a live host", HardeningTests.SpoofedHellosDontStallHost);
+        Add("Hardening: old-build refusals stay within the reply budget", HardeningTests.OldBuildRefusalsBudgeted);
+        Add("Hardening: a transport that is not hosting sends no old-build refusal", HardeningTests.OldBuildRefusalOnlyWhileHosting);
+        Add("Hardening: LAN discovery replies stay within the reply budget", HardeningTests.DiscoveryRepliesBudgeted);
+        Add("Hardening: without a matching BouncyCastle, LAN and direct-IP play are refused", HardeningTests.BouncyCastleMismatchRefusesUdp);
+        Add("Hardening: exactly five wrong passwords per window, even with handshakes held open", HardeningTests.LockoutExactlyFive);
+        Add("Hardening: a REFUSE reason is capped and loses control characters", HardeningTests.RefuseReasonSanitised);
+        Add("Hardening: the record limit per direction is conservative", HardeningTests.RecordLimitConservative);
+        Add("Hardening 2: a cookie key rotation during a slow join still lets the right password in", Hardening2Tests.CookieRotationPassword);
+        Add("Hardening 2: a cookie key rotation during a slow join still connects without a password", Hardening2Tests.CookieRotationNoPassword);
+        Add("Hardening 2: a HELLO changed on the path (crand, padding, connection id) fails the handshake", Hardening2Tests.HelloFieldsStayInTranscript);
+        Add("Hardening 2: a guest keeps its first cookie until it may have expired", Hardening2Tests.GuestKeepsFirstCookie);
+        Add("Hardening 2: malformed proofs count toward the password lockout", Hardening2Tests.MalformedProofsCounted);
+        Add("Hardening 2: one address gets at most its own handshake rate", Hardening2Tests.OneAddressHandshakeRate);
+        Add("Hardening 2: unfinished handshakes from 8 addresses stay within their rates; a guest still joins", Hardening2Tests.PendingChurnBounded);
+        Add("Hardening 2: SRP private values are 256 bits (prints the handshake cost)", Hardening2Tests.SrpExponentsAre256Bits);
+        Add("Hardening 2: junk and one flooding source don't drain the LAN discovery replies", Hardening2Tests.JunkDoesNotDrainDiscovery);
+        Add("Hardening 2: old-build refusals have their own budget, taken only by a valid CONNECT", Hardening2Tests.RefusalBudgetSeparate);
+        Add("Hardening 2: the lockout table is swept on schedule and stays bounded (scripted clock)", Hardening2Tests.LockoutSweptOnSchedule);
+        Add("Hardening 2: no System.Random in the sources except the test loss filter", Hardening2Tests.NoSystemRandomInSources);
+        Add("Hardening 2: key epochs replace the record limit (50 and 100 records per key)", Hardening2Tests.KeyEpochsLowLimit);
+        Add("Hardening 2: a connection runs through dozens of key epochs without a drop", Hardening2Tests.KeyEpochsEndToEnd);
+        Add("Hardening 3: a guest joins within 1 s while 16 addresses flood cookie-valid HELLOs", Hardening3Tests.FairHandshakes16);
+        Add("Hardening 3: a guest joins within 1 s while 32 addresses flood cookie-valid HELLOs", Hardening3Tests.FairHandshakes32);
+        Add("Hardening 3: a guest joins within 9 s while 64 addresses, half of them not yet served, flood cookie-valid HELLOs", Hardening3Tests.FairHandshakes64);
+        Add("Hardening 3: a guest keeps trying for 15 s and says the host may be busy", Hardening3Tests.GuestTimeoutText);
+        Add("Hardening 3: the fair-turn table orders turns and stays bounded", Hardening3Tests.HandshakeQueueBounded);
+        Add("Hardening 3: two back-to-back scans are answered while a 2/s spoofer uses the same address", Hardening3Tests.ScanSurvivesSpoofer);
+        Add("Hardening 3: a closed connection's keys are zeroed and its channel refuses to seal", Hardening3Tests.ChannelWipedOnClose);
+        Add("Hardening 3: only the 256-bit SRP classes are constructed", Hardening3Tests.OnlyShortExponentSrp);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
@@ -92,11 +137,28 @@ internal static class NetTests
         Add("Settings: version compare", SettingsTests.VersionCompare);
         Add("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
         Add("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
+        Add("Dependencies: BouncyCastle is the pinned file, next to MirageNet.dll", DependencyTests.BouncyCastleIsPinnedAndNextToMirageNet);
+        Add("Dependencies: the resolver answers only BouncyCastle's exact name", DependencyTests.ResolverAnswersOnlyTheExactName);
+        Add("Dependencies: the runtime hash check refuses other bytes", DependencyTests.HashCheckRefusesOtherBytes);
         Add("Fuzz: WireReader with random and truncated input", FuzzTests.WireReaderFuzz);
         Add("Fuzz: SlotCodec.TryDecode with random and corrupted input", FuzzTests.SlotCodecFuzz);
         Add("Fuzz: session host handlers through the transport", FuzzTests.SessionHostFuzz);
         Add("Fuzz: session guest handlers through the transport", FuzzTests.SessionGuestFuzz);
         Add("Fuzz: UDP ACK decoder (round trips, random and damaged input)", FuzzTests.AckFuzz);
+        Add("Fuzz: UdpCrypto challenge decoder (both modes)", FuzzTests.ChallengeFuzz);
+        Add("Fuzz: UdpCrypto proof decoder (both modes)", FuzzTests.ProofFuzz);
+        Add("Fuzz: UdpCrypto host proof and record decoders", FuzzTests.RecordFuzz);
+        Add("UdpCrypto: RFC 5054 SRP-6a vectors and the 2048-bit group", UdpCryptoTests.SrpRfc5054Vectors);
+        Add("UdpCrypto: RFC 5869 HKDF-SHA256 vectors", UdpCryptoTests.HkdfRfc5869Vectors);
+        Add("UdpCrypto: RFC 7748 X25519 vector", UdpCryptoTests.X25519Rfc7748Vector);
+        Add("UdpCrypto: AES-256-GCM known answers", UdpCryptoTests.AesGcmKnownAnswers);
+        Add("UdpCrypto: password handshake (right, wrong, missing, downgrade)", UdpCryptoTests.PasswordHandshake);
+        Add("UdpCrypto: no-password handshake is encrypted, not verified", UdpCryptoTests.NoPasswordHandshake);
+        Add("UdpCrypto: proofs and keys are bound to the transcript", UdpCryptoTests.TranscriptBinding);
+        Add("UdpCrypto: replayed, reflected and changed records are dropped", UdpCryptoTests.RecordTamperAndReplay);
+        Add("UdpCrypto: record nonces, packet numbers and the key epoch at the limit", UdpCryptoTests.RecordNonces);
+        Add("UdpCrypto: replay window rules", UdpCryptoTests.ReplayWindowRules);
+        Add("UdpCrypto: constant-time compare, OS random, transcript framing", UdpCryptoTests.Helpers);
 
         bool list = false;
         string filter = null;
@@ -162,6 +224,7 @@ internal static class NetTests
             UdpTransport.TestDropSeed = null;
             UdpTransport.TestClock = null;
             UdpTransport.TestDropFilter = null;
+            UdpTransport.TestWireTap = null;
             Session.SilenceTimeoutMs = 12000;
             Session.HeartbeatIntervalMs = 1000;
         }
@@ -755,11 +818,11 @@ internal static class NetTests
             Conn = Transport.Connect(new IPEndPoint(IPAddress.Loopback, port));
         }
 
-        public void Hello(string password)
+        public void Hello(string buildId)
         {
             var w = new WireWriter(256);
-            w.U8(1).U16(Session.ProtocolVersion).U32(MirageNet.Core.GameBuild.Fingerprint).Str(MirageNet.Mod.BuildId)
-             .Str("Raw").U8(0).Str(password);
+            w.U8(1).U16(Session.ProtocolVersion).U32(MirageNet.Core.GameBuild.Fingerprint).Str(buildId)
+             .Str("Raw").U8(0);
             Transport.Send(Conn, Channels.Control, Delivery.Reliable, w.Buffer, 0, w.Length);
         }
 
@@ -775,13 +838,13 @@ internal static class NetTests
     private static void SessionRejectDisconnects()
     {
         int port = FreshPort();
-        Peer host = MakeHost(port, "Host", 3, "secret");
+        Peer host = MakeHost(port, "Host", 3, "");
         var raw = new RawClient(port);
         PumpUntil(() => raw.Connected, 5000, host.Poll, raw.Poll);
-        raw.Hello("guess1");
+        raw.Hello("0.0.0+other");
         PumpUntil(() => raw.Rejected, 5000, host.Poll, raw.Poll);
-        // A modified client ignores the reject and retries on the same connection with another guess.
-        raw.Hello("secret");
+        // A modified client ignores the reject and retries on the same connection with the right build.
+        raw.Hello(MirageNet.Mod.BuildId);
         PumpUntil(() => raw.DisconnectReason != null, 5000, host.Poll, raw.Poll);
         PumpFor(200, host.Poll, raw.Poll);
         Check(CountMembers(host.Session) == 1, "the rejected connection joined with a retried HELLO");
@@ -1014,11 +1077,14 @@ internal static class NetTests
         uint connId = (uint)conn.GetType().GetField("ConnId", pub).GetValue(conn);
         var remote = (IPEndPoint)conn.GetType().GetField("Remote", pub).GetValue(conn);
         var seqs = (ushort[])conn.GetType().GetField("UnreliableSendSeq", pub).GetValue(conn);
+        var secure = (SecureChannel)conn.GetType().GetField("Channel", pub).GetValue(conn);
         ushort seq = ++seqs[channel];
+        var h = new WireWriter(8);
+        h.U8((byte)'M').U8((byte)'N').U8(UdpTransport.ProtocolVersion).U8(3).U32(connId);
         var w = new WireWriter(msg.Length + 16);
-        w.U8((byte)'M').U8((byte)'N').U8(UdpTransport.ProtocolVersion).U8(3).U32(connId);
         w.U8(channel).U8(0).U16(seq).Raw(msg, 0, msg.Length);
-        socket.SendTo(w.Buffer, 0, w.Length, System.Net.Sockets.SocketFlags.None, remote);
+        byte[] rec = secure.Seal(h.ToArray(), w.Buffer, 0, w.Length);
+        socket.SendTo(rec, 0, rec.Length, System.Net.Sockets.SocketFlags.None, remote);
     }
 
     private static void SessionOversizedState()
@@ -1136,6 +1202,7 @@ internal static class NetTests
         const string hostName = "Zephyrine", guestName1 = "Quillonbe", guestName2 = "Marrowind", intruderName = "Oxtavarne";
         const string sessionName = "Velvetcairn Arena", chatWord = "xylofrondic", guestChatWord = "brambleqvist";
         const ulong steamId = 76561198099887766UL, steamLobby = 109775241234567890UL;
+        const string password = "Quorvasphinx7", wrongPassword = "Trellismoor4";
         var lines = new List<string>();
         Action<string> capture = line => { lock (lines) lines.Add(line); };
         bool verbose = MirageNet.Core.Log.Verbose;
@@ -1147,17 +1214,17 @@ internal static class NetTests
             var hostTransport = new UdpTransport(port) { AcceptIncoming = true };
             var host = new Peer
             {
-                Session = Session.CreateHost(hostTransport, new LocalPlayerInfo { Name = hostName, Character = 2, Password = "pw" }, sessionName, 3),
+                Session = Session.CreateHost(hostTransport, new LocalPlayerInfo { Name = hostName, Character = 2, Password = password }, sessionName, 3),
             };
             host.Attach();
-            Peer g1 = MakeGuest(port, guestName1, "pw");
-            Peer g2 = MakeGuest(port, guestName2, "pw");
+            Peer g1 = MakeGuest(port, guestName1, password);
+            Peer g2 = MakeGuest(port, guestName2, password);
             Action[] all = { host.Poll, g1.Poll, g2.Poll };
             PumpUntil(() => g1.Session.State == SessionState.Joined && g2.Session.State == SessionState.Joined &&
                             CountMembers(g1.Session) == 3 && CountMembers(g2.Session) == 3, 5000, all);
 
-            // A rejected join with its own name (wrong password) goes through the reject path.
-            Peer intruder = MakeGuest(port, intruderName, "wrong");
+            // A refused join with its own name (wrong password) goes through the transport's refusal path.
+            Peer intruder = MakeGuest(port, intruderName, wrongPassword);
             PumpUntil(() => intruder.ClosedReason != null, 5000, host.Poll, intruder.Poll);
 
             host.Session.SendChat("host says " + chatWord);
@@ -1201,18 +1268,250 @@ internal static class NetTests
         {
             hostName, guestName1, guestName2, intruderName, "Velvetcairn", chatWord, guestChatWord,
             steamId.ToString(), steamId.ToString("x"), steamLobby.ToString(), steamLobby.ToString("x"),
+            password, wrongPassword,
         };
         string allText = string.Join("\n", lines.ToArray());
-        Check(allText.Contains("joined") && allText.Contains("left") && allText.Contains("Rejecting") && allText.Contains("malformed"),
+        Check(allText.Contains("joined") && allText.Contains("left") && allText.Contains("wrong session password") && allText.Contains("malformed"),
               "the log capture missed the session's lines (" + lines.Count + " captured)");
+        // No key, proof, salt or public value either: nothing logged looks like 16 or more bytes of hex.
+        var longHex = new System.Text.RegularExpressions.Regex("[0-9A-Fa-f]{32,}");
         foreach (string line in lines)
         {
+            if (longHex.IsMatch(line)) throw new Exception("log line contains a long hex value: " + line);
             foreach (string secret in secrets)
             {
                 if (line.IndexOf(secret, StringComparison.OrdinalIgnoreCase) >= 0)
                     throw new Exception("log line contains \"" + secret + "\": " + line);
             }
         }
+    }
+
+    // ------------------------------------------------------------------ UDP security (docs/PROTOCOL-SECURITY.md)
+
+    private static bool Contains(byte[] hay, int len, byte[] needle)
+    {
+        for (int i = 0; i + needle.Length <= len; i++)
+        {
+            int k = 0;
+            while (k < needle.Length && hay[i + k] == needle[k]) k++;
+            if (k == needle.Length) return true;
+        }
+        return false;
+    }
+
+    private static void UdpEncryptedOnTheWire()
+    {
+        const string password = "Sk\u00e4ldgrimor 42", marker = "plainmarker-velkorn", name = "Zelbarqua";
+        var sent = new List<byte[]>();
+        UdpTransport.TestWireTap = (buf, len) => { var c = new byte[len]; Buffer.BlockCopy(buf, 0, c, 0, len); lock (sent) sent.Add(c); };
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, password);
+        Peer g = MakeGuest(port, name, password);
+        Action[] all = { host.Poll, g.Poll };
+        PumpUntil(() => g.Session.State == SessionState.Joined && CountMembers(host.Session) == 2, 5000, all);
+        g.Session.SendChat("chat " + marker);
+        g.Session.BroadcastState(Encoding.UTF8.GetBytes("state " + marker));
+        g.Session.SendEvent(Session.ToAll, Encoding.UTF8.GetBytes("event " + marker));
+        PumpUntil(() => host.Chat.Contains(name + ":chat " + marker) && host.Events.Contains(g.Session.LocalSlot + ":event " + marker), 3000, all);
+        Check(g.Session.SecurityText.Contains("password-verified") && host.Session.SecurityText.Contains("password-verified"),
+              "security text: " + g.Session.SecurityText + " / " + host.Session.SecurityText);
+        host.Session.Leave("done");
+        PumpFor(100, g.Poll);
+        byte[][] needles =
+        {
+            Encoding.UTF8.GetBytes(marker), Encoding.UTF8.GetBytes(name), Encoding.UTF8.GetBytes(password),
+            Encoding.Unicode.GetBytes(password), Encoding.UTF8.GetBytes(MirageNet.Mod.BuildId),
+        };
+        int records = 0;
+        lock (sent)
+        {
+            Check(sent.Count > 10, "only " + sent.Count + " datagrams seen");
+            foreach (byte[] d in sent)
+            {
+                Check(d.Length >= 8 && d[0] == 'M' && d[1] == 'N' && d[2] == UdpTransport.ProtocolVersion, "a datagram without the v2 header");
+                foreach (byte[] n in needles) Check(!Contains(d, d.Length, n), "plaintext on the wire: \"" + Encoding.UTF8.GetString(n) + "\" in type " + d[3]);
+                if (d[3] >= 3 && d[3] <= 7) { records++; Check(d.Length >= 8 + UdpCrypto.RecordOverhead, "a record without packet number and tag"); }
+            }
+        }
+        Check(records > 5, "only " + records + " records");
+    }
+
+    private static void UdpWrongPasswordAtOnce()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "secret");
+        var sw = Stopwatch.StartNew();
+        Peer wrong = MakeGuest(port, "Guess", "nope");
+        PumpUntil(() => wrong.ClosedReason != null, 5000, host.Poll, wrong.Poll);
+        Check(sw.ElapsedMilliseconds < 2500, "the refusal took " + sw.ElapsedMilliseconds + " ms");
+        Check(wrong.ClosedReason.Contains("wrong session password"), "reason was: " + wrong.ClosedReason);
+        Check(HeartbeatEntries(host.Session) == 0, "the session saw the refused connection");
+        Check(CountMembers(host.Session) == 1, "the guest got a slot");
+        host.Session.Leave("done");
+    }
+
+    private static void UdpReplayAndTamper()
+    {
+        byte[] victim = Encoding.ASCII.GetBytes("victim-datagram");
+        bool dropVictim = true, captureNext = false;
+        byte[] captured = null;
+        UdpTransport.TestDropFilter = (buf, len) =>
+        {
+            if (!dropVictim || !Contains(buf, len, victim)) return false;
+            dropVictim = false;
+            captureNext = true;
+            return true;
+        };
+        UdpTransport.TestWireTap = (buf, len) =>
+        {
+            if (!captureNext) return;
+            captureNext = false;
+            captured = new byte[len];
+            Buffer.BlockCopy(buf, 0, captured, 0, len);
+        };
+        int port = FreshPort();
+        var host = new UdpTransport(port) { AcceptIncoming = true };
+        var guest = new UdpTransport(0);
+        try
+        {
+            int hostConn = -1, guestConn = -1, delivered = 0;
+            host.Connected += c => hostConn = c;
+            guest.Connected += c => guestConn = c;
+            host.Received += (c, ch, data, off, len) => { if (Contains(Sub(data, off, len), len, victim)) delivered++; };
+            guest.Connect(new IPEndPoint(IPAddress.Loopback, port));
+            PumpUntil(() => hostConn >= 0 && guestConn >= 0, 5000, host.Poll, guest.Poll);
+            guest.Send(guestConn, Channels.State, Delivery.Unreliable, victim, 0, victim.Length);
+            PumpFor(50, host.Poll, guest.Poll);
+            Check(captured != null && delivered == 0, "the victim datagram was not intercepted");
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var socket = (System.Net.Sockets.Socket)typeof(UdpTransport).GetField("_socket", flags).GetValue(guest);
+            var to = new IPEndPoint(IPAddress.Loopback, port);
+            int rejected0 = host.RejectedRecords;
+            for (int i = 8; i < captured.Length; i += 7)
+            {
+                byte[] t = (byte[])captured.Clone();
+                t[i] ^= 0x20;
+                socket.SendTo(t, to);
+            }
+            PumpFor(100, host.Poll, guest.Poll);
+            Check(delivered == 0, "a changed record was delivered");
+            Check(host.RejectedRecords > rejected0, "the record layer did not count the changed records");
+            socket.SendTo(captured, to);
+            PumpUntil(() => delivered == 1, 2000, host.Poll, guest.Poll);
+            int rejected1 = host.RejectedRecords;
+            socket.SendTo(captured, to);
+            socket.SendTo(captured, to);
+            PumpFor(100, host.Poll, guest.Poll);
+            Check(delivered == 1, "a replayed record was delivered again");
+            Check(host.RejectedRecords == rejected1 + 2, "the replays were not dropped by the record layer (" + (host.RejectedRecords - rejected1) + ")");
+            byte[] after = Encoding.ASCII.GetBytes("still alive");
+            int alive = 0;
+            host.Received += (c, ch, data, off, len) => { if (len == after.Length) alive++; };
+            guest.Send(guestConn, Channels.Control, Delivery.Reliable, after, 0, after.Length);
+            PumpUntil(() => alive == 1, 2000, host.Poll, guest.Poll);
+        }
+        finally
+        {
+            host.Dispose();
+            guest.Dispose();
+        }
+    }
+
+    private static byte[] Sub(byte[] b, int off, int len)
+    {
+        var r = new byte[len];
+        Buffer.BlockCopy(b, off, r, 0, len);
+        return r;
+    }
+
+    private static void UdpOldBuildRefused()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "");
+        using (var old = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp))
+        {
+            old.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            old.Blocking = false;
+            // An unencrypted build's CONNECT: header with version 1, type 1, connection id 0, then its nonce.
+            var w = new WireWriter(16);
+            w.U8((byte)'M').U8((byte)'N').U8(1).U8(1).U32(0).U32(0x1234abcd);
+            old.SendTo(w.Buffer, 0, w.Length, System.Net.Sockets.SocketFlags.None, new IPEndPoint(IPAddress.Loopback, port));
+            var buf = new byte[2048];
+            int n = 0;
+            PumpUntil(() =>
+            {
+                if (old.Available <= 0) return false;
+                EndPoint from = new IPEndPoint(IPAddress.Any, 0);
+                n = old.ReceiveFrom(buf, ref from);
+                return true;
+            }, 3000, host.Poll);
+            var r = new WireReader(buf, 0, n);
+            Check(r.U8() == 'M' && r.U8() == 'N' && r.U8() == 1 && r.U8() == 9, "not a version-1 REFUSE");
+            r.U32();
+            Check(r.U32() == 0x1234abcd, "the refusal does not answer the old build's nonce");
+            string reason = r.Str();
+            Check(reason.Contains("different MirageNet build"), "reason was: " + reason);
+            Check(CountMembers(host.Session) == 1 && HeartbeatEntries(host.Session) == 0, "the old build got further");
+        }
+        host.Session.Leave("done");
+    }
+
+    private static void UdpNoPasswordNotVerified()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "");
+        Peer g = MakeGuest(port, "Open", "");
+        PumpUntil(() => g.Session.State == SessionState.Joined && CountMembers(host.Session) == 2, 5000, host.Poll, g.Poll);
+        Check(g.Session.SecurityText.Contains("not verified"), "guest: " + g.Session.SecurityText);
+        Check(host.Session.SecurityText.Contains("not verified"), "host: " + host.Session.SecurityText);
+        string line = NetService.FormatStatus(true, false, "UDP", "Test Arena", 2, 3, g.Session.SecurityText);
+        Check(line.Contains("not verified") && line.Contains("Connected"), "status line: " + line);
+        string pwLine = NetService.FormatStatus(true, true, "UDP", "Test Arena", 2, 3, "encrypted, password-verified");
+        Check(pwLine.Contains("password-verified") && !pwLine.Contains("not verified"), "status line: " + pwLine);
+        host.Session.Leave("done");
+        PumpFor(100, g.Poll);
+    }
+
+    private static void UdpPasswordModeMismatch()
+    {
+        int port = FreshPort();
+        Peer open = MakeHost(port, "Host", 3, "");
+        Peer withPw = MakeGuest(port, "Careful", "secret");
+        PumpUntil(() => withPw.ClosedReason != null, 5000, open.Poll, withPw.Poll);
+        Check(withPw.ClosedReason.Contains("no password"), "reason was: " + withPw.ClosedReason);
+        Check(CountMembers(open.Session) == 1, "joined a host without a password");
+        open.Session.Leave("done");
+
+        int port2 = FreshPort();
+        Peer locked = MakeHost(port2, "Host", 3, "secret");
+        Peer none = MakeGuest(port2, "Forgot", "");
+        PumpUntil(() => none.ClosedReason != null, 5000, locked.Poll, none.Poll);
+        Check(none.ClosedReason.Contains("needs a password"), "reason was: " + none.ClosedReason);
+        locked.Session.Leave("done");
+    }
+
+    private static void UdpShortHelloIgnored()
+    {
+        int port = FreshPort();
+        Peer host = MakeHost(port, "Host", 3, "secret");
+        using (var s = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp))
+        {
+            s.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            var w = new WireWriter(64);
+            w.U8((byte)'M').U8((byte)'N').U8(UdpTransport.ProtocolVersion).U8(1).U32(0).U32(77).Raw(new byte[UdpCrypto.RandLen], 0, UdpCrypto.RandLen);
+            s.SendTo(w.Buffer, 0, w.Length, System.Net.Sockets.SocketFlags.None, new IPEndPoint(IPAddress.Loopback, port));
+            PumpFor(300, host.Poll);
+            Check(s.Available == 0, "a short first datagram got an answer");
+            // The same with the padding gets a challenge.
+            var p = new WireWriter(UdpTransport.MinHelloLength);
+            p.U8((byte)'M').U8((byte)'N').U8(UdpTransport.ProtocolVersion).U8(1).U32(0).U32(78).Raw(new byte[UdpTransport.MinHelloLength - 12], 0, UdpTransport.MinHelloLength - 12);
+            s.SendTo(p.Buffer, 0, p.Length, System.Net.Sockets.SocketFlags.None, new IPEndPoint(IPAddress.Loopback, port));
+            PumpUntil(() => s.Available > 0, 3000, host.Poll);
+            var buf = new byte[2048];
+            int n = s.Receive(buf);
+            Check(n <= UdpTransport.MinHelloLength, "the challenge (" + n + " bytes) is larger than the first datagram");
+        }
+        host.Session.Leave("done");
     }
 
     private static void Discovery()

@@ -9,7 +9,30 @@
 `tests/` is a standalone test program (`bin\MirageNet.Tests.exe`). It covers the wire format, reliable delivery under
 20% packet loss (including 200 KB fragmented messages), 3-player sessions with relay, rejections and timeouts, LAN
 discovery, player sync, rejoin and packed lobby buffers, the settings file (saving, kept comments, updates from
-older versions, safe mode), and the native hook and code-patch machinery executed for real. Add tests there for anything that can be tested without the game.
+older versions, safe mode), the native hook and code-patch machinery executed for real, and the third-party
+library (`DependencyTests`: `BouncyCastle.Cryptography.dll` is the pinned file next to `MirageNet.dll` and loads
+from there, the fallback resolver answers only its exact name and public key token, and the runtime hash check
+refuses other bytes), and the LAN and direct-IP cryptography (`UdpCryptoTests`: the published vectors for the
+BouncyCastle parts it uses (RFC 5054 SRP-6a, RFC 5869 HKDF-SHA256, RFC 7748 X25519, the GCM specification's AES-256
+cases); the password handshake with a right, wrong and missing password and the refused downgrade to a host without
+one; the no-password handshake marked "not verified"; proofs and keys bound to the transcript; replayed, reflected,
+changed and truncated records dropped; the nonce layout, packet numbers and the key epoch at the limit; the replay
+window against a model), and the same over real sockets (the "UDP security" tests: nothing readable or the password on
+the wire, a wrong password refused at once, changed and replayed records dropped, an older build refused cleanly, the
+"not verified" status of a no-password session, the downgrade refusal, no answer to an unpadded first datagram; the
+log test also checks for the password and long hex values), and the review findings (`HardeningTests`, one regression
+test each, listed in [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md#11-review-findings-and-fixes): the cookie round trip,
+spoofed HELLOs that must not fill the cap, block a player or start handshake work, the bounded lockout table counted
+in operations rather than time, unguessable ids, the reply budget, the refusal without BouncyCastle, exactly five
+checked passwords per window, cleaned refusal reasons) and of the second review (`Hardening2Tests`: a cookie key
+rotation during a slow join, every HELLO field but the cookie in the transcript, malformed proofs counted, per-address
+and global handshake rates and the 256-bit SRP private values (it prints the measured handshake cost), junk and one
+source unable to drain the reply budgets, the lockout table on a scripted clock, a source scan for `System.Random`,
+key epochs with a lowered limit) and of the third (`Hardening3Tests`: a guest joining while 16, 32 and 64 addresses flood
+cookie-valid HELLOs, the guest's timeout and its text, the fair-turn table's order and bounds, LAN scans under a slow
+spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes). Attacks that
+depend on timing run on a scripted clock (`UdpTransport.TestClock`,
+`Session.TestClock`) and are bounded by counts. Add tests there for anything that can be tested without the game.
 
 ### Running some of the tests
 
@@ -65,7 +88,11 @@ input:
 * `WireReader`: random read sequences over random byte arrays and cut-off valid messages;
 * `SlotCodec.TryDecode`: random bytes and damaged packed buffers (anything that decodes must also re-encode exactly);
 * the session's host and guest message handlers, fed through a fake transport's `Received` event, with random bytes,
-  random bytes after a real message type, and damaged valid messages, on random channels and connections.
+  random bytes after a real message type, and damaged valid messages, on random channels and connections;
+* the crypto decoders (fewer cases where a password handshake costs several 2048-bit-group exponentiations): the guest's
+  challenge decoder in both modes, the host's proof decoder (a damaged password proof of the right length must
+  count as a wrong password, never as a success), the host proof check and `SecureChannel.Open` (nothing damaged is
+  ever accepted, and the channel still works afterwards).
 
 Only the documented `WireException` may escape, and afterwards each session must still handle an ordinary chat
 message. A guest that the host rejects or closes, or that gets a WELCOME with an invalid slot, may close; the test
@@ -100,15 +127,24 @@ powershell -ExecutionPolicy Bypass -File tools\test-install.ps1
 exe that is only a synthetic PE header with the supported (or a wrong) timestamp and image size; no game file is
 used. It checks:
 
-* the installer's supported build equals `src/Game/Addresses.cs`;
-* the ZIP's contents and `SHA256SUMS.txt` (and that the Linux scripts in it keep LF line endings);
+* the installer's supported build equals `src/Game/Addresses.cs`, and its BouncyCastle pin equals
+  `src/Core/Dependencies.cs`;
+* the ZIP's contents (the three files, `THIRD-PARTY-NOTICES.txt` with BouncyCastle's licence) and `SHA256SUMS.txt`
+  (and that the Linux scripts in it keep LF line endings);
 * install from the ZIP and the install record (`MirageNet\install.json`: files and hashes, build id, version, time);
 * reinstall over itself, then an uninstall that leaves only the exe;
 * a foreign config backed up at install and restored by uninstall;
 * `-WhatIf` changes nothing, for install and uninstall;
 * a wrong exe build (or a file that isn't an exe, or a folder without the exe) refused, and `-Force`;
-* uninstall keeps a `MirageNet.dll` that doesn't match the record, and handles a manual install (no record) and
-  `-RestoreBackup`;
+* uninstall keeps a `MirageNet.dll` or a `BouncyCastle.Cryptography.dll` that doesn't match the record (or, for the
+  latter, that an older record doesn't list), and handles a manual install (no record: the pinned BouncyCastle file
+  is removed, any other kept) and `-RestoreBackup`;
+* a release package without the pinned `BouncyCastle.Cryptography.dll`, or with other bytes under that name, is
+  refused before anything in the game folder changes;
+* a `BouncyCastle.Cryptography.dll` already in the game folder is replaced only when it is provably MirageNet's (the
+  record's hash, or a published pin next to MirageNet), and stops the install with nothing changed otherwise: next
+  to `MirageNet.dll`, next to a record without it, and when the recorded file has changed; `common.ps1` and
+  `common.sh` list the same published pins;
 * settings and logs kept, and `-Purge`;
 * only backup names the installer makes (with an optional `-2` suffix) are accepted from an install record;
 * the Steam library list read from `libraryfolders.vdf` text (escapes, the old format), and the game found in every
@@ -131,14 +167,38 @@ powershell -ExecutionPolicy Bypass -File tools\test-release.ps1
 ```
 
 `tools/test-release.ps1` runs `tools/release/check-version.ps1` and `tools/release/make-package.ps1` against copies
-in a temporary folder (with a dummy DLL). It checks:
+in a temporary folder (with dummy DLLs, and the copied BouncyCastle pin pointed at the dummy). It checks:
 
 * the repository's own `Mod.Version` (`src/Mod.cs`) has a section in `CHANGELOG.md`;
 * a tag other than `v` + `Mod.Version` is refused, and so are a version without a `## [X.Y.Z]` section, an empty
   section and a missing `CHANGELOG.md`; a control case passes once the section is added;
 * `-NotesOut` writes exactly that version's section, which becomes the release notes;
 * the release ZIP is stable: two packs of the same files give the same bytes, with the entries sorted and all dated
-  `SOURCE_DATE_EPOCH` or, without it, the checked-out commit's time.
+  `SOURCE_DATE_EPOCH` or, without it, the checked-out commit's time;
+* the ZIP carries `BouncyCastle.Cryptography.dll` and `THIRD-PARTY-NOTICES.txt` (MIT text, CRLF), both listed in
+  `SHA256SUMS.txt`, and `INSTALL.txt` names the three files; `make-package.ps1` refuses a BouncyCastle DLL that isn't
+  the pinned one, or none, and writes no ZIP.
+
+## The dependency fetch test (no network or game needed)
+
+```powershell
+.\build.cmd                                                 # the first build downloads the package into deps\
+powershell -ExecutionPolicy Bypass -File tools\test-build-deps.ps1
+```
+
+`tools/test-build-deps.ps1` runs copies of `scripts\build.ps1 -DepsOnly` in a temporary folder with
+`MIRAGENET_DEPS_URL` pointing at a closed local port, so nothing is downloaded. It checks:
+
+* the pinned package already in `deps\` is used without a download (an offline build) and the pinned DLL lands in
+  `bin\`;
+* a failed download stops with "BouncyCastle download failed" and the URL, says how to build offline, and leaves no
+  package, partial file or DLL behind;
+* a planted package with the wrong SHA-256 stops with "BouncyCastle package hash mismatch" and is left as it was;
+* a pin that the DLL inside the package doesn't match stops with "BouncyCastle DLL hash mismatch" and copies
+  nothing; a pin that isn't a SHA-256 stops too;
+* `.gitignore` keeps `deps/`, `bin/`, `*.nupkg` and `*.dll` out of git.
+
+Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
@@ -154,7 +214,8 @@ one kind inside a new git work tree and one outside git. It checks:
 
 * a clean fixture with dotfiles (`.gitattributes`, `.editorconfig`) passes, in both kinds;
 * an e-mail address or a Windows profile path planted in a new file makes it fail, also when the file is a dotfile;
-* outside git, `bin/` is skipped and dotfiles are still checked.
+* a DLL or a `.nupkg` outside the ignored folders fails (third-party binaries are fetched, never committed);
+* outside git, `bin/` and `deps/` are skipped and dotfiles are still checked.
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
@@ -166,9 +227,11 @@ bash tools/test-install.sh
 
 `tools/test-install.sh` tests `scripts/install.sh` and `scripts/uninstall.sh` (experimental, for Linux and the Steam
 Deck) the same way, with bash and coreutils only. It needs no build: it makes its own package with a dummy
-`MirageNet.dll`, fake game folders with the dummy exe, and fake Steam roots, and runs every script with a fake `HOME`,
+`MirageNet.dll` and `BouncyCastle.Cryptography.dll` (its copies of `common.sh` and `common.ps1` pin the dummy's
+hash), fake game folders with the dummy exe, and fake Steam roots, and runs every script with a fake `HOME`,
 so the real `~/.steam` is never read. It checks the same cases as the PowerShell test (record, reinstall, backups and
-their names, `--what-if`, wrong builds and `--force`, kept files, no record and `--restore-backup`, `--purge`), plus:
+their names, `--what-if`, wrong builds and `--force`, kept files, a package without the pinned BouncyCastle DLL, no
+record and `--restore-backup`, `--purge`), plus:
 
 * the game found in the native and Flatpak Steam roots and every library in their `libraryfolders.vdf` (one of them
   named like an SD card, one missing), each once, and `--steam-root` / `MIRAGENET_STEAM_ROOT`;
@@ -200,7 +263,7 @@ installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. 
 `.github/workflows/build.yml` runs on every push and pull request. On windows-latest: `tools/check-repo.ps1` (no game
 files, no personal data), `tools/release/check-version.ps1` (`Mod.Version` needs a `CHANGELOG.md` section),
 `scripts\build.ps1 -Test`, `tools/test-install.ps1` (which there also covers the registry-free discovery, the guided
-mode and the no-prompt case under Windows PowerShell 5.1), `tools/test-release.ps1`, then
+mode and the no-prompt case under Windows PowerShell 5.1), `tools/test-build-deps.ps1`, `tools/test-release.ps1`, then
 `tools/test-check-repo.ps1`. On ubuntu-latest: `tools/test-install.sh`, `tools/check-repo.ps1` and
 `tools/test-check-repo.ps1` under PowerShell on Linux, the game check tool's test (`tools/re/test_check_game.py`),
 then `shellcheck` on the Linux scripts when the runner has it.

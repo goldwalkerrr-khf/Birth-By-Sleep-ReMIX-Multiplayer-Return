@@ -27,9 +27,10 @@ No Mirage Link window, and **Ctrl+F12** does nothing.
 
 | Log | Cause | Fix |
 |---|---|---|
-| No `MirageNet` folder or no log at all | MirageNet wasn't loaded: its two files aren't next to the exe, or the game was started from a different exe | Run `install.cmd` again, or check that `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` are next to the Birth by Sleep exe ([INSTALL.md](INSTALL.md)) |
+| No `MirageNet` folder or no log at all | MirageNet wasn't loaded: its files aren't next to the exe, or the game was started from a different exe | Run `install.cmd` again, or check that `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` are next to the Birth by Sleep exe ([INSTALL.md](INSTALL.md)) |
 | `...: safe mode (Shift held); nothing else runs (no hooks, network or window)` | Shift was held while the game started (also a stuck key, or a tool that holds Shift) | Start the game without holding Shift |
 | `...: turned off ([General] Enabled=false in MirageNet.ini); nothing else runs ...` | MirageNet is switched off in the settings | Set `Enabled=true` under `[General]` in `MirageNet\MirageNet.ini` |
+| `BouncyCastle check failed, so LAN and direct-IP play are off (Steam play still works): BouncyCastle.Cryptography.dll is missing ...` or `... is not the file this MirageNet build was made with ...` (and `LAN and direct-IP play are off: ...` in the window when you host or join) | `BouncyCastle.Cryptography.dll`, the encryption library, isn't next to `MirageNet.dll`, or it is a different file (another mod's version, a damaged copy). Without it MirageNet refuses LAN and direct-IP play | Run `install.cmd` again, or copy the DLL from the same release ZIP as `MirageNet.dll` ([INSTALL.md](INSTALL.md)). Steam play doesn't need it |
 | `MirageNet failed to start; the game will run without it` | An error while starting | Report it with the "Bug report" form and the log lines around it |
 | `Could not register the Mirage Link hotkey (another program uses it)` | Another program owns Ctrl+F12 (Ctrl+F11 for the test copy) | Close that program, or keep `[UI] ShowWindow=true` so the window opens at start |
 | `Mirage Link window crashed` | An error in the window | Report it with the log; the game itself keeps running |
@@ -83,10 +84,12 @@ game build. Please report it with the log.
 
 ### Direct IP
 
-* `no answer from host (check the address, port and firewall)` after 8 seconds: the address or port is wrong, the
-  host isn't hosting, or a firewall or router drops the packets. Over the internet the host must forward the UDP port
-  on the router to the hosting PC; Steam hosting needs no forwarding.
-* `host refused the connection: not hosting`: MirageNet runs at that address but isn't hosting.
+* `the host is busy or not answering (check the address, port and firewall)` after 15 seconds: the address or port
+  is wrong, the host isn't hosting, or a firewall or router drops the packets. Over the internet the host must forward
+  the UDP port on the router to the hosting PC; Steam hosting needs no forwarding. Less often the host is being
+  flooded with join attempts; try again later.
+* A MirageNet that runs at that address but isn't hosting doesn't answer either, so this also ends in `the host is
+  busy or not answering`. So does an older MirageNet build that is hosting (it ignores the new protocol).
 * `Could not resolve "...": ...` or `No IPv4 address for "..."`: the host name can't be found. MirageNet uses IPv4
   only; type the IPv4 address.
 
@@ -114,10 +117,14 @@ The window shows `Session ended: ...` with one of these:
 | `host rejected the connection: MirageNet protocol mismatch (host 3, you 2). ...` | Different MirageNet versions | Both install the same MirageNet version |
 | `host rejected the connection: different game build. ...` | Different game exes | Both need the supported game build |
 | `host rejected the connection: different MirageNet build (host ..., you ...). ...` | Different MirageNet code | Both install the same release, or build the same tag |
-| `host rejected the connection: wrong session password` | The password doesn't match the host's `[Network] Password` (LAN and direct IP only; Steam lobbies have none) | Ask the host for it and set it in your `MirageNet.ini`, then restart the game |
-| `host rejected the connection: too many wrong passwords from this address; try again later` | Five wrong passwords within a minute from your IP address lock it out for one minute after the fifth | Wait a minute, then join with the right password. Everyone behind the same router (or public IP address) shares this count |
+| `host refused the connection: wrong session password` | The password doesn't match the host's `[Network] Password` (LAN and direct IP only; Steam lobbies have none) | Ask the host for it and set it in your `MirageNet.ini`, then restart the game |
+| `this session needs a password: set [Network] Password in MirageNet.ini` | The host has a password and you have none | As above |
+| `the host has no password, but you set one ([Network] Password); refused, as this host can't prove who it is` | You set a password, the host has none. A host without a password can't prove who it is, so your MirageNet doesn't join it | If it is the right host, clear your `[Network] Password` (the session is then "not verified"), or ask the host to set the same password |
+| `the host could not prove the session password ...` or `host refused the connection: the handshake failed (damaged or changed on the way)` | The join was changed on the way, or someone on the network path tried to sit in the middle | Try again; if it repeats, use another network, or Steam |
+| `host refused the connection: different MirageNet build (the host's is newer and encrypted); install the same release` | Shown by an older MirageNet that joins a host with encryption | Both install the same release |
+| `host refused the connection: too many wrong passwords from this address; try again later` | Five wrong passwords within a minute from your IP address lock it out for one minute after the fifth | Wait a minute, then join with the right password. Everyone behind the same router (or public IP address) shares this count |
 | `host rejected the connection: the session is full (3 players)` | All of the host's player slots (`[Network] MaxPlayers`, 2-6) are taken | Wait for a free slot, or the host raises `MaxPlayers`, restarts the game and hosts again |
-| `host refused the connection: the host is full` | LAN and direct IP: the host accepts as many connections as it has guest slots, plus four, counting joined players, joins in progress and refused ones | Wait about 10 seconds and try again |
+| `host refused the connection: the host is full` | LAN and direct IP: the host accepts as many connections as it has guest slots, plus four, counting joined players and connections that finished the encrypted handshake but haven't joined yet (unfinished handshakes don't count) | Wait about 10 seconds and try again |
 | `the host did not answer` | No reply to the join within 20 seconds | See [Direct IP](#direct-ip) above |
 
 Over Steam the window shows `Steam: ...` instead:

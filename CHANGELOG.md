@@ -31,6 +31,24 @@ must update.
 - Different characters together: in the lobby MirageNet loads the model of another player's character (Ventus,
   Aqua or Terra) when they arrive, with the game's own loader (`[Arena] LoadOtherCharacters`). The arena loads every
   player's character by itself.
+- One third-party library, shipped unmodified next to `MirageNet.dll`: BouncyCastle.Cryptography 2.7.0 (MIT), for
+  the encryption of LAN and direct-IP connections. It is never committed: `build.cmd` downloads the NuGet
+  package into `deps\`, checks the package's and the DLL's SHA-256 against pins in `src/Core/Dependencies.cs`, and
+  stops with a named error on a failed download or any mismatch. A package placed in `deps\` by hand allows offline
+  builds. The pins are part of the build id.
+- The installers copy `BouncyCastle.Cryptography.dll` after checking its pinned SHA-256, record its hash in
+  `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file). A
+  `BouncyCastle.Cryptography.dll` already in a game folder without MirageNet (no `MirageNet.dll`, no install record)
+  belongs to someone else: a different file stops the install before any change, and the pinned file is kept,
+  recorded as there before MirageNet (also across reinstalls), and left by uninstall. It is MirageNet's own, and is
+  replaced (so a release with a new pin updates it), only if the install record lists it with the same SHA-256, or
+  if MirageNet is there (also a hand install) and the file is one of the BouncyCastle DLLs MirageNet releases have
+  shipped (a list in the scripts); any other file stops the install with nothing changed. The release ZIP
+  carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
+- At start, MirageNet checks that BouncyCastle loaded and is the pinned file; if not, it says so, and LAN and
+  direct-IP hosting and joining are refused while Steam play still works.
+- The Mirage Link window's session line shows how a LAN or direct-IP session is protected: "encrypted,
+  password-verified" or "encrypted, not verified (no password)".
 
 ### Changed
 
@@ -65,8 +83,48 @@ must update.
 
 ### Protocol
 
+- LAN and direct IP use UDP protocol version 2, and the session protocol is 4: every player must update. An older
+  build that tries to join a new host is refused with "different MirageNet build"; a new build that tries to join an
+  old host gets "the host is busy or not answering". LAN discovery still lists sessions of either version (greyed
+  out).
+- The session HELLO no longer carries the password; the transport handshake proves it before the session starts.
+- The handshake starts with a stateless cookie round trip (HELLO, COOKIE, HELLO with the cookie).
 - New reliable session events for arena matches (recruit, join, accept, deny, ready, leave, start, cancel). Every
   player must update; different builds are refused at the handshake anyway.
+
+### Security
+
+- Every LAN and direct-IP connection is encrypted and integrity-protected (AES-256-GCM records with replay
+  protection). With a session password, guest and host prove the password to each other with SRP-6a: the password
+  never goes on the wire and can't be tested offline from recorded traffic, and a wrong password is refused at
+  once. Without a password, an ephemeral X25519 exchange encrypts the traffic but can't tell who is on the other
+  end, so someone on the network path could sit in the middle; such sessions are shown as "not verified". There is
+  no unencrypted mode. Design, threat model and open risks: [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md).
+- A guest with a password refuses a host that has none. Wrong passwords still lock an address out: exactly five
+  checked per minute, now counted by the handshake, also for handshakes opened before the lock started. The lockout
+  table only grows on wrong passwords and is bounded.
+- Spoofed packets get no further than a small stateless reply: the host does no handshake work, keeps no state and
+  takes no connection slot until the sender returns a cookie that proves it receives at its address. Unfinished
+  handshakes don't count toward the connection limit. Connection ids and nonces come from the OS random generator.
+  A first datagram must be padded to 320 bytes, every handshake reply is smaller than what it answers, and the two
+  larger replies (to older builds, and to LAN discovery) each have a budget of 20 a second, and per source address
+  2 a second for refusals and 4 a second (8 at once, two LAN scans) for discovery, taken only by a valid request, so
+  the host can't be used to amplify traffic and junk can't silence it.
+- Handshake work is limited to 8 new handshakes a second, 0.5 a second per address (burst 4), served in fair turns:
+  an address that hasn't had a turn in the last minute goes first, so a flood from a few addresses can't keep a new
+  guest out. A guest keeps trying for 15 s and then says "the host is busy or not answering". In a password session
+  a malformed proof counts toward the lockout like a wrong one. SRP's private values are 256 bits (RFC 5054's
+  minimum), which makes a password handshake about five times cheaper for the host.
+- When a connection ends, its keys are zeroed and dropped (best effort: the library keeps its own copy until the
+  garbage collector reclaims it).
+- A slow join no longer fails with "wrong session password" when the host's cookie key changes during it: the
+  cookie is left out of the handshake transcript.
+- Long sessions never have to reconnect: each direction moves to a new key every 2^24 records. Reasons received from
+  the network are cut to 100 characters without control characters.
+- Three independent reviews of the protocol found the design sound and reported availability, packaging and test
+  issues, all fixed with regression tests; the list is in
+  [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md#11-review-findings-and-fixes).
+- `MirageNet.ini` still stores the password in plain text.
 
 ## [0.1.0]
 

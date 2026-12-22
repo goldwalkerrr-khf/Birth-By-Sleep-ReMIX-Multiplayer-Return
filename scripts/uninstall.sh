@@ -3,7 +3,7 @@
 # that install.sh or install.cmd writes. EXPERIMENTAL: the Linux counterpart of uninstall.cmd, with the same rules.
 #   bash scripts/uninstall.sh                     in a terminal, no arguments: the guided mode (a menu, the game found
 #                                                 through Steam, the plan, then y/N)
-#   bash scripts/uninstall.sh --game-dir <dir>    no questions: remove MirageNet's two files, put back a config backed
+#   bash scripts/uninstall.sh --game-dir <dir>    no questions: remove MirageNet's three files, put back a config backed
 #                                                 up at install time, and keep MirageNet/ (settings, logs, dumps)
 #   bash scripts/uninstall.sh --purge             also remove MirageNet/
 #   bash scripts/uninstall.sh --what-if           list every change without making any
@@ -51,6 +51,7 @@ KEPT=()
 act() { if ((WHAT_IF)); then echo "What if: $1"; fi; }
 
 DLL="$GAME_DIR/MirageNet.dll"
+BC_DLL="$GAME_DIR/$BC_DLL_NAME"
 CONFIG="$GAME_DIR/$CONFIG_NAME"
 DATA_DIR="$GAME_DIR/MirageNet"
 MANIFEST="$DATA_DIR/install.json"
@@ -76,6 +77,31 @@ if [[ -e $DLL ]]; then
     else
         warn "Keeping MirageNet.dll: $why. Delete it by hand if you are sure it is not needed."
         KEPT+=("MirageNet.dll ($why)")
+    fi
+fi
+
+# BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
+# install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
+# that did not install it, and an entry marked preExisting means the file was there before MirageNet: both stay.
+if [[ -e $BC_DLL ]]; then
+    mine=0
+    why=''
+    have=$(sha256_of "$BC_DLL")
+    if ((MANIFEST_OK)); then
+        if ((MANIFEST_BC_PRE)); then why='it was there before MirageNet was installed'
+        elif [[ -n $MANIFEST_BC_SHA && $MANIFEST_BC_SHA == "$have" ]]; then mine=1
+        elif [[ -n $MANIFEST_BC_SHA ]]; then why="it is not the $BC_DLL_NAME recorded at install (different SHA-256)"
+        else why='the install record does not list it'; fi
+    else
+        if [[ $have == "$BOUNCYCASTLE_SHA256" ]]; then mine=1; else why="it is not the $BC_DLL_NAME MirageNet ships (different SHA-256)"; fi
+    fi
+    if ((mine)); then
+        act "remove $BC_DLL_NAME"
+        if ((!WHAT_IF)); then rm -f -- "$BC_DLL"; fi
+        REMOVED+=("$BC_DLL_NAME")
+    else
+        warn "Keeping $BC_DLL_NAME: $why. Delete it by hand if you are sure it is not needed."
+        KEPT+=("$BC_DLL_NAME ($why)")
     fi
 fi
 

@@ -113,6 +113,8 @@ namespace MirageNet.Net
         public ulong SteamLobby;
         public bool Scanning;
         public bool SteamBusy;
+        /// <summary>How the session is protected (UDP), or null.</summary>
+        public string Security;
     }
 
     /// <summary>
@@ -296,9 +298,23 @@ namespace MirageNet.Net
 
         // ------------------------------------------------------------------ commands (network thread)
 
+        /// <summary>
+        /// LAN and direct IP are encrypted with BouncyCastle; without the pinned file they are refused (Steam play, which
+        /// Steam encrypts, still works). Returns false after telling the player.
+        /// </summary>
+        private static bool EncryptionAvailable()
+        {
+            string problem = Dependencies.CheckBouncyCastle();
+            if (problem == null) return true;
+            Ui("LAN and direct-IP play are off: " + problem + ". They need the encryption library; Steam play still works. " +
+               "Reinstall this MirageNet release to restore BouncyCastle.Cryptography.dll.");
+            return false;
+        }
+
         public static void HostLan(string sessionName)
         {
             LeaveSession("starting a new session");
+            if (!EncryptionAvailable()) return;
             try
             {
                 _udpHost = new UdpTransport(LanPort) { AcceptIncoming = true };
@@ -318,6 +334,7 @@ namespace MirageNet.Net
         public static void JoinUdp(string host, int port)
         {
             LeaveSession("joining another session");
+            if (!EncryptionAvailable()) return;
             IPAddress address;
             if (!IPAddress.TryParse(host, out address))
             {
@@ -351,7 +368,7 @@ namespace MirageNet.Net
                 Ui("LAN scan failed: " + ex.Message);
                 return;
             }
-            _scanNonce = (uint)Environment.TickCount;
+            _scanNonce = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0); // matches replies to this scan; not guessable
             ScanResults.Clear();
             _scanner.UnconnectedReceived += OnScanReply;
             byte[] query = LanDiscovery.Query(_scanNonce);
@@ -699,11 +716,24 @@ namespace MirageNet.Net
                 var members = new List<Member>();
                 foreach (Member m in s.Members) if (m != null) members.Add(m.Clone());
                 v.Members = members.ToArray();
-                v.Status = v.Joined
-                    ? (v.IsHost ? "Hosting" : "Connected") + " via " + v.TransportName + " — " + v.SessionName + " (" + members.Count + "/" + v.MaxPlayers + ")"
-                    : "Connecting via " + v.TransportName + "...";
+                v.Security = s.SecurityText;
+                v.Status = FormatStatus(v.Joined, v.IsHost, v.TransportName, v.SessionName, members.Count, v.MaxPlayers, v.Security);
             }
             View = v;
+        }
+
+        /// <summary>
+        /// The session line of the Mirage Link window. Over LAN and direct IP it ends with how the session is protected:
+        /// "encrypted, password-verified", or "encrypted, not verified (no password)" when anyone on the path could
+        /// sit in the middle.
+        /// </summary>
+        internal static string FormatStatus(bool joined, bool isHost, string transport, string sessionName, int count, int max, string security)
+        {
+            string line = joined
+                ? (isHost ? "Hosting" : "Connected") + " via " + transport + " \u2014 " + sessionName + " (" + count + "/" + max + ")"
+                : "Connecting via " + transport + "...";
+            if (!string.IsNullOrEmpty(security)) line += " \u2014 " + security;
+            return line;
         }
 
         /// <summary>
