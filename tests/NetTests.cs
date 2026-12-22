@@ -1272,13 +1272,27 @@ internal static class NetTests
         int relayed = 0;
         foreach (string s in g2.States) if (s.StartsWith(g1.Session.LocalSlot + ":a")) relayed++;
         Check(relayed >= statesSent * 0.6, "too few relayed state packets: " + relayed + " of " + statesSent);
-        int chats = 0;
-        foreach (string c in g2.Chat) if (c.StartsWith("A:msg")) chats++;
-        int sent = 0;
-        foreach (string c in host.Chat) if (c.StartsWith("A:msg")) sent++;
-        Check(chats == sent && sent > 0, "reliable chat lost under packet loss (" + chats + " of " + sent + ")");
+        // Reliable chat: every chat g1 sent reaches the host and, relayed, g2, each once and in the order sent.
+        int atHost = chatsAt(host), atG2 = chatsAt(g2);
+        Check(statesSent > 0 && atHost == statesSent, "reliable chat lost on the way to the host (" + atHost + " of " + statesSent + ")");
+        Check(atG2 == statesSent, "reliable chat lost on the way to g2 (" + atG2 + " of " + statesSent + ")");
+        CheckChatsInOrder(host, "the host");
+        CheckChatsInOrder(g2, "g2");
         host.Session.Leave("done");
         PumpFor(100, g1.Poll, g2.Poll);
+    }
+
+    /// <summary>The "A:msg&lt;n&gt;" chats a peer got carry n = 0, 2, 4, ... in order, with none missing or repeated.</summary>
+    private static void CheckChatsInOrder(Peer p, string who)
+    {
+        int expect = 0;
+        foreach (string c in p.Chat)
+        {
+            if (!c.StartsWith("A:msg")) continue;
+            int n = int.Parse(c.Substring(5));
+            Check(n == expect, who + " got chat #" + n + " where #" + expect + " was next");
+            expect += 2;
+        }
     }
 
     private static void LogRedaction()
