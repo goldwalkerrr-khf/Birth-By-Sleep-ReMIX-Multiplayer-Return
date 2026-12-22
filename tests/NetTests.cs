@@ -88,6 +88,7 @@ internal static class NetTests
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
         Add("UDP: connections that never send HELLO are dropped and free the cap", SessionHandshakeDeadline);
         Add("Session: a guest closes on a WELCOME with an invalid slot or player count", SessionWelcomeOutOfRange);
+        Add("Session: a guest takes events and state only once joined, and only from session slots", SessionGuestEventsAfterWelcome);
         Add("Session: vanished guest is dropped by heartbeat timeout", SessionTimeout);
         Add("Session: an oversized guest state is dropped and the host keeps relaying", SessionOversizedState);
         Add("Session: other players' names and chat arrive filtered; your own text is never changed", SessionWordFilter);
@@ -113,6 +114,13 @@ internal static class NetTests
         Add("Arena match: the match goes on through the map change and ends back in the lobby", MatchTests.MatchSurvivesTheMapChange);
         Add("Arena match: the input lock is released only when nothing else would", MatchTests.InputLockIsReleasedOnlyWhenNothingElseWould);
         Add("Lobby: another character waits for its model", MatchTests.OtherCharactersWaitForTheirModel);
+        Add("Arena match settings are checked against the values a recruiter can send", MatchChecksTests.SettingsAreThoseARecruiterSends);
+        Add("Arena match buffers: enemy counts and the host block's phase are in range", MatchChecksTests.MatchBuffersHaveValidEnemyCountsAndHostBlock);
+        Add("Arena match messages: longer than a Start is dropped, and each player's share of the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
+        Add("Arena match messages: only readable ones are queued, and each player keeps room in the queue", MatchChecksTests.MatchMessageQueueKeepsRoomForEachPlayer);
+        Add("Arena match: a joiner gives up when the recruiter goes quiet for over 10 s", MatchChecksTests.JoinerGivesUpWhenTheRecruiterGoesQuiet);
+        Add("Arena match banners: one of each kind per player every few seconds, counted once shown; a new recruitment waits 2 s after one ended", MatchChecksTests.BannersAndRecruitsArePaced);
+        Add("In-game windows: no format characters reach the game", MatchChecksTests.GameWindowTextHasNoFormatCharacters);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
         Add("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Add("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);
@@ -1047,6 +1055,57 @@ internal static class NetTests
         {
             foreach (string line in logged)
                 Check(!line.Contains("Ventus") && !line.Contains("Hidden Arena"), "a name reached the log: " + line);
+        }
+    }
+
+    private static void SessionGuestEventsAfterWelcome()
+    {
+        var t = new FakeTransport();
+        Session guest = Session.CreateGuest(t, new LocalPlayerInfo { Name = "Ventus", Character = 3 }, 1);
+        var events = new List<string>();
+        var states = new List<string>();
+        guest.EventReceived += (from, payload) => events.Add(from + ":" + payload.Length);
+        guest.StateReceived += (from, payload) => states.Add(from + ":" + payload.Length);
+        try
+        {
+            t.RaiseConnected(1);
+            Action<byte> sendEvent = from =>
+            {
+                var w = new WireWriter(16);
+                w.U8(30).U8(from).U8(Session.ToAll).U8(0x4D).U8(3);
+                t.Deliver(1, w);
+            };
+            Action<byte> sendState = from =>
+            {
+                var w = new WireWriter(16);
+                w.U8(20).U8(from).U8(Session.PresencePayloadType).U8(1).U8(2);
+                t.Deliver(1, w);
+            };
+            sendEvent(0);
+            sendState(0);
+            Check(events.Count == 0 && states.Count == 0, "taken before WELCOME: events " + string.Join(",", events.ToArray()) +
+                  ", states " + string.Join(",", states.ToArray()));
+
+            var welcome = new WireWriter(64);
+            welcome.U8(2).U8(1).U8(3).Str("Arena").Str("1.0.0").U8(0).Str("");
+            t.Deliver(1, welcome);
+            Check(guest.State == SessionState.Joined, "the WELCOME was not taken");
+            foreach (byte from in new byte[] { (byte)Session.MaxSlots, 200, 255 })
+            {
+                sendEvent(from);
+                sendState(from);
+            }
+            Check(events.Count == 0 && states.Count == 0, "taken from a slot outside the session: events " +
+                  string.Join(",", events.ToArray()) + ", states " + string.Join(",", states.ToArray()));
+            sendEvent(0);
+            sendState(2);
+            Check(events.Count == 1 && events[0] == "0:2", "the host's event after WELCOME was not delivered: " + string.Join(",", events.ToArray()));
+            Check(states.Count == 1 && states[0] == "2:3", "a member's state after WELCOME was not delivered: " + string.Join(",", states.ToArray()));
+            guest.Leave("done");
+        }
+        finally
+        {
+            t.Dispose();
         }
     }
 

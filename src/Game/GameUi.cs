@@ -180,7 +180,8 @@ namespace MirageNet.Game
 
         /// <summary>
         /// Text the game's renderer can draw: printable ASCII and line breaks, anything else replaced (other players'
-        /// names can contain any character), at most <see cref="MaxText"/> bytes.
+        /// names can contain any character), at most <see cref="MaxText"/> bytes. '%' becomes '?' as well, since
+        /// docs/RE-NOTES.md §13 shows the game's text setters taking a format argument.
         /// </summary>
         public static byte[] ToGameText(string text)
         {
@@ -190,6 +191,7 @@ namespace MirageNet.Game
             {
                 if (sb.Length >= MaxText) break;
                 if (c == '\n') sb.Append('\n');
+                else if (c == '%') sb.Append('?'); // no format characters (see above)
                 else if (c >= 0x20 && c < 0x7F) sb.Append(c);
                 else if (c == '\r' || c == '\t') sb.Append(' ');
                 else sb.Append('?');

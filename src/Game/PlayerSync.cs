@@ -119,6 +119,15 @@ namespace MirageNet.Game
             fixed (byte* p = buffer) return IsValidRemote(p);
         }
 
+        /// <summary>Enemy records in a channel-A buffer (+0x20C): at most 12 of 0x24 bytes from +0x210.</summary>
+        public const int MaxEnemyRecords = 12;
+
+        /// <summary>The host block (+0x44..+0x93) that a host's buffer refreshes in A[0]: its phase is at +0x44.</summary>
+        public const int HostPhase = 0x44;
+
+        /// <summary>The arena's phases: 1 handshake, 2 setup and sync, 3..5 in the arena room (docs/RE-NOTES.md §12).</summary>
+        public const int MaxHostPhase = 5;
+
         /// <summary>
         /// Channel A buffers of a network match carry the arena's own payload kind at +0x01 (written by
         /// sub_140355090): 4 while the players handshake in the lobby (+0xBA..+0x162 then hold the sender's command
@@ -128,10 +137,28 @@ namespace MirageNet.Game
         /// in <paramref name="buffer"/> before the full check. Anything else is not an arena match payload (an empty
         /// buffer before the sender's arena exists or after it left the match; 1/2, 6 and 7 belong to the race, the
         /// board and versus) and is not taken, so a player who left stops counting as present, as on PSP.
+        /// Both kinds need an enemy record count (+0x20C) of 0..<see cref="MaxEnemyRecords"/>, the rule the enemies'
+        /// reader follows. The keyblade id (+0x9C) and the deck bytes (+0xBA..+0x162) are not range-checked yet: the
+        /// sizes of the game's keyblade and command tables (the ones the match preload reads) are not known, so there is
+        /// no range to check them against. Open item: check them once those sizes are in docs/RE-NOTES.md.
         /// </summary>
         public static bool AcceptMatchBuffer(byte[] buffer)
         {
+            return AcceptMatchBuffer(buffer, false);
+        }
+
+        /// <summary>
+        /// <see cref="AcceptMatchBuffer(byte[])"/> for a buffer from the match's host (<paramref name="fromHost"/>), whose
+        /// host block is also copied into A[0]: its phase (+0x44) must be 0..<see cref="MaxHostPhase"/>. ASSUMPTION:
+        /// 0 is the value before the host's arena wrote its first phase. The notes don't give the offsets of the
+        /// sub-step and the host's settings inside the block, so those are not checked here.
+        /// </summary>
+        public static bool AcceptMatchBuffer(byte[] buffer, bool fromHost)
+        {
             if (buffer == null || buffer.Length < NetLib.SlotBytes) return false;
+            int enemies = BitConverter.ToInt32(buffer, 0x20C);
+            if (enemies < 0 || enemies > MaxEnemyRecords) return false;
+            if (fromHost && buffer[HostPhase] > MaxHostPhase) return false;
             if (buffer[0x01] == 4)
             {
                 byte number = buffer[0x9A], cls = buffer[0x9B];

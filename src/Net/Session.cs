@@ -706,7 +706,8 @@ namespace MirageNet.Net
                 {
                     byte from = r.U8();
                     byte[] payload = r.Rest();
-                    if (from < MaxSlots && Members[from] != null && IsPresence(payload))
+                    if (State != SessionState.Joined || from >= MaxSlots) break; // only once joined, only from session slots
+                    if (Members[from] != null && IsPresence(payload))
                     {
                         Members[from].LastState = payload;
                         Members[from].LastStateUtc = DateTime.UtcNow;
@@ -718,6 +719,7 @@ namespace MirageNet.Net
                 {
                     byte from = r.U8();
                     r.U8();
+                    if (State != SessionState.Joined || from >= MaxSlots) break; // only once joined, only from session slots
                     RaiseEvent(from, r.Rest());
                     break;
                 }
