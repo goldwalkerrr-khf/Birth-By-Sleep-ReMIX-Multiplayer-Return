@@ -18,6 +18,8 @@ must update.
   together; with nobody in the circle, or for other match types, it starts solo as before. See
   [docs/TESTING.md](docs/TESTING.md).
 - MirageNet's notices in the game's own windows (info banner and message box), for recruiting and joining.
+- Joining at the lobby terminal: while someone recruits, the terminal first asks whether to join (*No* opens it as
+  usual), like the PSP terminal's join choice.
 - `[Arena] AutoOnline` (on by default): while you are connected to other players, the Mirage Arena lobby goes online
   by itself when you enter it.
 - In network matches the prize manager's network sync is skipped: the PC port left it reading from address 0, which
@@ -34,6 +36,15 @@ must update.
 
 - The way to join a match could never be used: it waited for the lobby's menu to be idle at 0, but the online lobby
   idles at 6.
+- Joining at the centre circle failed for a player who went online without using the lobby's arrival pad: the
+  lobby had never looked up its hub (circle, terminal, transporter). MirageNet now does that when the lobby goes
+  online, and lights the circle with the reaction range the game uses.
+- A joined player was left out of the match unless they stood in the centre circle when the recruiter started (the
+  match then started solo). Everyone who joined now goes along; their game steps them into the circle.
+- Match data the arena needs was missing: like the PSP library, a joiner's own buffer now carries the host's block
+  (phase, timer, settings), and channel A starts empty when the match mode begins. Without it the setup step would
+  stall and the players would not appear to each other.
+- The other player's name in a match no longer falls back to a placeholder (the buffer's name flag is set).
 
 ### Protocol
 

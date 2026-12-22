@@ -254,14 +254,16 @@ players yet, so the first tests are about what happens, not about playing:
 2. **One player recruits:** at the lobby terminal, create an arena match as usual. The game's info banner says others
    can now join, and the centre circle lights up.
 3. **The other player joins in the game:** their info banner says who is recruiting, and their centre circle lights
-   up too. Walk into it and use the circle's command: the game asks *Join ...'s arena match?*; answer *Yes*. After a
-   moment you are in the match, standing in the circle (the recruiter's banner says so). Only one player should create
-   a match: two recruiters can't join each other.
-4. **The recruiter starts:** step into the circle and answer *Yes* to the start question.
+   up too. Either walk into the circle and use its command, or use the terminal: the game asks whether to join;
+   answer *Yes* (at the terminal, *No* opens the terminal as usual). The recruiter's banner says who joined. Only one
+   player should create a match: two recruiters can't join each other.
+4. **The recruiter starts:** step into the circle and answer *Yes* to the start question. Everyone who joined goes
+   along, standing in the circle or not.
 5. Both games should then run the match start together and move to the arena.
 
-If nobody has joined and stepped into the circle when the recruiter confirms, or the match is not an arena match, it
-starts solo (that part worked in the 2026-12-22 test). Mirage Link's *Mirage Arena* box shows the same steps in
+Use the same character on both sides for now: the arena stops a match when the other player's character model isn't
+loaded (the log says so). If nobody has joined when the recruiter confirms, or the match is not an arena match, it
+starts solo (that part worked in the 2026-12-22 tests). Mirage Link's *Mirage Arena* box shows the same steps in
 words and still has a *Join* button as a fallback. To call a match off, use the terminal as usual.
 
 Please send both logs (the lines start with `MatchNet:` and `GameUi:`) and a clip from each side, and say how far it

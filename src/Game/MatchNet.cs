@@ -63,6 +63,15 @@ namespace MirageNet.Game
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ScriptMessageFn(long id, IntPtr text, byte value);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ShowMessageFn(IntPtr lobby, byte one, uint message, int zero, float delay);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int CircleFn(IntPtr lobby);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int SpawnFn(IntPtr name, int param);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ClassFn(int cls);
+        private static ClassFn _classLoaded;       // sub_140279850: is this class's model loaded (the arena aborts if not)
+        private static readonly bool[] ClassReported = new bool[NetLib.MaxSlots];
+
+        private static CircleFn _terminal;         // sub_14034F790: the terminal's reaction (opens its menu)
+        private static CircleFn _terminalCallback; // kept alive for the patched reaction call
+        private static SpawnFn _spawnGimmick;      // sub_1401DE840: id of an active map gimmick by name (n-th match)
+        private static IntPtr _hubNames;           // "g10vs00", "g11vs00", "g12vs00", "n13ex00" (never freed)
 
         private static CircleFn _enterCircle;      // sub_14034F8F0: the centre circle's "enter" reaction (match states 1, 2, 4)
         private static CircleFn _circleCallback;   // kept alive for the patched reaction call
@@ -142,6 +151,12 @@ namespace MirageNet.Game
             // another player is recruiting (the PSP did this from the terminal's "join" list, which the PC dropped).
             _enterCircle = Bind<CircleFn>(0x34F8F0, "40 53 48 83 EC 20 48 8B D9 BA FC FF 00 00 0F B7");
             _circleCallback = CircleReaction;
+            _terminal = Bind<CircleFn>(0x34F790, "F6 41 58 80 75 2C 66 83 79 74 00 74 0F B8 1C 00");
+            _spawnGimmick = Bind<SpawnFn>(0x1DE840, "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48");
+            _classLoaded = Bind<ClassFn>(0x279850, "40 53 48 83 EC 40 8B C1 BA 01 00 00 00 48 8D 0D");
+            _hubNames = Marshal.AllocHGlobal(32);
+            byte[] names = System.Text.Encoding.ASCII.GetBytes("g10vs00\0g11vs00\0g12vs00\0n13ex00\0");
+            Marshal.Copy(names, 0, _hubNames, names.Length);
             long callback = Marshal.GetFunctionPointerForDelegate(_circleCallback).ToInt64();
             CodePatch.Install("lobby circle reaction (join a match)", 0x251E0F, Hex("E8 DC DA 0F 00"), cave =>
             {
@@ -150,7 +165,113 @@ namespace MirageNet.Game
                 b.AddRange(Hex("FF D0"));                                              // call rax (rsp aligned, home space in the frame)
                 return b.ToArray();                                                    // -> back to "jmp; test eax, eax"
             });
+
+            // The terminal's reaction (0x140251DF6 -> sub_14034F790): while another player recruits, the PSP terminal
+            // offered "join" next to "create"; ask first, and open the terminal as usual on "No".
+            _terminalCallback = TerminalReaction;
+            long terminalCallback = Marshal.GetFunctionPointerForDelegate(_terminalCallback).ToInt64();
+            CodePatch.Install("lobby terminal reaction (join a match)", 0x251DF6, Hex("E8 95 D9 0F 00"), cave =>
+            {
+                var b = new List<byte>();
+                b.AddRange(Hex("48 B8")); b.AddRange(BitConverter.GetBytes(terminalCallback)); // mov rax, TerminalReaction
+                b.AddRange(Hex("FF D0"));                                                      // call rax
+                return b.ToArray();                                                            // -> back to "test eax, eax"
+            });
             Installed = true;
+        }
+
+        /// <summary>
+        /// The patched terminal reaction (game thread). With an offer standing and no match of this player's own, the
+        /// game's message box asks whether to join; "No" opens the terminal as usual. Otherwise the game's own.
+        /// </summary>
+        private static int TerminalReaction(IntPtr lobby)
+        {
+            try
+            {
+                if (lobby == IntPtr.Zero) return 0;
+                int match = Match(lobby);
+                Log.Info("MatchNet: terminal used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
+                if (match == 0 && _phase == Phase.Idle && _offered >= 0 && (Flags(lobby) & 0x80) == 0 && !GameUi.Asking)
+                {
+                    byte recruiter = (byte)_offered;
+                    string name = NameOf(NetService.View, recruiter);
+                    if (GameUi.Ask(name + " is recruiting for an arena match.\nJoin it? (No opens the terminal.)", yes =>
+                    {
+                        if (yes)
+                        {
+                            RequestJoin(recruiter);
+                            return;
+                        }
+                        _openTerminal = true; // after the box has closed, as if the player had used the terminal
+                    })) return 0;
+                }
+                return _terminal(lobby);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("MatchNet: terminal reaction failed", ex);
+                return 0;
+            }
+        }
+
+        private static bool _openTerminal;
+        private static long _nextHubLookupMs;
+        private static IntPtr _hubMissLogged;
+
+        /// <summary>
+        /// The hub's gimmicks (terminal g10vs00, centre circle g11vs00, transporter g12vs00, n13ex00) are placed in
+        /// the map; the lobby's menu machine looks up their ids (sub_1401DE840: an active gimmick by name) after the
+        /// arrival pad (step 5) or when coming back from a match (step 11), and only then drives them. A player who
+        /// went online without using the pad has no ids, so the lobby can neither light the circle nor offer its
+        /// command (2026-12-22 test: menu step 0 all along). Do what step 5 does; going online already moved the
+        /// player to the hub's spawn point. Only from the idle steps 0 and 6, never during a warp.
+        /// </summary>
+        private static void EnsureHub(IntPtr lobby)
+        {
+            byte* lob = (byte*)lobby;
+            int menu = Menu(lobby);
+            if (*(int*)(lob + LobbyCentre) >= 1 || (menu != 0 && menu != 6)) return;
+            long now = Clock.ElapsedMilliseconds;
+            if (now < _nextHubLookupMs) return;
+            _nextHubLookupMs = now + 500; // a lookup is cheap, but twice a second is plenty
+            if (*(int*)(lob + 0x80) < 1) *(int*)(lob + 0x80) = _spawnGimmick(_hubNames, 0);
+            int centre = _spawnGimmick(_hubNames + 8, 0);
+            if (centre < 1)
+            {
+                if (lobby != _hubMissLogged)
+                {
+                    _hubMissLogged = lobby;
+                    Log.Info("MatchNet: the lobby's centre circle is not active yet (menu step " + menu + "); looking again");
+                }
+                return;
+            }
+            *(int*)(lob + LobbyCentre) = centre;
+            IntPtr g = _gimmick(centre);
+            if (g != IntPtr.Zero)
+            {
+                *(uint*)((byte*)g + 0x190) &= ~0x20000u;
+                IntPtr local = NetPlayers.ManagerLocalPlayer;
+                if (local != IntPtr.Zero) *(uint*)((byte*)local + 0x31C) &= 0x7FFFFFFFu;
+                *(uint*)(lob + LobbyFlags) &= ~0x800u;
+                _scriptMessage(centre, Native.Rva(RvaLightingText), 0);
+            }
+            if (*(int*)(lob + 0x88) < 1) *(int*)(lob + 0x88) = _spawnGimmick(_hubNames + 16, 1);
+            if (*(int*)(lob + 0x8C) < 1) *(int*)(lob + 0x8C) = _spawnGimmick(_hubNames + 24, 0);
+            if (menu == 0) *(short*)(lob + LobbyMenu) = 6; // inside the hub now: its pad leaves (step 6 -> 7)
+            Log.Info(string.Format("MatchNet: looked up the lobby hub (terminal {0}, circle {1}, transporter {2}, {3}) at menu step {4}",
+                *(int*)(lob + 0x80), centre, *(int*)(lob + 0x88), *(int*)(lob + 0x8C), menu));
+        }
+
+        /// <summary>The session slot of the match's host (player 0) while this player is a joiner in a match; -1 otherwise.</summary>
+        public static int HostSessionSlot
+        {
+            get
+            {
+                byte[] slots = _rosterSlots, numbers = _rosterNumbers;
+                if (!Active || slots == null || _myNumber == 0) return -1;
+                int i = Array.IndexOf(numbers, (byte)0);
+                return i < 0 ? -1 : slots[i];
+            }
         }
 
         /// <summary>
@@ -164,6 +285,7 @@ namespace MirageNet.Game
             {
                 if (lobby == IntPtr.Zero) return 0;
                 int match = Match(lobby);
+                Log.Info("MatchNet: centre circle used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
                 if (match == 1 || match == 2 || match == 4) return _enterCircle(lobby);
                 if (match == 0 && _phase == Phase.Idle && _offered >= 0) OfferJoin((byte)_offered);
             }
@@ -213,8 +335,14 @@ namespace MirageNet.Game
                 case Phase.Starting:
                 case Phase.Launched: TickMatch(g, view); break;
             }
+            if (lobby != IntPtr.Zero && onlineState == 7) EnsureHub(lobby);
+            if (_openTerminal)
+            {
+                _openTerminal = false;
+                if (lobby != IntPtr.Zero && Match(lobby) == 0 && GameUi.Idle) _terminal(lobby);
+            }
             CanJoin = _phase == Phase.Idle && lobby != IntPtr.Zero && onlineState == 7 && Match(lobby) == 0 && MenuIdle(lobby) &&
-                      NetLib.ConnState == ConnLobby && view.InSession;
+                      NetLib.ConnState == ConnLobby && view.InSession && *(int*)((byte*)lobby + LobbyCentre) >= 1;
             int join = System.Threading.Interlocked.Exchange(ref _joinRequest, -1);
             if (join >= 0) TryJoin(lobby, onlineState, view, (byte)join);
             UpdateOffer(lobby, view);
@@ -261,7 +389,7 @@ namespace MirageNet.Game
             _litForOffer = true;
             if (_announced == pick) return; // said once per recruitment, not again after a "No" or a failed join
             _announced = pick;
-            GameUi.Info(NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle to join.");
+            GameUi.Info(NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle or use the terminal to join.");
             Log.Info("MatchNet: offering session slot " + pick + "'s match at the centre circle");
         }
 
@@ -359,17 +487,22 @@ namespace MirageNet.Game
 
         private static void StartAsRecruiter(IntPtr lobby, NetView view)
         {
-            List<MatchRoster.Member> playing = MatchRoster.Playing(Members, MatchWire.MaxMembers - 1);
+            // Everyone who joined plays (their game steps them into the circle at the start). The PSP took only those
+            // standing in the circle, but a joiner whose circle could not be used was then left out (2026-12-22 test).
+            List<MatchRoster.Member> playing = MatchRoster.Joined(Members, MatchWire.MaxMembers - 1);
             foreach (MatchRoster.Member m in Members)
             {
-                if (!playing.Contains(m)) Send(m.Slot, MatchWire.Simple(MatchWire.Cancel)); // not in the circle
+                if (!playing.Contains(m)) Send(m.Slot, MatchWire.Simple(MatchWire.Cancel)); // over the limit
             }
             Broadcast(MatchWire.Simple(MatchWire.RecruitEnd));
             if (playing.Count == 0)
             {
-                StartSolo(lobby, "nobody was in the circle");
+                StartSolo(lobby, "nobody joined");
                 return;
             }
+            int ready = 0;
+            foreach (MatchRoster.Member m in playing) if (m.Ready) ready++;
+            Log.Info("MatchNet: " + ready + " of " + playing.Count + " joiners were in their circle at the start");
             byte[] slots, numbers;
             MatchRoster.Number(view.LocalSlot, playing, out slots, out numbers);
             byte[] start = MatchWire.StartMessage(_settings, slots, numbers);
@@ -467,7 +600,7 @@ namespace MirageNet.Game
             IntPtr local = NetPlayers.ManagerLocalPlayer;
             if (local != IntPtr.Zero) *(uint*)((byte*)local + 0x31C) &= 0x7FFFFFFFu;
             SetPhase(Phase.Joined);
-            Status = "Joined: step into the circle and wait for the recruiter to start.";
+            Status = "Joined: wait for the recruiter to start the match.";
             Log.Info("MatchNet: accepted for arena match index " + settings[5] + " -> " + NetLib.Describe());
             string name = NameOf(NetService.View, _recruiter);
             if (_enterOnAccept && _enterCircle(lobby) != 0)
@@ -476,7 +609,7 @@ namespace MirageNet.Game
                 Log.Info("MatchNet: entered the centre circle after joining");
                 GameUi.Info("You joined " + name + "'s match.\nWait in the circle for " + name + " to start it.");
             }
-            else GameUi.Info("You joined " + name + "'s match.\nStep into the centre circle and wait for the start.");
+            else GameUi.Info("You joined " + name + "'s match.\nWait for " + name + " to start it.");
             _enterOnAccept = false;
         }
 
@@ -524,13 +657,27 @@ namespace MirageNet.Game
 
         private static void StartAsJoiner(IntPtr lobby, NetView view, MatchWire.Message m)
         {
-            if (lobby == IntPtr.Zero || Match(lobby) != 4 || (Flags(lobby) & 0x80) == 0)
+            if (lobby == IntPtr.Zero || Match(lobby) != 4)
             {
-                Log.Info("MatchNet: the match started while this player was not in the circle");
+                Log.Info("MatchNet: the match started while this player was no longer in it (match state " +
+                         (lobby == IntPtr.Zero ? -1 : Match(lobby)) + ")");
                 Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
                 RestoreLibraryLobby();
                 SetPhase(Phase.Idle);
                 return;
+            }
+            if ((Flags(lobby) & 0x80) == 0)
+            {
+                // the game starts only players in the circle (state 4 checks library flag 0x20): step in now
+                int entered = _enterCircle(lobby);
+                Log.Info("MatchNet: stepped into the centre circle for the start (" + (entered != 0 ? "ok" : "refused") + ")");
+                if (entered == 0)
+                {
+                    Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
+                    RestoreLibraryLobby();
+                    SetPhase(Phase.Idle);
+                    return;
+                }
             }
             int me = Array.IndexOf(m.MemberSlots, view.LocalSlot);
             if (me < 0)
@@ -555,7 +702,7 @@ namespace MirageNet.Game
             _rosterNumbers = numbers;
             _myNumber = numbers[Array.IndexOf(slots, view.LocalSlot)];
             _rosterApplied = false;
-            for (int i = 0; i < Repaired.Length; i++) Repaired[i] = false;
+            for (int i = 0; i < Repaired.Length; i++) { Repaired[i] = false; ClassReported[i] = false; }
             _lastArenaState = "";
             // Match members other than me take net slots 1..n-1 in number order: the arena reads slots 1 and 2.
             var others = new List<int>();
@@ -609,6 +756,12 @@ namespace MirageNet.Game
 
         private static void ApplyRoster(NetView view)
         {
+            // PSP match-mode entry (0x088C48AC -> NetPdpA_Create): every channel-A buffer starts empty and every
+            // slot's packet stamps at 0, so nothing from the lobby is mistaken for match data. The arena object does
+            // not exist yet (the launcher waits for 0x1B), and the next packets refill the members' slots.
+            for (int i = 0; i < NetLib.MaxSlots; i++) NetLib.Clear(NetLib.SlotA(i), NetLib.SlotStride);
+            float* last = (float*)Native.Rva(NetLib.RvaLastTime), interval = (float*)Native.Rva(NetLib.RvaInterval);
+            for (int i = 0; i < NetLib.MaxSlots; i++) { last[i] = 0f; interval[i] = 0f; }
             int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
             for (int i = 0; i < NetLib.MaxSlots; i++) words[i] = -1;
             words[0] = _myNumber;
@@ -717,10 +870,23 @@ namespace MirageNet.Game
                 local = string.Format("local kind {0} number {1} mode {2}", pl[PlayerSync.Kind], pl[PlayerSync.Number],
                     manager == null ? -1 : *(int*)(manager + 0x154));
             }
+            byte* a0 = NetLib.SlotA(0), a1 = NetLib.SlotA(1), a2 = NetLib.SlotA(2);
+            int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
             string s = string.Format("phase {0} steps {1}/{2}/{3} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
-                "A1 payload {11} A2 payload {12}; {13}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
+                "host block phase mine {11} A1 {12}; A1 payload {13} number {14} (word {15}) class {16} handle {17}; A2 payload {18}; " +
+                "count {19}, {20}; {21}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
                 a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
-                NetLib.SlotA(1)[1], NetLib.SlotA(2)[1], local);
+                a0[0x44], a1[0x44], a1[1], a1[0x9A], words[1], a1[0x9B], *(int*)(a1 + 0x94) > 0 ? "yes" : "no", a2[1],
+                *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local);
+            for (int i = 1; i < 3; i++)
+            {
+                byte cls = NetLib.SlotA(i)[0x9B];
+                if (cls == 0 || ClassReported[i]) continue;
+                ClassReported[i] = true;
+                int loaded = _classLoaded(cls);
+                Log.Info("MatchNet: net slot " + i + " plays class " + cls + "; its model is " + (loaded != 0 ? "loaded" :
+                    "NOT loaded here, so the arena will stop the match (use the same character on both sides for now)"));
+            }
             if (s == _lastArenaState) return;
             _lastArenaState = s;
             Log.Info("MatchNet: arena " + s);
@@ -885,7 +1051,10 @@ namespace MirageNet.Game
             int id = *(int*)((byte*)lobby + LobbyCentre);
             IntPtr gimmick = _gimmick(id);
             if (gimmick == IntPtr.Zero) return;
+            // The gimmick manager's reaction pick (sub_1401DEAB0) takes the nearest gimmick with +0x190 bit 0x20000
+            // whose squared range (+0x1C0) holds the player; +0x1C4 is the command it offers (0x14C: the circle).
             *(uint*)((byte*)gimmick + 0x190) |= 0x20000u;
+            *(float*)((byte*)gimmick + 0x1C0) = 9f; // what the lobby resets it to (sub_14034F7D0, sub_14034CB20)
             *(short*)((byte*)gimmick + 0x1C4) = 0x14C;
             _scriptMessage(id, Native.Rva(RvaLightingText), 1);
         }
@@ -961,6 +1130,18 @@ namespace MirageNet.Game
         {
             public byte Slot;   // session slot
             public bool Ready;  // in the centre circle
+        }
+
+        /// <summary>Everyone who joined, in the order they joined, at most <paramref name="limit"/>.</summary>
+        public static List<Member> Joined(IList<Member> joined, int limit)
+        {
+            var r = new List<Member>();
+            foreach (Member m in joined)
+            {
+                if (r.Count >= limit) break;
+                r.Add(m);
+            }
+            return r;
         }
 
         /// <summary>Joiners standing in the circle, in the order they joined, at most <paramref name="limit"/>.</summary>

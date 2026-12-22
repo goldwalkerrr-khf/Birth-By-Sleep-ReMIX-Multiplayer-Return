@@ -83,6 +83,11 @@ internal static class MatchTests
         MatchWire.Message m;
         Check(MatchWire.TryRead(MatchWire.StartMessage(Settings, slots, numbers), out m), "the roster makes a valid start");
         Check(MatchRoster.Playing(new List<MatchRoster.Member>(), 2).Count == 0, "nobody joined");
+
+        // The start takes everyone who joined, standing in the circle or not (their game steps them in).
+        List<MatchRoster.Member> all = MatchRoster.Joined(joined, 2);
+        Check(all.Count == 2 && all[0].Slot == 3 && all[1].Slot == 1, "everyone who joined, in join order, at most 2");
+        Check(MatchRoster.Joined(joined, 5).Count == 4, "the limit is the only cut");
     }
 
     public static void MembersTakeTheSlotsTheArenaReads()

@@ -64,7 +64,10 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   confirmation runs the game's own launcher on every side. It also completes the player setup the PC cut from
   matches, and skips the prize sync, which the port left pointing at address 0 (a crash on the first match frame).
   First test (2026-12-22): the solo fallback start worked; joining was never offered because of a menu-state check,
-  fixed together with the move to in-game joining.
+  fixed together with the move to in-game joining. Second test: the offer appeared, but the joiner's lobby had never
+  looked up its hub (no arrival pad), so its circle could not be used and the start left the joiner out; also found
+  in the review: the host block a joiner's arena reads from its own buffer, and the empty channel A at match-mode
+  entry. All three are fixed; the arena part has still not run with two players.
 * ⏳ Milestone 2b — the match itself, guided by what the first test shows: the handshake and map change, the other
   player spawning and moving in the arena, then shared enemies, damage and results.
 

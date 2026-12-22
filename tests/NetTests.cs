@@ -61,7 +61,7 @@ internal static class NetTests
         Add("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
         Add("Arena match messages: round trips", MatchTests.WireRoundTrips);
         Add("Arena match messages: malformed and out-of-range input is rejected", MatchTests.WireRejectsBadInput);
-        Add("Arena match roster: ready joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);
+        Add("Arena match roster: joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);
         Add("Arena match: members take net slots 1..n, nobody shares a slot", MatchTests.MembersTakeTheSlotsTheArenaReads);
         Add("Arena match buffers: deck data passes, bad numbers don't, leftover targets are cleared", MatchTests.MatchBuffersReachGameMemoryOnlyWhenSafe);
         Add("In-game windows: printable ASCII only, names short and never empty", MatchTests.GameWindowTextIsPlainAscii);

@@ -536,6 +536,19 @@ namespace MirageNet.Game
                 {
                     NetLib.Write(NetLib.SlotA(net), a, NetLib.SlotBytes);
                     PlayerSync.TerminateNickname(NetLib.SlotA(net) + 0x10);
+                    // PSP 0x088C4D90: a packet from the match's host also refreshes the host block (+0x44..+0x93: its
+                    // phase, timer and settings) in the receiver's own buffer A[0]. The arena's setup step, its timer and
+                    // the spawn of the other players read the host block from there.
+                    if (match && kv.Key == MatchNet.HostSessionSlot)
+                    {
+                        byte* a0 = NetLib.SlotA(0);
+                        for (int i = HostBlock; i < HostBlock + HostBlockBytes; i++) a0[i] = a[i];
+                        if (!_hostBlockLogged)
+                        {
+                            _hostBlockLogged = true;
+                            Log.Info("LobbyNet: host block from net slot " + net + " (host phase " + a[HostBlock] + ") now copied into A[0]");
+                        }
+                    }
                 }
                 byte[] source = b ?? a;
                 if (source != null)
@@ -602,6 +615,9 @@ namespace MirageNet.Game
             bool sync = PlayerSync.Enabled;
             if (sync && g.HasLocalPlayer && *((byte*)g.LocalPlayer.Address + PlayerSync.Kind) == 3)
                 PlayerSync.WriteLocal(g.LocalPlayer.Address);
+            // PSP NetPdpA_Send set +0x05 from the player's name option: the others' name lookup (sub_1401AD420 with
+            // a count) shows a placeholder for a buffer whose +0x05 is 0.
+            NetLib.SlotA(0)[0x05] = 1;
             NetService.PublishLocalSlots(NetLib.Copy(NetLib.SlotA(0), NetLib.SlotBytes), null);
             ApplyRemoteSlots(true);
             if (!sync) return;
@@ -646,6 +662,7 @@ namespace MirageNet.Game
         /// <summary>The match is over (or never launched): back to the lobby flow, which rejoins if "online" is ticked.</summary>
         public static void MatchEnded(string why)
         {
+            _hostBlockLogged = false;
             IntPtr lobby = CurrentLobby();
             if (lobby != IntPtr.Zero) *(uint*)((byte*)lobby + 0x58) &= ~1u; // the online bit MatchNet set at the start
             _loggedOnline = false;
@@ -656,6 +673,8 @@ namespace MirageNet.Game
 
         private static readonly int[] LastSequence = new int[NetLib.MaxSlots];
         private static readonly int[] LastACount = new int[NetLib.MaxSlots];
+        private const int HostBlock = 0x44, HostBlockBytes = 0x50;
+        private static bool _hostBlockLogged;
         private static readonly bool[] RejectLogged = new bool[NetLib.MaxSlots];
 
         /// <summary>The buffer if its checked fields are in range (<see cref="PlayerSync.IsValidRemote(byte[])"/>), else null.</summary>

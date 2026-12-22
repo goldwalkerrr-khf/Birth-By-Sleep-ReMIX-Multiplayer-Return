@@ -356,10 +356,29 @@ How the PSP took players from the online lobby into one arena match, what the PC
   map load, `0x1402EBB60` registers ids in it).
 * **The terminal writes 1 player** (`+0xBC`) when the lobby's online bit is clear, 3 when it is set; the arena uses
   that value (match info `+4`) as its number of player slots.
+* **The host block.** The PSP's receive routine (`0x088C4D90`, per channel-A packet) copies the packet into the
+  sender's slot, stamps the slot's clock, copies its profile, and, **when the sender is the match host**, also copies
+  the host's `+0x44..+0x93` (0x50 bytes: phase, sub-step, the host's settings and timer) into the receiver's own
+  A[0]. Only the host's arena writes that block (`sub_140355090` when `+0x60` bit 2), and every player's arena reads
+  it from A[0]: the setup step (`sub_1403545F0`) waits until each present buffer has `+0x98` = `+0x44`, joiners
+  take the host's timer from A[0] (`+0x54`, `sub_140353E80`/`sub_140353B40`), and phase 3 creates a remote player
+  only while its buffer shows the host's phase 3–5 at `+0x44`. Without the copy a joiner stalls in setup and the
+  host never spawns the joiner.
+* **Match-mode entry** (PSP `0x088C48AC` → `NetPdpA_Create`) clears all six channel-A buffers and every slot's
+  packet stamps, and puts the local profile in slot 0. `NetPdpA_Send` refreshes A[0] `+0x10` (the name) and `+0x05`
+  (the name option; the name lookup `sub_1401AD420` shows a placeholder for a buffer whose `+0x05` is 0).
+* **Character models:** phase 3 checks `sub_140279850(class)` (the class's model resource, names at `0x140818BB0`)
+  before creating a remote player and stops the match with `0x1C008001` if it is not loaded.
+* *(runtime, 2026-12-22, second test)* The joiner's game never had the hub (menu step 0 all along, §13), so its
+  centre circle could not be lit or used; joining through Mirage Link's button worked (accepted at once), but the
+  joiner could not step into the circle, the recruiter's start took only joiners in the circle, and the match started
+  solo. The arena part of a two-player match has therefore still not run.
 
 **What MirageNet does:** the recruiter's state 2 announces the match (session events, `MatchWire`), accepts joiners
 and, when the recruiter confirms in the circle, sends the member list with player numbers (recruiter 0, joiners in
-join order) to those in the circle and starts through `sub_14034EF90`. Mirage Link's *Join* calls `sub_14034DD90`;
+join order) to everyone who joined (their game steps them into the circle) and starts through `sub_14034EF90`.
+At the library's match-mode entry it clears channel A and the stamps, and every host packet refreshes the host block
+in a joiner's A[0]. Mirage Link's *Join* calls `sub_14034DD90`;
 on acceptance MirageNet does what state 3 did. At the start both sides set the lobby's online bit, the network-game
 flag and library 0x18; at 0x13 they write the numbers and count and request mode 3 (0x1B), so the game's launcher
 runs. Channel A then keeps flowing (every packet stamps the slot's clock), the members sit in net slots 1–2, the
@@ -392,6 +411,18 @@ What MirageNet uses to talk to the player inside the game, in its own windows (`
   details (`CTermListDetail`); the PSP top menu's buttons (`CTermTopCmd`, ctor `0x14043AC50`) and the list of open
   matches (`CTermList`, `CTermEventListBtn`) are never created. Joining is therefore restored at the centre circle
   instead (below), with the game's message box asking the question.
+* **The hub's gimmicks are map objects.** `sub_1401DE840(name, n)` does not create anything: it returns the id of the
+  n-th *active* gimmick (`+0x190` bit `0x20000`) whose name starts with `name` (5 characters, `+0xF0`), from the
+  gimmick manager `0x150F8CC20`. Menu step 5 (after the arrival pad) and step 11 (back from a match) look up the
+  terminal `g10vs00` (`+0x80`), the centre circle `g11vs00` (`+0x7C`, then deactivated), the transporters `g12vs00`
+  (`+0x88`, the second one) and `n13ex00` (`+0x8C`). Before that (step 0) the lobby holds no ids, so it can neither
+  light the circle nor react to it. Going online moves the player to the hub's spawn point (online state 4), so
+  MirageNet looks the gimmicks up itself when a player goes online at step 0.
+* **Reactions:** each frame the gimmick manager (`sub_1401DEAB0`) picks the nearest gimmick with `+0x190` bit
+  `0x20000` (and bit 2 clear) whose squared range `+0x1C0` holds the player, and the player copies it into `+0x46C`
+  (`0x140264B2D`); the prompt shows that gimmick's command `+0x1C4`. The lobby resets the circle to range 9.0 with
+  command `0x14C`. `0x150FB4FE8` is not a reaction lock but the pause-menu lock (bit `0x10` set during warps and in
+  the circle).
 * **Lobby reactions:** the player's reaction id (`+0x34C`) is dispatched at `0x140251BD9` through the tables at
   `0x140251EE0` (bytes) and `0x140251EB8`: `0x14A` terminal (`sub_14034F790`), `0x14B` transporter / go online
   (`sub_14034F9F0`), `0x14C` enter the centre circle (`sub_14034F8F0`), `0x14D` leave it (`sub_14034F7D0`). A gimmick
