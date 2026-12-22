@@ -7,6 +7,7 @@ This ZIP holds a ready-built MirageNet. Nothing needs to be compiled.
   BouncyCastle.Cryptography.dll                         the encryption library the mod uses (MIT)
   KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config    tells the game to load the mod
   THIRD-PARTY-NOTICES.txt                               the encryption library's licence
+  LICENSE.txt, NOTICE.txt                               MirageNet's licence; notices of the code it adapts
   install.cmd, uninstall.cmd, scripts\                  optional installer and uninstaller (Windows)
   scripts/install.sh, scripts/uninstall.sh              the same for Linux and Steam Deck (experimental)
   VERSION.txt, SHA256SUMS.txt                           the release tag; SHA-256 of every file in the ZIP

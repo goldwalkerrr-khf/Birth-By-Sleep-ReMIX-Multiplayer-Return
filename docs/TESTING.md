@@ -193,7 +193,9 @@ in a temporary folder (with dummy DLLs, and the copied BouncyCastle pin pointed 
   `SOURCE_DATE_EPOCH` or, without it, the checked-out commit's time;
 * the ZIP carries `BouncyCastle.Cryptography.dll` and `THIRD-PARTY-NOTICES.txt` (MIT text, CRLF), both listed in
   `SHA256SUMS.txt`, and `INSTALL.txt` names the three files; `make-package.ps1` refuses a BouncyCastle DLL that isn't
-  the pinned one, or none, and writes no ZIP.
+  the pinned one, or none, and writes no ZIP;
+* the ZIP carries the repository's `LICENSE` and `NOTICE.md` as `LICENSE.txt` and `NOTICE.txt` (the same text with
+  CRLF), both listed in `SHA256SUMS.txt`, and `THIRD-PARTY-NOTICES.txt` and `INSTALL.txt` point to them.
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
@@ -231,7 +233,12 @@ one kind inside a new git work tree and one outside git. It checks:
 * a clean fixture with dotfiles (`.gitattributes`, `.editorconfig`) passes, in both kinds;
 * an e-mail address or a Windows profile path planted in a new file makes it fail, also when the file is a dotfile;
 * a DLL or a `.nupkg` outside the ignored folders fails (third-party binaries are fetched, never committed);
-* outside git, `bin/` and `deps/` are skipped and dotfiles are still checked.
+* outside git, `bin/` and `deps/` are skipped and dotfiles are still checked;
+* in a git work tree, files with non-ASCII names are checked like the others: a forbidden file type or a planted
+  e-mail address in one fails, and a clean one passes and is counted;
+* outside Windows, a forbidden file type in a file whose name has a double quote fails, and a listed file that can't
+  be opened (a name with a backslash) is reported as a problem, not skipped;
+* a tracked file deleted from the work tree is skipped, and the check passes.
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 

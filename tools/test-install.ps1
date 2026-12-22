@@ -165,7 +165,7 @@ Case 'the release ZIP holds the three files, the licence notice, the scripts and
     Add-Type -AssemblyName System.IO.Compression
     $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try { $entries = @($z.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $z.Dispose() }
-    $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', $bcName, 'THIRD-PARTY-NOTICES.txt', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
+    $expected = @('INSTALL.txt', $configName, 'MirageNet.dll', $bcName, 'THIRD-PARTY-NOTICES.txt', 'LICENSE.txt', 'NOTICE.txt', 'SHA256SUMS.txt', 'VERSION.txt', 'install.cmd',
         'scripts/common.ps1', 'scripts/install.ps1', 'scripts/uninstall.ps1', 'uninstall.cmd',
         'scripts/common.sh', 'scripts/install.sh', 'scripts/uninstall.sh') | Sort-Object
     Check 'entries' (($entries -join '|') -eq ($expected -join '|')) ($entries -join ', ')

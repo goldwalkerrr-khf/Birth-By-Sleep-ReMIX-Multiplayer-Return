@@ -59,13 +59,13 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
 | `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`, `Hardening2Tests.cs` and `Hardening3Tests.cs`: one regression test per finding of the three protocol reviews, attacks over raw sockets) |
-| `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
-| `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails |
+| `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data (names read from `git ls-files -z` unquoted, as UTF-8) |
+| `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails, files with non-ASCII or quoted names are checked |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |
 | `tools/test-install.sh` | The same for the Linux scripts (fake `HOME` and Steam roots), plus install records shared with the PowerShell scripts |
-| `tools/test-release.ps1` | Test for the version check and the stable release ZIP (with BouncyCastle and its notice), on temporary copies |
+| `tools/test-release.ps1` | Test for the version check and the stable release ZIP (with BouncyCastle and its notice, and MirageNet's `LICENSE.txt` and `NOTICE.txt`), on temporary copies |
 | `tools/test-build-deps.ps1` | Test for the BouncyCastle fetch in `build.ps1 -DepsOnly`: offline use of `deps\`, a failed download, wrong package or DLL hashes (no network) |
-| `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` and `THIRD-PARTY-NOTICES.txt` (BouncyCastle's licence, with the pinned hash filled in) go into the ZIP |
+| `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` and `THIRD-PARTY-NOTICES.txt` (BouncyCastle's licence, with the pinned hash filled in) go into the ZIP, with the repository's `LICENSE` and `NOTICE.md` as `LICENSE.txt` and `NOTICE.txt` |
 | `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
 | `tools/re/check-game.py` | Read-only check of an exe against the supported build parsed from `Addresses.cs` (`--deep`: the code bytes the mod checks); tests in `test_check_game.py`, which also compare the installer constants with `Addresses.cs` |
 | `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README); `iso9660.py` lists and extracts an ISO image and refuses names and directory loops that would leave its output folder, nesting past 64 levels, walks past 1,000,000 records and truncated records (tests in `test_iso9660.py`) |
@@ -300,7 +300,8 @@ flowchart TD
   and Flatpak Steam roots, never build, and write and read the same `install.json`, so either platform's uninstaller
   can undo the other's install.
 - The release ZIP (`tools/release/make-package.ps1`) holds the DLL, the pinned `BouncyCastle.Cryptography.dll` with
-  `THIRD-PARTY-NOTICES.txt`, the config, `install.cmd`, `uninstall.cmd`,
+  `THIRD-PARTY-NOTICES.txt`, MirageNet's `LICENSE` and `NOTICE.md` as `LICENSE.txt` and `NOTICE.txt`, the config,
+  `install.cmd`, `uninstall.cmd`,
   `scripts/common.ps1`, `install.ps1`, `uninstall.ps1`, the Linux `scripts/common.sh`, `install.sh` and
   `uninstall.sh` (LF line endings), `INSTALL.txt`, `VERSION.txt` and `SHA256SUMS.txt`, sorted
   and all dated with the tag commit's time. The build job has a read-only token; only the `draft-release` job, which

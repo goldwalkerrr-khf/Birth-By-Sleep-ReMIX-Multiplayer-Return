@@ -1,8 +1,9 @@
 Third-party software in this ZIP
 ================================
 
-MirageNet's own code is MIT (see LICENSE and NOTICE.md in the source repository). This ZIP also carries one
-unmodified third-party file, which MirageNet uses for the encryption of LAN and direct-IP connections:
+MirageNet's own code is MIT: its licence is in LICENSE.txt. NOTICE.txt lists the code MirageNet.dll adapts from
+other MIT projects, with their licence notices. This ZIP also carries one unmodified third-party file, which
+MirageNet uses for the encryption of LAN and direct-IP connections:
 
   BouncyCastle.Cryptography.dll
     BouncyCastle.Cryptography, the Bouncy Castle C# cryptography library, <https://www.bouncycastle.org/>
