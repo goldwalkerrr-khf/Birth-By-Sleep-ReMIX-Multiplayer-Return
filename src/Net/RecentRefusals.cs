@@ -9,12 +9,16 @@ namespace MirageNet.Net
     /// never adds one. A repeat must match the address, port, nonce and connection id of the refused attempt.
     /// </summary>
     /// <remarks>
-    /// Bounded: at most Max entries in a ring (a new refusal takes the place of the oldest), each kept for KeepMs. New
-    /// handshakes are limited to 8 a second after a burst of 8 (UdpTransport), so at most 48 refusals fall within KeepMs.
+    /// Bounded: at most Max entries in a ring (a new refusal takes the place of the oldest), each kept for KeepMs. Each
+    /// refusal ends one handshake (UdpTransport): one of the at most 16 already open when a 5 s window starts
+    /// (MaxPendingTotal; an open one is forgotten after HostHandshakeTimeoutMs, 8 s), or one started inside it (a burst
+    /// of 8, then 8 a second: 48). So at most 64 refusals fall within KeepMs, and the ring holds twice that. Were an
+    /// entry still pushed out, the only effect is the behaviour without the table for that guest: its repeated PROOF goes
+    /// unanswered, and it gives up 15 s after it started, with "the host is busy or not answering".
     /// </remarks>
     internal sealed class RecentRefusals
     {
-        internal const int Max = 64;
+        internal const int Max = 128;
         internal const long KeepMs = 5000;
 
         private sealed class Entry

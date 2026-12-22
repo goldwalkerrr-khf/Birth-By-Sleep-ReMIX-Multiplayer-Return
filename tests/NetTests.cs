@@ -86,6 +86,7 @@ internal static class NetTests
         Add("UDP: a lost REFUSE of a wrong password is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseWrongPassword);
         Add("UDP: a lost REFUSE of a lockout at PROOF is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseLockout);
         Add("UDP: the recent-refusals table matches the exact attempt, expires and stays bounded", LostRefuseTests.RecentRefusalsBounded);
+        Add("UDP: the recent-refusals table holds twice the most refusals the handshake limits allow within its 5 s", LostRefuseTests.RecentRefusalsHoldWorstCase);
         Add("UDP: the key sets a handshake derives are zeroed once the channel has its copies", KeyWipeTests.HandshakeKeysZeroed);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);

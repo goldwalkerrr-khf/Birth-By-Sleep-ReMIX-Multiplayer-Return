@@ -291,9 +291,13 @@ control.
   every insert.
 - **Recent-refusals table** (`RecentRefusals`): only a refusal at PROOF (section 4, step 4) adds an entry: address,
   port, nonce, connection id and reason. That handshake started after a valid cookie, so the address is proven; a
-  lookup never adds one. It holds at most 64 entries (the oldest makes room), each answered for 5 s; with new
-  handshakes at 8 a second after a burst of 8, at most 48 refusals fall within 5 s. A repeat is answered only if all
-  four fields match, and takes a token from the refusal budget below.
+  lookup never adds one. It holds at most 128 entries (the oldest makes room), each answered for 5 s. Each refusal
+  ends one handshake, so the refusals within any 5 s are at most the 16 handshakes already open when it starts (the
+  cap on unfinished handshakes below; an open one is forgotten after 8 s) plus those started within it (a burst of 8,
+  then 8 a second: 48), 64 in all; the table holds twice that. If an entry were still pushed out, the only effect is
+  the behaviour without the table for that guest: its repeated PROOF gets no answer, and it gives up after 15 s with
+  "the host is busy or not answering". A repeat is answered only if all four fields match, and takes a token from
+  the refusal budget below.
 - **Cost per handshake:** a password handshake costs the host three 256-bit exponentiations in the 2048-bit group
   (B at HELLO; v^u and S at PROOF): about 12-13 ms on Mono (section 3). A no-password one costs two X25519
   operations, under 0.1 ms.
@@ -472,7 +476,8 @@ In `tests/` (`MirageNet.Tests.exe`; see [TESTING.md](TESTING.md)):
   UTF-16) appears in any datagram, and every connection datagram is version 2; a wrong password is refused in under
   2.5 s without reaching the session, and within 1 s of a lost REFUSE (wrong password or lockout, scripted clock;
   `LostRefuseTests.cs`, which also checks that repeats stay within the refusal budget and the bounds of the
-  recent-refusals table); changed and replayed records are dropped by the record layer and the
+  recent-refusals table, and that it holds twice the most refusals the handshake limits allow within 5 s); changed
+  and replayed records are dropped by the record layer and the
   connection stays up; an old build's CONNECT gets the version-1 different-build refusal; a no-password session is
   shown as "not verified"; a guest with a password refuses a host without one; a short HELLO gets no answer, and a
   padded one without a cookie only a smaller COOKIE;

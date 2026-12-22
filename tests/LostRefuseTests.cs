@@ -128,4 +128,36 @@ internal static class LostRefuseTests
         Check(lookup(ep(4 * max - 1), (uint)(4 * max - 1), (uint)(1000 + 4 * max - 1), at) == null, "more than " + max + " refusals answered");
         Console.Write("[held " + count.GetValue(table, null) + " of " + max + ", kept " + keep + " ms] ");
     }
+
+    /// <summary>
+    /// The most refusals that can fall within KeepMs, from the transport's own limits: every refusal ends one handshake,
+    /// so it is one of the MaxPendingTotal handshakes already open when the window starts, or one started inside it
+    /// (a burst of HandshakeBurst, then HandshakeRatePerSecond). The ring holds twice that, so no refusal still being
+    /// answered is pushed out, even with rounding at the window's edges; and the worst case itself, spread over KeepMs,
+    /// is all still answered at its end.
+    /// </summary>
+    public static void RecentRefusalsHoldWorstCase()
+    {
+        Type t = typeof(UdpTransport).Assembly.GetType("MirageNet.Net.RecentRefusals");
+        Check(t != null, "no RecentRefusals table");
+        int max = (int)t.GetField("Max", Any).GetValue(null);
+        long keep = (long)t.GetField("KeepMs", Any).GetValue(null);
+        int pending = (int)typeof(UdpTransport).GetField("MaxPendingTotal", Any).GetValue(null);
+        double burst = (double)typeof(UdpTransport).GetField("HandshakeBurst", Any).GetValue(null);
+        double rate = (double)typeof(UdpTransport).GetField("HandshakeRatePerSecond", Any).GetValue(null);
+        int worst = pending + (int)Math.Floor(burst) + (int)Math.Floor(rate * keep / 1000.0);
+        Console.Write("[worst case " + worst + " refusals in " + keep + " ms (" + pending + " open + " + burst + " + " + rate + "/s); ring " + max + "] ");
+        Check(max >= 2 * worst, "the ring holds " + max + " refusals, less than twice the worst case of " + worst);
+
+        object table = Activator.CreateInstance(t, true);
+        MethodInfo add = t.GetMethod("Add", Any), find = t.GetMethod("Find", Any);
+        Func<int, IPEndPoint> ep = i => new IPEndPoint(new IPAddress(new byte[] { 10, 2, (byte)(i >> 8), (byte)i }), 41000 + i);
+        for (int i = 0; i < worst; i++)
+            add.Invoke(table, new object[] { ep(i), (uint)i, (uint)(5000 + i), "w" + i, i * keep / (worst - 1) });
+        for (int i = 0; i < worst; i++)
+        {
+            var got = (string)find.Invoke(table, new object[] { ep(i), (uint)i, (uint)(5000 + i), keep });
+            Check(got == "w" + i, "refusal " + i + " of the worst case is no longer answered at " + keep + " ms");
+        }
+    }
 }
