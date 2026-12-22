@@ -57,7 +57,8 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * ✅ Milestone 1d — **two players in the online lobby.** Two copies of the game on one PC, connected over LAN
   (host + direct IP 127.0.0.1), each see the other player move around the Mirage Arena lobby (2026-12-21, clips and
   both logs).
-* 🧪 Milestone 2a — **enter an arena match together** (built 2026-12-22, the start with two players not yet run).
+* 🧪 Milestone 2a — **enter an arena match together** (built 2026-12-22; with two copies on one PC, the start
+  ran with two players from the third test on, and from the fifth both were in one arena and round 1 started).
   The PC kept the PSP's whole match start except the recruit and join steps and the library's match states
   (RE-NOTES §12). `MatchNet` restores them: the recruiter creates a match at the lobby terminal, the others join **in
   the game** at the lit centre circle (the game's own message box asks; RE-NOTES §13), and the recruiter's

@@ -7,6 +7,11 @@ everything is regenerated from the ROM.
 2. `python iso9660.py game.iso` lists files; `python iso9660.py game.iso out SYSDIR/EBOOT.BIN .ELF PARAM.SFO` extracts.
    Some fan-translation patches ship `EBOOT.BIN` already decrypted. Retail EBOOTs (`~PSP` header) must be
    decrypted first (PPSSPP's "dump decrypted EBOOT" developer option).
+   Every path it extracts stays inside the output folder: a record name that is empty, `.` or `..`, or holds `/`,
+   `\` or `:`, and a directory that points back at one being read, stop it with an error. So do directories nested
+   more than 64 deep, more than 1,000,000 directory records in one walk, and a truncated record; a damaged image or a
+   file it can't write ends in one `iso9660: ...` error line. Its test uses synthetic images only:
+   `python tools/re/psp/test_iso9660.py` from the repository root.
 3. `python psp_nidnames.py out/PSP_GAME/SYSDIR/EBOOT.BIN <ppsspp>/Core/HLE` names the imported system functions.
 4. `python pspdis.py out/PSP_GAME/SYSDIR/EBOOT.BIN eboot` writes `eboot.asm` + `eboot_xrefs.pkl` (capstone);
    `pspfuncs.py` gives function boundaries / callers / per-function disassembly on top of that.

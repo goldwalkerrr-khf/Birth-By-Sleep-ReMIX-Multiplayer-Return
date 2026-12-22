@@ -55,7 +55,9 @@ Include:
 [docs/CODEMAP.md](docs/CODEMAP.md) maps the code: what each file does, how the parts connect (with diagrams), and
 where to make common changes.
 
-* C# 5 / .NET Framework 4.8, no external dependencies (it must build with `csc.exe` from Windows).
+* C# 5 / .NET Framework 4.8 (it must build with `csc.exe` from Windows). The one third-party library is
+  BouncyCastle.Cryptography, pinned by version and SHA-256 in `src/Core/Dependencies.cs` and fetched into `deps\` by
+  `build.cmd` ([docs/INSTALL.md](docs/INSTALL.md#building-from-the-sources-the-bouncycastle-download)).
 * Touch game memory only from the game thread (`FrameHook.Frame` subscribers). The network thread never reads or
   writes game objects.
 * Every address belongs in `src/Game/Addresses.cs` or `src/Game/NetLib.cs`, with a comment saying how it was found.

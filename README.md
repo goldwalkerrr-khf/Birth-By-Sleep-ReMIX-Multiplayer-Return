@@ -10,8 +10,10 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 > **Status: early development (v0.1.0). Multiplayer gameplay does not work yet.**
 > The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
 > restored per-frame player sync moves them: two copies of the game see each other in the lobby. Starting an arena
-> match together is built and waiting for its first in-game test; Versus and the rest come after. See
-> [docs/ROADMAP.md](docs/ROADMAP.md).
+> match together has run with two copies on one PC: both players load into one arena and round 1 starts. The fixes
+> from the latest tests (the other player's body, Command Style changes, shared enemies) are not yet tested, and
+> damage, rounds and results haven't run ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come
+> after. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
 
@@ -35,7 +37,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
 | Mirage Link companion window; sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
-| Co-op Arena matches | Starting a match together is built, with joining in the game at the lobby's centre circle; first two-player test pending |
+| Co-op Arena matches | Starting a match together, with joining in the game at the lobby's centre circle, gets both players into one arena and starts round 1 (two copies on one PC); the latest fixes and the match itself not yet tested |
 | Versus, Command Board, Rumble Racing matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
@@ -54,10 +56,12 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md):
 
 * **From a release ZIP:** download `MirageNet-<version>.zip` from the Releases page and follow `INSTALL.txt` inside
-  it: copy two files next to the game exe, or double-click `install.cmd`. Nothing to build.
+  it: copy three files next to the game exe (`MirageNet.dll`, `BouncyCastle.Cryptography.dll` and the `.exe.config`),
+  or double-click `install.cmd`. Nothing to build.
 * **From the sources:** clone or download this repository, then double-click `install.cmd`. It builds MirageNet,
   finds the game through your Steam libraries, checks the exe build, backs up a config that belongs to something
-  else, and adds `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
+  else, and adds `MirageNet.dll`, `BouncyCastle.Cryptography.dll` and
+  `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
 
 `uninstall.cmd` removes MirageNet's files and restores a backed-up config. Double-clicked, both show a short menu
 (install, uninstall, check only), find the game, show the plan and ask before changing anything; with any option,

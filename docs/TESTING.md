@@ -31,9 +31,22 @@ and global handshake rates and the 256-bit SRP private values (it prints the mea
 source unable to drain the reply budgets, the lockout table on a scripted clock, a source scan for `System.Random`,
 key epochs with a lowered limit) and of the third (`Hardening3Tests`: a guest joining while 16, 32 and 64 addresses flood
 cookie-valid HELLOs, the guest's timeout and its text, the fair-turn table's order and bounds, LAN scans under a slow
-spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes). Attacks that
-depend on timing run on a scripted clock (`UdpTransport.TestClock`,
-`Session.TestClock`) and are bounded by counts. Add tests there for anything that can be tested without the game.
+spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes).
+
+Of these tests, the ones that depend on timing check counts (replies, handshakes, attempts) against a limit, except for
+one with a time limit, named below. Some run on a scripted clock (`UdpTransport.TestClock`, `Session.TestClock`): the
+cookie binding, the cookie key rotation, a guest keeping its first cookie (which still waits 300 ms of real time per
+check), one address's handshake rate, the unfinished handshakes from 8 addresses, the lockout table sweep, the guest
+joining beside 16, 32 and 64 addresses, the guest's timeout and its text, and the two scans beside a 2/s sender. The
+others run on the real clock: spoofed HELLOs on a live host (300 ms windows), the old-build refusal and LAN discovery
+reply budgets (at most 40 replies plus 20 for each started second of real time, so their limit grows with the
+elapsed seconds), junk and one source against the discovery replies (a 4 s loop), malformed proofs and exactly five
+wrong passwords (later attempts wait for the per-address handshake rate), and "a wrong password is refused at once", the
+one with a time limit: it must finish within 2.5 s including the guest's set-up and the SRP handshake, so a heavily
+loaded machine can fail it without a fault in the code. Four UDP tests also run on `UdpTransport.TestClock`: a segment
+lost at the maximum retransmit timeout, the send window, a pause before the first poll, and the wide ACKs.
+
+Add tests to `tests/` for anything that can be tested without the game.
 
 ### Running some of the tests
 
@@ -257,7 +270,23 @@ synthetic PE files it writes to a temporary folder: the supported build, a diffe
 non-PE file, a truncated file, a PE without a CLR header and a 32-bit one; `--deep` with every code check matching,
 one byte changed, and the code missing from the file; JSON output, exit codes, no full path without `--show-path`,
 and nothing written. It also checks that the constants are parsed from `src/Game/Addresses.cs` correctly, and that the
-installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. CI doesn't run it yet.
+installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. CI runs it on ubuntu-latest
+(`build.yml`).
+
+## The ISO reader test (no game needed)
+
+```
+python tools/re/psp/test_iso9660.py
+```
+
+Tests `tools/re/psp/iso9660.py` with Python 3's standard library only, on tiny ISO9660 images it writes to a temporary
+folder: listing and extracting a normal image, and extracting only the named files; record names that are empty, `.`
+or `..`, or hold `/`, `\` or `:`, are refused with an error and nothing is written outside the output folder; a
+directory record pointing back at a directory being read is refused as a loop; directories nested deeper than
+`MAX_DEPTH` (64) and walks reading more than `MAX_RECORDS` (1,000,000) directory records end with an error (a chain of
+1100 directories and a fan-out of 2^40 paths); a file and a directory with the same name, a record cut off by the end
+of the image or shorter than its own fields or name, a file that is not an image and a missing file each end in one
+`iso9660: ...` error line without a traceback. CI doesn't run it.
 
 ## CI
 
@@ -310,8 +339,10 @@ same MirageNet build; a mismatch is refused when connecting.
 
 ### Experimental: an arena match together
 
-Everything after connecting happens in the game (RE-NOTES §12 and §13). The match start has not run in-game with two
-players yet, so the first tests are about what happens, not about playing:
+Everything after connecting happens in the game (RE-NOTES §12 and §13). With two copies on one PC, the match start
+has run with two players, both are in one arena and round 1 starts. The fixes from the fifth and sixth tests are not
+yet tested (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)), and damage, rounds and results have not run. So the next tests
+are about what happens, not about playing:
 
 1. Connect the two games (above). Walk into the Mirage Arena lobby in both: while connected, the lobby goes online by
    itself (`[Arena] AutoOnline`), and you see each other. *Ghost self-test* stays off.
