@@ -50,6 +50,37 @@ must update.
 - The Mirage Link window's session line shows how a LAN or direct-IP session is protected: "encrypted,
   password-verified" or "encrypted, not verified (no password)".
 
+### Changed
+
+- Mirage Link: the layout sizes itself, follows Windows display scaling and uses a larger font, so nothing is cut
+  off; a *Mirage Arena* box says in plain words what the lobby and a match are doing; the test switches moved to a
+  *Testing* row (*Go online without a session*, ghost test, PSP movement sync). Session lists no longer overlap their
+  rows.
+
+### Fixed
+
+- The way to join a match could never be used: it waited for the lobby's menu to be idle at 0, but the online lobby
+  idles at 6.
+- Joining at the centre circle failed for a player who went online without using the lobby's arrival pad: the
+  lobby had never looked up its hub (circle, terminal, transporter). MirageNet now does that when the lobby goes
+  online, and lights the circle with the reaction range the game uses.
+- A joined player was left out of the match unless they stood in the centre circle when the recruiter started (the
+  match then started solo). Everyone who joined now goes along; their game steps them into the circle.
+- Match data the arena needs was missing: like the PSP library, a joiner's own buffer now carries the host's block
+  (phase, timer, settings), and channel A starts empty when the match mode begins. Without it the setup step would
+  stall and the players would not appear to each other.
+- The other player's name in a match no longer falls back to a placeholder (the buffer's name flag is set).
+- Both players ended up in separate arena matches: when the game loaded the arena map, its match object was briefly
+  gone (the arena room builds a new one) and MirageNet took that for the end of the match. It stopped the connection
+  on both sides, and each game ran a match of its own. The match now runs through the map change and ends when the
+  game is back in the lobby (or has left the Mirage Arena).
+- A joined player could not use any button or the controller again, in the match and back in the lobby: stepping
+  into the centre circle sets the game's input lock, which only the recruiter's start question releases. MirageNet
+  now releases it for joiners. It also releases this lock in the Mirage Arena whenever nothing else would.
+- A player who left a match kept appearing present to the others: an empty buffer is no longer taken as match data.
+- After a match, nothing of it is left behind: the player numbers, the host flag and the player's number in the match
+  info are reset, so a later solo match starts clean.
+
 ### Protocol
 
 - LAN and direct IP use UDP protocol version 2, and the session protocol is 4: every player must update. An older
@@ -58,6 +89,8 @@ must update.
   out).
 - The session HELLO no longer carries the password; the transport handshake proves it before the session starts.
 - The handshake starts with a stateless cookie round trip (HELLO, COOKIE, HELLO with the cookie).
+- New reliable session events for arena matches (recruit, join, accept, deny, ready, leave, start, cancel). Every
+  player must update; different builds are refused at the handshake anyway.
 
 ### Security
 
@@ -92,42 +125,6 @@ must update.
   issues, all fixed with regression tests; the list is in
   [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md#11-review-findings-and-fixes).
 - `MirageNet.ini` still stores the password in plain text.
-
-### Changed
-
-- Mirage Link: the layout sizes itself, follows Windows display scaling and uses a larger font, so nothing is cut
-  off; a *Mirage Arena* box says in plain words what the lobby and a match are doing; the test switches moved to a
-  *Testing* row (*Go online without a session*, ghost test, PSP movement sync). Session lists no longer overlap their
-  rows.
-
-### Fixed
-
-- The way to join a match could never be used: it waited for the lobby's menu to be idle at 0, but the online lobby
-  idles at 6.
-- Joining at the centre circle failed for a player who went online without using the lobby's arrival pad: the
-  lobby had never looked up its hub (circle, terminal, transporter). MirageNet now does that when the lobby goes
-  online, and lights the circle with the reaction range the game uses.
-- A joined player was left out of the match unless they stood in the centre circle when the recruiter started (the
-  match then started solo). Everyone who joined now goes along; their game steps them into the circle.
-- Match data the arena needs was missing: like the PSP library, a joiner's own buffer now carries the host's block
-  (phase, timer, settings), and channel A starts empty when the match mode begins. Without it the setup step would
-  stall and the players would not appear to each other.
-- The other player's name in a match no longer falls back to a placeholder (the buffer's name flag is set).
-- Both players ended up in separate arena matches: when the game loaded the arena map, its match object was briefly
-  gone (the arena room builds a new one) and MirageNet took that for the end of the match. It stopped the connection
-  on both sides, and each game ran a match of its own. The match now runs through the map change and ends when the
-  game is back in the lobby (or has left the Mirage Arena).
-- A joined player could not use any button or the controller again, in the match and back in the lobby: stepping
-  into the centre circle sets the game's input lock, which only the recruiter's start question releases. MirageNet
-  now releases it for joiners. It also releases this lock in the Mirage Arena whenever nothing else would.
-- A player who left a match kept appearing present to the others: an empty buffer is no longer taken as match data.
-- After a match, nothing of it is left behind: the player numbers, the host flag and the player's number in the match
-  info are reset, so a later solo match starts clean.
-
-### Protocol
-
-- New reliable session events for arena matches (recruit, join, accept, deny, ready, leave, start, cancel). Every
-  player must update; different builds are refused at the handshake anyway.
 
 ## [0.1.0]
 
