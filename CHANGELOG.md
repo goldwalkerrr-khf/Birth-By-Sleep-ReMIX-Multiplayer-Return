@@ -149,6 +149,15 @@ must update.
 - `uninstall -Purge` in Windows PowerShell 5.1 removes a junction or symbolic link (the `MirageNet` folder itself or
   anything inside it) as a link only, and leaves the folder it points to as it is. The Linux uninstaller already
   worked this way.
+- LAN and direct IP: when the host's refusal of a password proof is lost on the way (wrong password, lockout, a
+  failed handshake, host full), the guest's next resend of its proof gets the same refusal again. The guest shows the
+  real reason within about a second instead of "the host is busy or not answering" after 15 s.
+- Steam hosting: a lobby member who leaves and joins the lobby again is accepted and contacted again, also with
+  `SteamCallbacks=false`.
+- LAN scan: the list holds at most 64 sessions (the first that answer), and duplicates are found with one lookup
+  each; when the list is full, the scan's finish line says so.
+- Direct IP: a port outside 1-65535 is refused with a message, in the Mirage Link window and in the join itself,
+  before anything changes: the current session is kept, and no new one is left waiting in Connecting.
 
 ### Protocol
 
@@ -202,6 +211,14 @@ must update.
   and at most 16 per player at a time, so each player keeps room in the queue.
 - A guest passes session events and state on only once it has joined, and only from session slots.
 - Text in the game's windows and banners carries no `%` (shown as `?`).
+- A repeated proof of a refused attempt is answered from a table of recent refusals: address, port, nonce and
+  connection id must all match; at most 128 entries, each kept 5 s, twice the most refusals the handshake limits
+  allow in that time. The refusal sent again is smaller than the proof, goes only to that attempt's address and port,
+  shares the refusal budget and is not checked or counted again. Guests already handle a refusal at that step, so
+  this needs no update on their side.
+- The key and IV arrays a handshake derives are zeroed once the channel has its own copies (both sides), on the host
+  when a proof is wrong, and on the guest when its attempt ends without a connection (refused, timed out, a wrong
+  host proof). Best effort, as for closed connections.
 
 ## [0.1.0]
 

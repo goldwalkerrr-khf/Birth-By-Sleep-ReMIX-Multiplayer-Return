@@ -33,7 +33,12 @@ and global handshake rates and the 256-bit SRP private values (it prints the mea
 source unable to drain the reply budgets, the lockout table on a scripted clock, a source scan for `System.Random`,
 key epochs with a lowered limit) and of the third (`Hardening3Tests`: a guest joining while 16, 32 and 64 addresses flood
 cookie-valid HELLOs, the guest's timeout and its text, the fair-turn table's order and bounds, LAN scans under a slow
-spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes).
+spoofer of the scanner's address, keys wiped when a connection ends, a source scan for the SRP classes), and the
+network edge cases: a lost REFUSE sent again within the refusal budget and the recent-refusals table's bounds and
+size (`LostRefuseTests`), the key and IV arrays a handshake derives zeroed after a connection and after a failed
+attempt (`KeyWipeTests`), the LAN scan list's cap and duplicates (`ScanListTests`), a direct-IP port outside 1-65535
+refused with the current session kept (`JoinPortTests`), and a Steam lobby member who left and came back probed again
+(`LobbyMemberTests`).
 
 Of these tests, the ones that depend on timing check counts (replies, handshakes, attempts) against a limit, except for
 one with a time limit, named below. Some run on a scripted clock (`UdpTransport.TestClock`, `Session.TestClock`): the
