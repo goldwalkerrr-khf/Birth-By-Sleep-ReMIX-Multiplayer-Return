@@ -104,8 +104,9 @@ questions. It refuses while the game is running, then:
   else's, so it stays;
 * removes the config only if it is MirageNet's (it names `MirageNet.Loader`);
 * puts back the config backup recorded at install, and lists any other `...exe.config.bak-*` backup the record
-  doesn't name as kept. Without a record it doesn't guess: it names the newest `...exe.config.bak-*` file, and
-  `-RestoreBackup` restores it;
+  doesn't name as kept; when nothing was put back, the newest one carries the hint to run `-RestoreBackup` next
+  (not under `-WhatIf`, which leaves the record in place). Without a record it doesn't guess: it names the newest
+  `...exe.config.bak-*` file, and `-RestoreBackup` restores it;
 * removes the install record and keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`.
   `-Purge` removes a junction or symbolic link (the folder itself or one inside it) as a link only, never the
   contents of the folder it points to;

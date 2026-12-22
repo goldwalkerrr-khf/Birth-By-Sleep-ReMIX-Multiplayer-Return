@@ -283,20 +283,29 @@ Case 'a reinstall after the MirageNet folder was removed records the earlier bac
     Check 'uninstall restores it' (-not $u.Error -and $u.Output -match 'Restored:') "$($u.Error) $($u.Output)"
     Check 'folder is back as before' ((Snapshot $g) -eq $before) (Snapshot $g)
     # A record that doesn't name the backup (as an earlier version's reinstall left it): the backup is listed as kept,
-    # and the summary doesn't say the folder is as before.
+    # and the summary doesn't say the folder is as before. An older backup is there too: -RestoreBackup restores only
+    # the newest, so only that one gets the hint, and a dry run (the record stays) gives none.
     $g2 = New-Game
     [System.IO.File]::WriteAllText((Join-Path $g2 $configName), $foreignConfig)
+    $old2 = "$configName.bak-20200101-000000"
+    [System.IO.File]::WriteAllText((Join-Path $g2 $old2), $foreignConfig)
     $before2 = Snapshot $g2
     $null = Run $install @{ GameDir = $g2 }
-    $bak2 = @(Get-ChildItem -LiteralPath $g2 -Filter '*.bak-*')[0].Name
+    $bak2 = @(Get-ChildItem -LiteralPath $g2 -Filter '*.bak-*' | Sort-Object Name -Descending)[0].Name
+    Check 'install made a new backup next to the older one' ($bak2 -ne $old2) $bak2
     $manifestFile = Join-Path $g2 'MirageNet/install.json'
     $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
     $m.configBackup = $null
     [System.IO.File]::WriteAllText($manifestFile, ($m | ConvertTo-Json -Depth 5))
+    $hint = "doesn't name, not restored; run uninstall.cmd -RestoreBackup to restore it)"
+    $w2 = Run $uninstall @{ GameDir = $g2; WhatIf = $true }
+    Check 'a dry run gives no -RestoreBackup hint' (-not $w2.Error -and $w2.Output -notmatch '-RestoreBackup') "$($w2.Error) $($w2.Output)"
     $u2 = Run $uninstall @{ GameDir = $g2 }
     Check 'an unrecorded backup is listed as kept' (-not $u2.Error -and (Test-Path -LiteralPath (Join-Path $g2 $bak2)) -and $u2.Output -match ('Kept:\s+' + [regex]::Escape($bak2))) "$($u2.Error) $($u2.Output)"
+    Check 'the older unrecorded backup is listed as kept too' ($u2.Output -match ('Kept:\s+' + [regex]::Escape($old2))) $u2.Output
     Check 'the summary does not say the folder is as before' ($u2.Output -notmatch 'as it was before') $u2.Output
-    Check 'says how to restore it' ($u2.Output -match '-RestoreBackup') $u2.Output
+    Check 'says how to restore the newest one' ($u2.Output.Contains("$bak2 (backup the install record $hint")) $u2.Output
+    Check 'no hint for the older one' (-not $u2.Output.Contains("$old2 (backup the install record $hint")) $u2.Output
     $u3 = Run $uninstall @{ GameDir = $g2; RestoreBackup = $true }
     Check '-RestoreBackup then restores it' (-not $u3.Error -and (Snapshot $g2) -eq $before2) "$($u3.Error) $(Snapshot $g2)"
 }

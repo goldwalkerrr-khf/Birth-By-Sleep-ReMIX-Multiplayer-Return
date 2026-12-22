@@ -155,13 +155,20 @@ if [[ -n $BACKUP ]]; then
 fi
 # With a record, a backup the installer made that the record doesn't name (left by an install whose record was lost)
 # is not restored, only listed, so the summary never says the folder is as before while one is left. Once the record
-# is gone, --restore-backup restores the newest one.
+# is gone, --restore-backup restores the newest one, so only that one gets the hint, and only when this run removes
+# the record (not under --what-if) and nothing was restored into a free config place.
 if ((MANIFEST_OK)); then
-    hint=''
-    if ((${#RESTORED[@]} == 0)) && { ((CONFIG_IS_MINE)) || [[ ! -e $CONFIG ]]; }; then hint='; run uninstall.sh --restore-backup to restore it'; fi
+    newest=''
+    if ((!WHAT_IF && ${#RESTORED[@]} == 0)) && { ((CONFIG_IS_MINE)) || [[ ! -e $CONFIG ]]; }; then
+        for f in "$GAME_DIR/$CONFIG_NAME".bak-*; do
+            if [[ -f $f ]]; then newest=${f##*/}; fi   # the one --restore-backup picks: the last in name order
+        done
+    fi
     for f in "$GAME_DIR/$CONFIG_NAME".bak-*; do
         name=${f##*/}
         if [[ -f $f ]] && valid_backup_name "$name" && [[ $name != "$BACKUP" ]]; then
+            hint=''
+            if [[ $name == "$newest" ]]; then hint='; run uninstall.sh --restore-backup to restore it'; fi
             KEPT+=("$name (backup the install record doesn't name, not restored$hint)")
         fi
     done

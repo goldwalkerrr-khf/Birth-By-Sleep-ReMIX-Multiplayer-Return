@@ -370,19 +370,29 @@ case_lost_record() {
     ((RC == 0)) && [[ $OUT == *'Restored:'* ]]; check 'uninstall restores it' $? "$OUT"
     [[ $(snapshot "$G") == "$before" ]]; check 'folder is back as before' $? "$(snapshot "$G")"
     # A record that doesn't name the backup (as an earlier version's reinstall left it): the backup is listed as kept,
-    # and the summary doesn't say the folder is as before.
+    # and the summary doesn't say the folder is as before. An older backup is there too: --restore-backup restores
+    # only the newest, so only that one gets the hint, and a dry run (the record stays) gives none.
+    local old hint
     new_game
     printf '%s' "$FOREIGN" > "$G/$CONFIG_NAME"
+    old="$CONFIG_NAME.bak-20200101-000000"
+    printf '%s' "$FOREIGN" > "$G/$old"
     before=$(snapshot "$G")
     run "$INSTALL" --game-dir "$G"
     local -a baks3=("$G/$CONFIG_NAME".bak-*)
-    bak=${baks3[0]##*/}
+    bak=${baks3[${#baks3[@]} - 1]##*/}
+    [[ $bak != "$old" ]]; check 'install made a new backup next to the older one' $? "${baks3[*]}"
     m=$(manifest_of "$G")
     printf '%s\n' "${m/\"configBackup\": \"$bak\"/\"configBackup\": null}" > "$G/MirageNet/install.json"
+    hint='not restored; run uninstall.sh --restore-backup to restore it)'
+    run "$UNINSTALL" --game-dir "$G" --what-if
+    ((RC == 0)) && [[ $OUT != *--restore-backup* ]]; check 'a dry run gives no --restore-backup hint' $? "$OUT"
     run "$UNINSTALL" --game-dir "$G"
     ((RC == 0)) && [[ -f $G/$bak && $OUT =~ Kept:\ +"$bak" ]]; check 'an unrecorded backup is listed as kept' $? "$OUT"
+    [[ $OUT =~ Kept:\ +"$old" ]]; check 'the older unrecorded backup is listed as kept too' $? "$OUT"
     [[ $OUT != *'as it was before'* ]]; check 'the summary does not say the folder is as before' $? "$OUT"
-    [[ $OUT == *--restore-backup* ]]; check 'says how to restore it' $? "$OUT"
+    [[ $OUT == *"$bak (backup the install record doesn't name, $hint"* ]]; check 'says how to restore the newest one' $? "$OUT"
+    [[ $OUT != *"$old (backup the install record doesn't name, $hint"* ]]; check 'no hint for the older one' $? "$OUT"
     run "$UNINSTALL" --game-dir "$G" --restore-backup
     ((RC == 0)) && [[ $(snapshot "$G") == "$before" ]]; check '--restore-backup then restores it' $? "$OUT $(snapshot "$G")"
 }

@@ -142,13 +142,22 @@ if ($backup) {
 }
 # With a record, a backup the installer made that the record doesn't name (left by an install whose record was lost)
 # is not restored, only listed, so the summary never says the folder is as before while one is left. Once the record
-# is gone, -RestoreBackup restores the newest one.
+# is gone, -RestoreBackup restores the newest one, so only that one gets the hint, and only when this run removes the
+# record (not under -WhatIf) and nothing was restored into a free config place.
 if ($manifest) {
-    $hint = ''
-    if ($restored.Count -eq 0 -and ($configIsMine -or -not (Test-Path -LiteralPath $config))) { $hint = '; run uninstall.cmd -RestoreBackup to restore it' }
+    $newestName = $null
+    if (-not $WhatIf -and $restored.Count -eq 0 -and ($configIsMine -or -not (Test-Path -LiteralPath $config))) {
+        # The one -RestoreBackup picks: the last in name order.
+        $newestAll = Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File | Sort-Object Name -Descending | Select-Object -First 1
+        if ($newestAll) { $newestName = $newestAll.Name }
+    }
     $unnamed = @(Get-ChildItem -LiteralPath $GameDir -Filter "$configName.bak-*" -File |
         Where-Object { (Test-BackupName $_.Name) -and $_.Name -ne $backup } | Sort-Object Name)
-    foreach ($f in $unnamed) { $kept.Add("$($f.Name) (backup the install record doesn't name, not restored$hint)") }
+    foreach ($f in $unnamed) {
+        $hint = ''
+        if ($f.Name -eq $newestName) { $hint = '; run uninstall.cmd -RestoreBackup to restore it' }
+        $kept.Add("$($f.Name) (backup the install record doesn't name, not restored$hint)")
+    }
 }
 
 # MirageNet\: the install record goes; settings, logs and research dumps stay unless -Purge.
