@@ -282,7 +282,11 @@ python tools/re/psp/test_iso9660.py
 Tests `tools/re/psp/iso9660.py` with Python 3's standard library only, on tiny ISO9660 images it writes to a temporary
 folder: listing and extracting a normal image, and extracting only the named files; record names that are empty, `.`
 or `..`, or hold `/`, `\` or `:`, are refused with an error and nothing is written outside the output folder; a
-directory record pointing back at a directory being read is refused as a loop. CI doesn't run it.
+directory record pointing back at a directory being read is refused as a loop; directories nested deeper than
+`MAX_DEPTH` (64) and walks reading more than `MAX_RECORDS` (1,000,000) directory records end with an error (a chain of
+1100 directories and a fan-out of 2^40 paths); a file and a directory with the same name, a record cut off by the end
+of the image or shorter than its own fields or name, a file that is not an image and a missing file each end in one
+`iso9660: ...` error line without a traceback. CI doesn't run it.
 
 ## CI
 
