@@ -54,6 +54,7 @@ namespace MirageNet.Game
         private static long _requestedAtMs;
         private const uint KnownButtons = 0x00F000F0u | 0xF000u | 0x0300u | 0x0008u | 0x0001u;
         private static uint _seenButtons;
+        private static MatchNet.Phase _matchPhase = MatchNet.Phase.Idle;
 
         /// <summary>Opens the window as soon as the game is free (game thread; the terminal's question closes first).</summary>
         public static void RequestOpen(string how)
@@ -82,6 +83,9 @@ namespace MirageNet.Game
             bool focused = GetForegroundWindow() == *(IntPtr*)Native.Rva(RvaGameWindow);
             ushort padLock = *(ushort*)Native.Rva(RvaPadLock);
             uint pressed = padLock == 0 ? *(uint*)Native.Rva(RvaPadPressed) : 0;
+            MatchNet.Phase phase = MatchNet.CurrentPhase;
+            bool matchStarted = ClosesForMatch(_matchPhase, phase);
+            _matchPhase = phase;
 
             // Which buttons the player's controller sends, once each: tells which ones could open the window.
             uint unknown = pressed & ~KnownButtons & ~_seenButtons;
@@ -123,6 +127,12 @@ namespace MirageNet.Game
                 _f9Down = true;
                 return;
             }
+            if (matchStarted)
+            {
+                Log.Info("InGameLink: closed for the match start");
+                Close();
+                return;
+            }
 
             LinkState s = Snapshot();
             LinkAction a = default(LinkAction);
@@ -152,6 +162,15 @@ namespace MirageNet.Game
                     GameUi.SetPanelText(_handle, GameUi.PanelBody, text);
                 }
             }
+        }
+
+        /// <summary>
+        /// True when a match starts (or its arena appears) between two ticks: an open window closes then, since it
+        /// keeps the player stopped and the arena loads. A window opened during the match stays.
+        /// </summary>
+        public static bool ClosesForMatch(MatchNet.Phase was, MatchNet.Phase now)
+        {
+            return now != was && (now == MatchNet.Phase.Starting || now == MatchNet.Phase.Launched);
         }
 
         /// <summary>A failure in the tick turns the in-game Mirage Link off (the window keeps working).</summary>

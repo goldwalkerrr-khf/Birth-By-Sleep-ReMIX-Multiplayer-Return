@@ -409,5 +409,5 @@ page), Left/Right change the character or move between the address fields, L/R c
 Please check that the text fits the window on every page, that hosting and joining (Steam, LAN and by address),
 chat (quick lines and typing on the keyboard: Enter sends, Esc cancels), the character and ready switches,
 *Leave* and the question before joining a session marked *can't join* (No selected) behave as in the Mirage Link
-window, and that the window closes cleanly. The log lines start with
+window, and that the window closes cleanly (by itself too when a match starts while it is open). The log lines start with
 `InGameLink:` (they never contain names or chat text).

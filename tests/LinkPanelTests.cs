@@ -172,6 +172,21 @@ internal static class LinkPanelTests
         Check(a.Command == LinkCommand.JoinAddress && a.Host == "192.168.1.5" && a.Port == 7777, "Yes tries the LAN join");
     }
 
+    /// <summary>An open window closes when a match starts (the arena loads), and only then: it can be opened in a match.</summary>
+    public static void WindowClosesWhenAMatchStarts()
+    {
+        foreach (MatchNet.Phase was in new[] { MatchNet.Phase.Idle, MatchNet.Phase.Recruiting, MatchNet.Phase.Joining, MatchNet.Phase.Joined })
+        {
+            Check(InGameLink.ClosesForMatch(was, MatchNet.Phase.Starting), "the start from " + was + " closes the window");
+            Check(InGameLink.ClosesForMatch(was, MatchNet.Phase.Launched), "the launch from " + was + " closes the window");
+            Check(!InGameLink.ClosesForMatch(was, was), "no change in " + was + ": the window stays");
+        }
+        Check(InGameLink.ClosesForMatch(MatchNet.Phase.Starting, MatchNet.Phase.Launched), "the arena appearing closes a window opened during the start");
+        Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Launched, MatchNet.Phase.Launched), "a window opened in the match stays");
+        Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Launched, MatchNet.Phase.Idle), "the match ending does not close it");
+        Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Idle, MatchNet.Phase.Joining), "asking to join does not close it");
+    }
+
     public static void AddressAndTyping()
     {
         int[] f;

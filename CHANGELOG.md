@@ -79,6 +79,8 @@ must update.
   ellipsis becomes three dots) no longer make a line wider than 44 characters.
 - The in-game Mirage Link asks before joining a Steam lobby or LAN session marked *can't join*, as the Mirage Link
   window does: the reason, then *Try anyway?* with No selected.
+- The in-game Mirage Link's window closes by itself when an arena match starts while it is open, so it no longer
+  keeps the player stopped over the arena's load.
 - The other players are visible in the lobby again (only their keyblades showed after the previous change), and in
   matches a remote player's body is kept opaque; the log now records how both players are drawn.
 - Arena matches: the invited player's game crashed two seconds after the host's first Command Style change, while
