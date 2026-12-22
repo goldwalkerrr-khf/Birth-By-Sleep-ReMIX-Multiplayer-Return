@@ -128,12 +128,13 @@ as sent.
 
 ## Deleting everything
 
-* **Windows:** `uninstall.cmd -Purge` removes MirageNet's two files next to the exe and the whole `MirageNet` folder:
-  settings, logs, research dumps, the test copy's saves and the install record. Without `-Purge`, the uninstaller keeps
-  the folder (except the install record). See [INSTALL.md](INSTALL.md#uninstall).
+* **Windows:** `uninstall.cmd -Purge` removes MirageNet's three files next to the exe (`MirageNet.dll`,
+  `BouncyCastle.Cryptography.dll` unless it may be another mod's, and the `.exe.config`) and the whole `MirageNet`
+  folder: settings, logs, research dumps, the test copy's saves and the install record. Without `-Purge`, the
+  uninstaller keeps the folder (except the install record). See [INSTALL.md](INSTALL.md#uninstall).
 * **Linux and Steam Deck:** `bash scripts/uninstall.sh --purge` does the same.
-* **By hand:** delete `MirageNet.dll`, `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` and the `MirageNet`
-  folder from the game folder.
+* **By hand:** delete `MirageNet.dll`, `BouncyCastle.Cryptography.dll` (unless another mod uses it),
+  `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` and the `MirageNet` folder from the game folder.
 
 What other players' MirageNet showed them, and what Steam keeps about your lobbies and rich presence, is outside
 MirageNet's reach.
