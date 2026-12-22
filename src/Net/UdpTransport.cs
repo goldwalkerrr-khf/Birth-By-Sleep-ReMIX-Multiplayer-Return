@@ -84,9 +84,9 @@ namespace MirageNet.Net
         internal const double HandshakeRatePerSecond = 8, HandshakeBurst = 8;
         internal const double HandshakeRatePerAddress = 0.5, HandshakeBurstPerAddress = 4;
         internal const int HandshakeTickMs = 125, HelloWaitMs = 1000;
-        // While hosting, LAN discovery replies and refusals to older builds each have their own budget (a burst, then a
-        // rate), and each source address its own small share of it. Only a valid query or CONNECT takes from a budget;
-        // over it, the datagram is dropped unanswered.
+        // While hosting, LAN discovery replies and refusals (to older builds, and again to a repeated PROOF of a refused
+        // attempt) each have their own budget (a burst, then a rate), and each source address its own small share of it.
+        // Only a valid query, CONNECT or repeat takes from a budget; over it, the datagram is dropped unanswered.
         internal const double ReplyRatePerSecond = 20, ReplyBurst = 40;
         internal const double ReplyRatePerSource = 2, ReplyBurstPerSource = 4;
         // A LAN scan sends 4 queries (2 to each of two broadcast targets); a source's discovery share lets two scans in
@@ -277,6 +277,7 @@ namespace MirageNet.Net
         private readonly HandshakeQueue<WaitingHello> _helloQueue = new HandshakeQueue<WaitingHello>();
         private long _lastServeMs = long.MinValue;
         private readonly RateLimit _refusalLimit = new RateLimit(ReplyRatePerSecond, ReplyBurst, ReplyRatePerSource, ReplyBurstPerSource);
+        private readonly RecentRefusals _recentRefusals = new RecentRefusals();
         private byte[] _cookieKey, _previousCookieKey;
         private long _cookieKeyMs;
         private ulong _cookieSlot;
@@ -1097,11 +1098,22 @@ namespace MirageNet.Net
             SendHandshake(c.Proof, c);
         }
 
-        /// <summary>Host, message 3: check the proof; connect and answer with ACCEPT, or refuse and forget.</summary>
+        /// <summary>
+        /// Host, message 3: check the proof; connect and answer with ACCEPT, or refuse and forget the attempt (keeping
+        /// only the refusal, for a repeat).
+        /// </summary>
         private void HandleProof(IPEndPoint from, uint nonce, uint connId, byte[] buf, int offset, int count)
         {
             Conn c = FindHostSide(from, nonce);
-            if (c == null || c.ConnId != connId) return;
+            if (c == null)
+            {
+                // A repeated PROOF of an attempt refused within RecentRefusals.KeepMs: our REFUSE was lost. The same REFUSE
+                // again, within the refusal budget; nothing is checked or counted again.
+                string refused = AcceptIncoming ? _recentRefusals.Find(from, nonce, connId, Now) : null;
+                if (refused != null && _refusalLimit.Take(from.Address, Now)) Refuse(from, nonce, refused);
+                return;
+            }
+            if (c.ConnId != connId) return;
             if (c.State == ConnState.Connected)
             {
                 Emit(c.Accept, c.Accept.Length, from, null); // a repeated PROOF: our ACCEPT was lost
@@ -1113,8 +1125,7 @@ namespace MirageNet.Net
             {
                 // The address was locked out while this handshake was open: refused without checking the proof, so
                 // the lockout allows exactly PasswordAttemptLimit wrong passwords per window.
-                Remove(c, "handshake refused");
-                Refuse(from, nonce, locked);
+                RefuseProof(c, locked);
                 return;
             }
             byte[] hostProof;
@@ -1122,7 +1133,6 @@ namespace MirageNet.Net
             ProofResult result = c.Host.OnProof(c.Hello, c.Challenge, buf, offset, count, out hostProof, out channel);
             if (result != ProofResult.Ok)
             {
-                Remove(c, "handshake failed");
                 // With a password, a proof that isn't one (wrong length, A = 0 mod N) counts toward the lockout like a
                 // wrong one: either way the host paid for the exponentiations, and only the address's owner can send it.
                 if (result == ProofResult.WrongPassword || c.Host.Mode == HandshakeMode.Password)
@@ -1130,14 +1140,13 @@ namespace MirageNet.Net
                     var wp = WrongPassword;
                     if (wp != null) wp(from.Address);
                 }
-                Refuse(from, nonce, result == ProofResult.WrongPassword ? "wrong session password" : "the handshake failed (damaged or changed on the way)");
+                RefuseProof(c, result == ProofResult.WrongPassword ? "wrong session password" : "the handshake failed (damaged or changed on the way)");
                 return;
             }
             if (ConnectedCount() >= MaxConnections)
             {
                 channel.Close();
-                Remove(c, "host full");
-                Refuse(from, nonce, "the host is full");
+                RefuseProof(c, "the host is full");
                 return;
             }
             c.Channel = channel;
@@ -1152,6 +1161,14 @@ namespace MirageNet.Net
             c.Announced = true;
             var h = Connected;
             if (h != null) h(c.Handle);
+        }
+
+        /// <summary>Host: forgets a handshake refused at its PROOF and sends the REFUSE, remembering it for a repeat.</summary>
+        private void RefuseProof(Conn c, string reason)
+        {
+            Remove(c, "handshake refused");
+            _recentRefusals.Add(c.Remote, c.Nonce, c.ConnId, reason, Now);
+            Refuse(c.Remote, c.Nonce, reason);
         }
 
         /// <summary>Guest, message 4: check the host's proof, then the connection is up.</summary>
@@ -1297,6 +1314,8 @@ namespace MirageNet.Net
             if (c.ConnId != 0 && _byConnId.TryGetValue(c.ConnId, out mapped) && mapped == c) _byConnId.Remove(c.ConnId);
             if (c.Channel != null) c.Channel.Close(); // keys zeroed (best effort; the library keeps its own copies)
             c.Channel = null;
+            if (c.Guest != null) c.Guest.Clear(); // a guest's attempt that never connected: its derived keys are zeroed
+            c.Guest = null;
             if (!c.Announced) return; // a host-side handshake that never connected: nobody knew about it
             var h = Disconnected;
             if (h != null) h(c.Handle, reason);

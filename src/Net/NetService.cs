@@ -140,6 +140,9 @@ namespace MirageNet.Net
         private static long _scanEndsMs;
         private static uint _scanNonce;
         private static readonly List<LanHostInfo> ScanResults = new List<LanHostInfo>();
+        private static readonly HashSet<IPEndPoint> ScanSeen = new HashSet<IPEndPoint>();
+        /// <summary>Sessions one LAN scan lists at most; further replies are dropped, so the list stays small.</summary>
+        internal const int MaxScanResults = 64;
         private static long _nextSteamInitMs;
         private static long _nextMemberPollMs;
         private static long _nextStateMs;
@@ -354,8 +357,16 @@ namespace MirageNet.Net
             Ui("Hosting \"" + sessionName + "\"" + hint, "Hosting" + hint);
         }
 
+        /// <summary>True for a UDP port a host can be reached on: 1 to 65535.</summary>
+        public static bool IsValidPort(int port)
+        {
+            return port >= 1 && port <= 65535;
+        }
+
         public static void JoinUdp(string host, int port)
         {
+            // Checked before anything changes: a bad port is refused with a message, and no session starts.
+            if (!IsValidPort(port)) { Ui("Invalid port " + port + ": use a port from 1 to 65535"); return; }
             LeaveSession("joining another session");
             if (!EncryptionAvailable()) return;
             IPAddress address;
@@ -372,10 +383,11 @@ namespace MirageNet.Net
                 }
                 if (address == null) { Ui("No IPv4 address for \"" + host + "\""); return; }
             }
+            var remote = new IPEndPoint(address, port);
             var transport = new UdpTransport(0);
             Session s = Session.CreateGuest(transport, Local, -1);
             StartSession(s);
-            s.SetHostConnection(transport.Connect(new IPEndPoint(address, port)));
+            s.SetHostConnection(transport.Connect(remote));
             Ui("Connecting to " + address + ":" + port + " ...");
         }
 
@@ -393,6 +405,7 @@ namespace MirageNet.Net
             }
             _scanNonce = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0); // matches replies to this scan; not guessable
             ScanResults.Clear();
+            ScanSeen.Clear();
             _scanner.UnconnectedReceived += OnScanReply;
             byte[] query = LanDiscovery.Query(_scanNonce);
             foreach (IPAddress target in BroadcastTargets())
@@ -525,7 +538,8 @@ namespace MirageNet.Net
                     _scanner.Dispose();
                     _scanner = null;
                     LanHosts = new List<LanHostInfo>(ScanResults);
-                    Ui("LAN scan finished: " + ScanResults.Count + " session(s) found.");
+                    Ui("LAN scan finished: " + ScanResults.Count + " session(s) found" +
+                       (ScanResults.Count >= MaxScanResults ? " (the list is full; the first " + MaxScanResults + " are shown)." : "."));
                 }
             }
 
@@ -573,13 +587,29 @@ namespace MirageNet.Net
             if (_steamTransport != null && Lobby.IsOwner && now >= _nextMemberPollMs)
             {
                 _nextMemberPollMs = now + 1000;
-                foreach (ulong member in Lobby.Members())
+                foreach (ulong member in NewLobbyMembers(KnownLobbyMembers, Lobby.Members(), SteamApi.LocalSteamId))
                 {
-                    if (member == SteamApi.LocalSteamId || !KnownLobbyMembers.Add(member)) continue;
                     SteamApi.AcceptSession(member);
                     _steamTransport.Probe(member);
                 }
             }
+        }
+
+        /// <summary>
+        /// The host's member poll: forgets members who are no longer in the lobby, so one who leaves and comes back is
+        /// accepted and probed again (their session was closed when their peer was removed), and returns the members not
+        /// seen before (never self).
+        /// </summary>
+        internal static List<ulong> NewLobbyMembers(HashSet<ulong> known, IEnumerable<ulong> members, ulong self)
+        {
+            var present = new HashSet<ulong>(members);
+            known.IntersectWith(present);
+            var fresh = new List<ulong>();
+            foreach (ulong member in members)
+            {
+                if (member != self && known.Add(member)) fresh.Add(member);
+            }
+            return fresh;
         }
 
         private static bool _lobbyEventsHooked;
@@ -673,18 +703,19 @@ namespace MirageNet.Net
             _udpHost.SendUnconnected(from, reply, 0, reply.Length);
         }
 
+        /// <summary>
+        /// One reply to the running scan: listed once per endpoint (a set, so each reply costs one lookup), and only
+        /// while the list has room (MaxScanResults); names are filtered only for replies that are kept.
+        /// </summary>
         private static void OnScanReply(IPEndPoint from, byte[] data, int offset, int count)
         {
+            if (ScanResults.Count >= MaxScanResults) return;
             LanHostInfo info = LanDiscovery.ReadReply(from, data, offset, count, _scanNonce);
-            if (info == null) return;
+            if (info == null || !ScanSeen.Add(info.EndPoint)) return;
             // Names other players typed go through the word filter; the build id and the join reason are left alone.
             info.Name = Shown(info.Name);
             info.HostName = Shown(info.HostName);
             info.Mode = Shown(info.Mode);
-            foreach (LanHostInfo existing in ScanResults)
-            {
-                if (existing.EndPoint.Equals(info.EndPoint)) return;
-            }
             ScanResults.Add(info);
         }
 

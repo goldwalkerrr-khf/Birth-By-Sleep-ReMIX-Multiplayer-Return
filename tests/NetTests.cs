@@ -83,6 +83,12 @@ internal static class NetTests
         Add("Hardening 3: two back-to-back scans are answered while a 2/s spoofer uses the same address", Hardening3Tests.ScanSurvivesSpoofer);
         Add("Hardening 3: a closed connection's keys are zeroed and its channel refuses to seal", Hardening3Tests.ChannelWipedOnClose);
         Add("Hardening 3: only the 256-bit SRP classes are constructed", Hardening3Tests.OnlyShortExponentSrp);
+        Add("UDP: a lost REFUSE of a wrong password is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseWrongPassword);
+        Add("UDP: a lost REFUSE of a lockout at PROOF is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseLockout);
+        Add("UDP: the recent-refusals table matches the exact attempt, expires and stays bounded", LostRefuseTests.RecentRefusalsBounded);
+        Add("UDP: the recent-refusals table holds twice the most refusals the handshake limits allow within its 5 s", LostRefuseTests.RecentRefusalsHoldWorstCase);
+        Add("UDP: the key sets a handshake derives are zeroed once the channel has its copies", KeyWipeTests.HandshakeKeysZeroed);
+        Add("UDP: a guest's derived keys are zeroed when its attempt is refused, times out or gets a wrong host proof", KeyWipeTests.GuestKeysZeroedOnFailure);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
@@ -96,6 +102,9 @@ internal static class NetTests
         Add("LAN discovery datagrams over loopback", Discovery);
         Add("Join check: protocol, game version and MirageNet build each give a reason", JoinCheckReasons);
         Add("LAN discovery shows a different MirageNet build as not joinable", DiscoveryShowsBuild);
+        Add("LAN scan: the list is capped, without duplicates, and keeps the first sessions found", ScanListTests.ScanListIsCapped);
+        Add("Direct IP: a port outside 1-65535 is refused before anything changes, and a running session is kept", JoinPortTests.OutOfRangePortStartsNoSession);
+        Add("Steam lobby: a member who left and came back is accepted and probed again", LobbyMemberTests.RejoinedMemberIsProbedAgain);
         Add("Native: research stubs count calls, record 'this' and forward to the original", NativeTests.VtableStub);
         Add("Native: import-slot hook routes through managed code and back", NativeTests.ImportSlotHook);
         Add("Native: safe reads of unmapped memory fail instead of crashing", NativeTests.SafeReads);
@@ -245,6 +254,7 @@ internal static class NetTests
             UdpTransport.TestClock = null;
             UdpTransport.TestDropFilter = null;
             UdpTransport.TestWireTap = null;
+            UdpCrypto.TestDerived = null;
             Session.SilenceTimeoutMs = 12000;
             Session.HeartbeatIntervalMs = 1000;
         }
