@@ -25,6 +25,15 @@ namespace MirageNet.Core
     }
 
     /// <summary>
+    /// The one-shot timer behind Settings.SaveSoon: Change(dueMs) runs its callback once, dueMs from now, and a later
+    /// Change moves that time.
+    /// </summary>
+    internal interface ISaveTimer
+    {
+        void Change(int dueMs);
+    }
+
+    /// <summary>
     /// Minimal INI reader/writer. Keys are addressed as "Section.Key" (case-insensitive).
     /// Saving edits the player's file in place: only changed values are rewritten, and comments, unknown keys and
     /// the order of lines are kept.
@@ -43,7 +52,17 @@ namespace MirageNet.Core
         private readonly object _saveSync = new object();
         private readonly object _timerSync = new object();
         private readonly string _path;
-        private Timer _saveTimer;
+        private ISaveTimer _saveTimer;
+        private int _saveWrites;
+
+        /// <summary>
+        /// Makes the timer behind SaveSoon from the save it runs. Null (the default) means a thread-pool timer; tests
+        /// set their own to run the save at a chosen moment.
+        /// </summary>
+        internal Func<Action, ISaveTimer> TimerFactory;
+
+        /// <summary>How many times Save has written the file.</summary>
+        internal int SaveWrites { get { return Volatile.Read(ref _saveWrites); } }
 
         public Settings(string path)
         {
@@ -142,8 +161,9 @@ namespace MirageNet.Core
         {
             lock (_timerSync)
             {
-                if (_saveTimer == null) _saveTimer = new Timer(s => Save(), null, Timeout.Infinite, Timeout.Infinite);
-                _saveTimer.Change(SaveDelayMs, Timeout.Infinite);
+                if (_saveTimer == null)
+                    _saveTimer = TimerFactory != null ? TimerFactory(Save) : new ThreadPoolSaveTimer(Save);
+                _saveTimer.Change(SaveDelayMs);
             }
         }
 
@@ -171,7 +191,11 @@ namespace MirageNet.Core
                 {
                     string text = File.Exists(_path) ? File.ReadAllText(_path, Encoding.UTF8) : "";
                     string updated = SetValues(text, order, changed);
-                    if (updated != text) WriteFile(_path, updated);
+                    if (updated != text)
+                    {
+                        WriteFile(_path, updated);
+                        Interlocked.Increment(ref _saveWrites);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -445,6 +469,21 @@ namespace MirageNet.Core
         private static string ValueOf(string line)
         {
             return line.Substring(line.IndexOf('=') + 1).Trim();
+        }
+
+        private sealed class ThreadPoolSaveTimer : ISaveTimer
+        {
+            private readonly Timer _timer;
+
+            public ThreadPoolSaveTimer(Action callback)
+            {
+                _timer = new Timer(s => callback(), null, Timeout.Infinite, Timeout.Infinite);
+            }
+
+            public void Change(int dueMs)
+            {
+                _timer.Change(dueMs, Timeout.Infinite);
+            }
         }
 
         // Writes through a temporary file, so a crash mid-write never leaves a half-written settings file.
