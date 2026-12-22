@@ -71,7 +71,7 @@ namespace MirageNet.Game
     /// </summary>
     public sealed class LinkPanel
     {
-        public const int MaxLines = 7;          // the game's window holds about this many lines; lists scroll past that
+        public const int MaxLines = 6;          // the game's window shows six lines (sixth test); lists scroll past that
         public const int LineChars = 44;        // longer lines are cut so the window never grows past the screen
         public const int MaxTyped = 60;
         public static readonly string[] Characters = { "Terra", "Ventus", "Aqua" };

@@ -255,7 +255,9 @@ namespace MirageNet.Game
 
         /// <summary>
         /// The patched terminal reaction (game thread). With an offer standing and no match of this player's own, the
-        /// game's message box asks whether to join; "No" opens the terminal as usual. Otherwise the game's own.
+        /// game's message box asks whether to join; "No" opens the terminal as usual. Otherwise, outside a match of
+        /// the player's own, it asks "Terminal" (selected first) or "Mirage Link": the in-game Mirage Link's way in
+        /// for any controller. A match of the player's own goes straight to the terminal.
         /// </summary>
         private static int TerminalReaction(IntPtr lobby)
         {
@@ -278,6 +280,12 @@ namespace MirageNet.Game
                         _openTerminal = true; // after the box has closed, as if the player had used the terminal
                     })) return 0;
                 }
+                if (match == 0 && _phase == Phase.Idle && InGameLink.Available && InGameLink.Enabled && !GameUi.Asking &&
+                    GameUi.Ask("Open the arena terminal, or Mirage Link?", yes =>
+                    {
+                        if (yes) _openTerminal = true;
+                        else InGameLink.RequestOpen("the arena terminal");
+                    }, "Terminal", "Mirage Link")) return 0;
                 return _terminal(lobby);
             }
             catch (Exception ex)

@@ -18,15 +18,18 @@ namespace MirageNet.Game
     ///
     /// Resources: on PSP each player loaded their styles into a group of their own (0x089979E0: net id 0, 1, 2 ->
     /// 0x14B4, 0x1518, 0x157C) in the Mirage Arena. The PC answers 0x13EC for everyone (0x14027AFC0, and inlined in
-    /// the loader sub_14027BF20), so another player's style change freed the files and effects of yours and the end
-    /// of theirs killed your style's effects (sub_140270850). <see cref="Install"/> gives remote players their own
-    /// groups again; the local player keeps 0x13EC, which the rest of the PC code expects. Outside network games
-    /// everything stays 0x13EC.
+    /// the loader sub_14027BF20), so another player's style change can free the files and effects of yours. Loading
+    /// into the PSP's groups crashed the PC's loader thread (sixth test, 2026-12-22: xcs06vx.arc, an access violation
+    /// at 0x1400E96F4; those groups' pools are not set up on PC). So everyone shares 0x13EC by default, as the PC
+    /// does; [Arena] SeparateStyleResources (experimental) gives remote players groups of their own inside the PC's
+    /// own pool (0x13ED..0x13EF, which the game never uses).
     /// </summary>
     public static unsafe class StyleSync
     {
-        /// <summary>[Arena] SeparateStyleResources: remote players load their styles into groups of their own.</summary>
-        public static bool SeparateResources = true;
+        /// <summary>
+        /// [Arena] SeparateStyleResources (experimental, off): remote players load their styles into groups of their own.
+        /// </summary>
+        public static bool SeparateResources;
 
         /// <summary>[Arena] StyleWaitMs: how long a style change waits for the others' confirmation.</summary>
         public static int WaitLimitMs = 1500;
@@ -211,15 +214,13 @@ namespace MirageNet.Game
 
         /// <summary>
         /// The resource group of net id <paramref name="netId"/> in a network game: the local player (0) keeps the
-        /// shared group; the others get the PSP's per-player groups (net ids 1 and 2; 3..5 share the PSP's group of
-        /// net id 0, which nobody uses on PC). With <paramref name="separate"/> false, everyone shares.
+        /// shared group; with <paramref name="separate"/> the others get groups of their own in the same pool as the
+        /// shared one (pool 3, sub_14011C8C0), which the game never uses (net ids 3..5 share the last one).
         /// </summary>
         public static int GroupFor(int netId, bool separate)
         {
             if (!separate || netId <= 0) return SharedGroup;
-            if (netId == 1) return 0x1518;
-            if (netId == 2) return 0x157C;
-            return 0x14B4;
+            return SharedGroup + Math.Min(netId, 3);
         }
 
         /// <summary>The watch on one style token.</summary>

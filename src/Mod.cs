@@ -56,13 +56,15 @@ namespace MirageNet
         /// The layout of MirageNet.ini, stamped into it as settings_version. Raise it when a default changes and add
         /// a row to DefaultChanges, so installs still on the old default move to the new one.
         /// </summary>
-        public const string SettingsVersion = "2";
+        public const string SettingsVersion = "3";
 
         /// <summary>Defaults changed by a settings version; only values the player never changed are moved.</summary>
         public static readonly DefaultChange[] DefaultChanges =
         {
             // Research mode writes memory dumps; it is for development runs only.
             new DefaultChange("2", "Research.Enabled", "true", "false"),
+            // The PSP's per-player style groups crashed the PC's loader thread (sixth test, 2026-12-22).
+            new DefaultChange("3", "Arena.SeparateStyleResources", "true", "false"),
         };
 
         public const string DefaultSettings =
@@ -100,9 +102,9 @@ AutoOnline=true
 ; Load another character's model in the lobby when a player using that character is there, so Ventus, Aqua and
 ; Terra can meet in the lobby (the arena loads every player's character by itself). false = such players stay hidden.
 LoadOtherCharacters=true
-; In matches, the other players' Command Styles load into resource groups of their own, as on PSP, so their style
-; changes never unload yours. false = everyone shares the PC's single group (the unpatched behaviour).
-SeparateStyleResources=true
+; Experimental: in matches, the other players' Command Styles load into resource groups of their own, so their
+; style changes never unload yours. false = everyone shares the PC's single group, as the game does.
+SeparateStyleResources=false
 ; How long (milliseconds) a Command Style change waits for the other players to confirm it before going on.
 StyleWaitMs=1500
 
@@ -234,7 +236,7 @@ VerboseLog=false
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
             LobbyNet.AutoOnline = Settings.GetBool("Arena.AutoOnline", true);
             CharacterModels.LoadOthers = Settings.GetBool("Arena.LoadOtherCharacters", true);
-            StyleSync.SeparateResources = Settings.GetBool("Arena.SeparateStyleResources", true);
+            StyleSync.SeparateResources = Settings.GetBool("Arena.SeparateStyleResources", false);
             StyleSync.WaitLimitMs = Math.Max(250, Math.Min(10000, Settings.GetInt("Arena.StyleWaitMs", 1500)));
             StyleSync.ApplyGroups();
             InGameLink.Enabled = Settings.GetBool("UI.InGameLink", true);

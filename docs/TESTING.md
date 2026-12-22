@@ -345,8 +345,10 @@ lines show `enemy records mine` above 0 (the other game's show them in `A1`).
 
 ### The in-game Mirage Link
 
-Press **F9**, or hold **Select (Back)** for a moment, wherever you control your character: the game's own window
-opens with Mirage Link's pages. Up/Down choose, Confirm opens or does, Cancel goes back (and closes on the first
+At the arena terminal, use its command (Triangle): the game asks **Terminal** or **Mirage Link**. **F9** opens it
+anywhere you control your character, and holding **Select (Back)** does where the game maps that button (the log
+lists the button bits your controller sends: `InGameLink: the controller sends button bit(s) ...`). The game's own
+window opens with Mirage Link's pages. Up/Down choose, Confirm opens or does, Cancel goes back (and closes on the first
 page), Left/Right change the character or move between the address fields, L/R change an address field by ten.
 Please check that the text fits the window on every page, that hosting and joining (Steam, LAN and by address),
 chat (quick lines and typing on the keyboard: Enter sends, Esc cancels), the character and ready switches and

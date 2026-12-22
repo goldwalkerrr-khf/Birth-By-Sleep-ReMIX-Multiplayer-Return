@@ -243,7 +243,7 @@ namespace MirageNet.Game
             }
             // Once per game: say where Mirage Link is in the game (the banner needs the lobby's messages).
             if (!_linkHinted && _linkHintAtFrame >= 0 && _frames >= _linkHintAtFrame && InGameLink.Available && InGameLink.Enabled &&
-                GameUi.Info("Mirage Link is in the game too: press F9 or hold Select (Back)."))
+                GameUi.Info("Mirage Link is in the game too: use the arena terminal, or press F9."))
                 _linkHinted = true;
 
             // Arena matches (milestone 2): recruiting and joining run in the online lobby; from the start until the

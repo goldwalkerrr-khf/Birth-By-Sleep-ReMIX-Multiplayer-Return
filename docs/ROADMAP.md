@@ -80,7 +80,9 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   was invisible (the PSP reader's "show" call was missing) and the first Command Style change froze both games (the
   style confirmations were never sent back); both fixed, and the others' styles load into groups of their own as on
   PSP (RE-NOTES §14). The host's enemies sent no records because the PC never gave enemies a network handle;
-  restored (RE-NOTES §16). Next: confirm those, then damage, rounds and results.
+  restored (RE-NOTES §16). Sixth test: the per-player style groups crashed the invited player's loader (back to the
+  shared group), and the show call hid the lobby's players (removed; RE-NOTES §17). Next: the arena's invisible
+  bodies (logged now), then damage, rounds and results.
 * 🧪 Mirage Link in the game (built 2026-12-22): F9 or a held Select opens every Mirage Link feature in the game's own
   window, steered with the game's buttons (RE-NOTES §15).
 

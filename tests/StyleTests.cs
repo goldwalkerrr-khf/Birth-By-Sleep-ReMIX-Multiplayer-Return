@@ -12,8 +12,10 @@ internal static class StyleTests
     public static void GroupsByPlayer()
     {
         Check(StyleRules.GroupFor(0, true) == 0x13EC, "the local player keeps the PC's shared group");
-        Check(StyleRules.GroupFor(1, true) == 0x1518 && StyleRules.GroupFor(2, true) == 0x157C, "the PSP's groups of net ids 1 and 2");
-        for (int id = 3; id < 6; id++) Check(StyleRules.GroupFor(id, true) == 0x14B4, "net id " + id);
+        Check(StyleRules.GroupFor(1, true) == 0x13ED && StyleRules.GroupFor(2, true) == 0x13EE, "net ids 1 and 2 in the PC's own pool");
+        for (int id = 3; id < 6; id++) Check(StyleRules.GroupFor(id, true) == 0x13EF, "net id " + id);
+        for (int id = 0; id < 6; id++)
+            Check(StyleRules.GroupFor(id, true) <= 0x144F && StyleRules.GroupFor(id, true) > 0xA8B, "pool 3 only (the PSP's pools 11-13 crash on PC): " + id);
         for (int id = 0; id < 6; id++) Check(StyleRules.GroupFor(id, false) == 0x13EC, "shared when turned off: net id " + id);
         var seen = new System.Collections.Generic.HashSet<int>();
         for (int id = 0; id < 3; id++) Check(seen.Add(StyleRules.GroupFor(id, true)), "the three players of a match share a group");

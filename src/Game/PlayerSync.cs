@@ -397,18 +397,14 @@ namespace MirageNet.Game
         [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
         private delegate void PlayerFn(IntPtr player);
 
-        [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
-        private delegate void VisibleFn(IntPtr player, int visible, float fadeFrom, float fadeTo, float fadeTime);
-
         private static PlayerFn _createWeapon;
-        private static VisibleFn _setVisible;
         private static readonly bool[] Reported = new bool[NetLib.MaxSlots];
         private static readonly int[] WeaponsCreated = new int[NetLib.MaxSlots];
         private const int WeaponLogLimit = 3;
 
         /// <summary>
         /// Points <see cref="NetInfo"/> at the match info block and binds the PSP's weapon creator (PC 0x14021B570;
-        /// PSP 0x08928B10), kept intact but unused on PC, and the player's show/hide (PC 0x14021FBF0; PSP 0x08927E7C).
+        /// PSP 0x08928B10), kept intact but unused on PC.
         /// </summary>
         public static void Bind()
         {
@@ -418,21 +414,11 @@ namespace MirageNet.Game
             for (int i = 0; i < want.Length; i++)
                 if (p[i] != want[i]) throw new InvalidOperationException("weapon creator at RVA 0x21B570 does not match");
             _createWeapon = (PlayerFn)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(Native.Rva(0x21B570), typeof(PlayerFn));
-            // Show/hide: flag +0x190 bit 0 (the body is drawn), fade values +0x58..+0x64, the same for the weapon.
-            Verify(0x21FBF0, "8B 81 90 01 00 00 83 E0 01 3B C2 74 61 83 89 94 01 00 00 02");
-            _setVisible = (VisibleFn)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(Native.Rva(0x21FBF0), typeof(VisibleFn));
-        }
-
-        private static void Verify(long rva, string expected)
-        {
-            string[] parts = expected.Split(' ');
-            byte* p = (byte*)Native.Rva(rva);
-            for (int i = 0; i < parts.Length; i++)
-                if (p[i] != Convert.ToByte(parts[i], 16)) throw new InvalidOperationException("code at RVA 0x" + rva.ToString("X") + " does not match");
         }
 
         public static void ResetReports()
         {
+            ResetDrawing();
             for (int i = 0; i < Reported.Length; i++)
             {
                 Reported[i] = false;
@@ -485,12 +471,9 @@ namespace MirageNet.Game
                 bool log = WeaponsCreated[net]++ < WeaponLogLimit;
                 if (log) Log.Info("PlayerSync: net slot " + net + " has no weapon; creating one with the game's own routine");
                 _createWeapon(player);
-                // PSP 0x08927E7C(1.0, 1.0, 1.0, player, 1): show the player. The arena room creates the others
-                // hidden (sub_14026AB60) and left this to the reader, so without it only their keyblades showed
-                // (2026-12-22 test). Already shown players (the lobby's) are left as they are.
-                bool drawn = (*(uint*)(pl + Flags130) & 1u) != 0;
-                if (_setVisible != null) _setVisible(player, 1, 1f, 1f, 1f);
-                if (log && !drawn) Log.Info("PlayerSync: net slot " + net + " was hidden; shown as on PSP");
+                // (The PSP reader also called its show/hide routine 0x08927E7C(1, 1, 1, player, 1) here. On PC that
+                // starts a fade, sub_14021FBF0, which remote players never finish: in the sixth test (2026-12-22) it
+                // left the lobby's other players see-through, keyblade only. Not called.)
                 *(uint*)(pl + Flags) &= ~3u;
                 *(float*)(pl + Budget) = 0f;
                 byte* transform = *(byte**)(pl + Transform);
@@ -500,6 +483,66 @@ namespace MirageNet.Game
                         net, local, wanted != local ? ", sender has " + wanted : "", Native.Hex(*(IntPtr*)(pl + Weapon)),
                         WeaponsCreated[net] == WeaponLogLimit ? " (further ones for this slot are not logged)" : ""));
             }
+            if (kind == 4) KeepMatchPlayerDrawn(pl, net);
+            ProbeDrawing(pl, net);
+        }
+
+        // ---- drawing of remote players (docs/RE-NOTES.md §17)
+        private const int FadeFrom = 0x58, FadeTo = 0x5C, FadeTime = 0x60, FadeLeft = 0x64, ObjectFlags = 0x194, FrameTime = 0x20;
+        private const int ModelFlags = 0x40, ModelAlpha = 0x8C;   // the model (player +0x70): sub_1401D1FE0 fades +0x8C
+        private static readonly bool[] AlphaRestored = new bool[NetLib.MaxSlots];
+        private static readonly IntPtr[] ProbedObject = new IntPtr[NetLib.MaxSlots];
+        private static readonly long[] ProbedSinceMs = new long[NetLib.MaxSlots];
+        private static readonly int[] ProbeStage = new int[NetLib.MaxSlots];
+        private static readonly long[] ProbeAtMs = { 2000, 15000 };
+        private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+
+        /// <summary>
+        /// In the arena the other players' bodies stayed invisible, keyblade only (fifth and sixth tests, 2026-12-22).
+        /// A body's opacity is its model's +0x8C, which only the game's fade (sub_1401D1FE0) writes. Unless the game is
+        /// fading the player out on purpose, a remote match player's body is kept opaque.
+        /// </summary>
+        private static void KeepMatchPlayerDrawn(byte* pl, int net)
+        {
+            byte* model = *(byte**)(pl + Gauge);
+            if (model == null) return;
+            float alpha = *(float*)(model + ModelAlpha);
+            bool fading = (*(uint*)(pl + ObjectFlags) & 2u) != 0;
+            if (alpha >= 0.5f || float.IsNaN(alpha) || (fading && *(float*)(pl + FadeTo) < 0.5f)) return;
+            *(float*)(model + ModelAlpha) = 1f;
+            if (fading) *(uint*)(pl + ObjectFlags) &= ~2u;
+            if (AlphaRestored[net]) return;
+            AlphaRestored[net] = true;
+            Log.Info("PlayerSync: net slot " + net + "'s body was see-through (opacity " + alpha.ToString("0.00") + (fading ? ", fade stuck" : "") +
+                     "); made opaque");
+        }
+
+        /// <summary>Logs a remote player's drawing state (and the local player's) 2 s and 15 s after it appears.</summary>
+        private static void ProbeDrawing(byte* pl, int net)
+        {
+            long now = Clock.ElapsedMilliseconds;
+            IntPtr me = new IntPtr(pl);
+            if (ProbedObject[net] != me) { ProbedObject[net] = me; ProbedSinceMs[net] = now; ProbeStage[net] = 0; }
+            if (ProbeStage[net] >= ProbeAtMs.Length || now - ProbedSinceMs[net] < ProbeAtMs[ProbeStage[net]]) return;
+            ProbeStage[net]++;
+            byte* manager = NetPlayers.Manager;
+            byte* local = manager == null ? null : *(byte**)(manager + 0x118);
+            Log.Info("PlayerSync: drawing of net slot " + net + " (kind " + pl[Kind] + "): " + DrawState(pl) + " | local player: " + DrawState(local));
+        }
+
+        private static string DrawState(byte* pl)
+        {
+            if (pl == null) return "none";
+            byte* model = *(byte**)(pl + Gauge);
+            return string.Format("+0x190 {0:X8} +0x194 {1:X8} fade {2:0.00}->{3:0.00} ({4:0.0} of {5:0.0}) dt {6:0.000} +0x318 {7:X8}; model {8}",
+                *(uint*)(pl + Flags130), *(uint*)(pl + ObjectFlags), *(float*)(pl + FadeFrom), *(float*)(pl + FadeTo),
+                *(float*)(pl + FadeLeft), *(float*)(pl + FadeTime), *(float*)(pl + FrameTime), *(uint*)(pl + Flags),
+                model == null ? "none" : string.Format("opacity {0:0.00} flags {1:X8}", *(float*)(model + ModelAlpha), *(uint*)(model + ModelFlags)));
+        }
+
+        public static void ResetDrawing()
+        {
+            for (int i = 0; i < NetLib.MaxSlots; i++) { AlphaRestored[i] = false; ProbedObject[i] = IntPtr.Zero; }
         }
     }
 }

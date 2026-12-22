@@ -17,9 +17,9 @@ the messages MirageNet shows.
   games; both are fixed but not yet tested, and so is the fix that shares the host's enemies (the PC never gave
   enemies a network handle, so they sent nothing). Different characters (Ventus, Aqua, Terra) are meant to work together; that is
   untested too. Prizes drop separately for each player ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
-* **The in-game Mirage Link is new and untested in the game.** How many lines the game's window shows, and whether
-  the Select (Back) button reaches the game as PSP Select, are still to be seen; F9 always opens it, and the Mirage
-  Link window (Ctrl+F12) does the same things.
+* **The in-game Mirage Link opens from the arena terminal or with F9.** Holding Select (Back) works only where the
+  game maps that button; through Steam Input (PS5 controllers) it may not. The other players' bodies in the arena
+  were still invisible in the sixth test; MirageNet now keeps them opaque and logs how they are drawn.
   Versus, Command Board and Rumble Racing are not started ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or

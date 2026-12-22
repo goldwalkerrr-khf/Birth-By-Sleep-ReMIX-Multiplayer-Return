@@ -165,7 +165,13 @@ namespace MirageNet.Game
         /// A Yes/No question (Yes selected first). <paramref name="onAnswer"/> runs on the game thread once the player
         /// answers (<see cref="Tick"/>). Returns false if the game could not open the box now.
         /// </summary>
-        public static bool Ask(string text, Action<bool> onAnswer)
+        public static bool Ask(string text, Action<bool> onAnswer) { return Ask(text, onAnswer, null, null); }
+
+        /// <summary>
+        /// <see cref="Ask(string, Action{bool})"/> with other button texts than Yes and No (the box's buttons are text
+        /// elements 0x5C and 0x5D). The first button is the answer "yes" and is selected first.
+        /// </summary>
+        public static bool Ask(string text, Action<bool> onAnswer, string yesLabel, string noLabel)
         {
             if (!Idle || _onAnswer != null) return false;
             int h = _box(2, BoxTemplate, Put(text), 1, 30f, 1);
@@ -174,6 +180,8 @@ namespace MirageNet.Game
                 Log.Info("GameUi: question refused by the game (" + Shape(text) + ")");
                 return false;
             }
+            if (yesLabel != null && _setText != null) _setText(h, 0x5C, PutPanel(yesLabel), 0, 0);
+            if (noLabel != null && _setText != null) _setText(h, 0x5D, PutPanel(noLabel), 0, 0);
             _askHandle = h;
             _onAnswer = onAnswer;
             Log.Info("GameUi: question shown (" + Shape(text) + ")");
@@ -261,9 +269,16 @@ namespace MirageNet.Game
         {
             if (text == null) text = "";
             var sb = new StringBuilder(Math.Min(text.Length, max));
-            foreach (char c in text)
+            foreach (char ch in text)
             {
                 if (sb.Length >= max) break;
+                char c = ch;
+                string plain = Plain(c);
+                if (plain != null)
+                {
+                    if (sb.Length + plain.Length <= max) sb.Append(plain);
+                    continue;
+                }
                 if (c == '\n') sb.Append('\n');
                 else if (c == '%') sb.Append('?'); // no format characters (see above)
                 else if (c >= 0x20 && c < 0x7F) sb.Append(c);
@@ -288,6 +303,21 @@ namespace MirageNet.Game
                 sb.Append(c);
             }
             return sb.ToString();
+        }
+
+        /// <summary>Typographic punctuation the game's font lacks, in plain ASCII (dashes, quotes, ellipsis, bullets).</summary>
+        private static string Plain(char c)
+        {
+            switch (c)
+            {
+                case '\u2013': case '\u2014': case '\u2212': return "-";
+                case '\u2018': case '\u2019': case '\u201A': case '\u2032': return "'";
+                case '\u201C': case '\u201D': case '\u201E': return "\"";
+                case '\u2026': return "...";
+                case '\u00B7': case '\u2022': case '\u2027': return "-";
+                case '\u00A0': case '\u2009': case '\u202F': return " ";
+                default: return null;
+            }
         }
 
         /// <summary>A player's name as shown in a window: game text, at most 16 characters, never empty.</summary>

@@ -68,6 +68,13 @@ must update.
 
 ### Fixed
 
+- The other players are visible in the lobby again (only their keyblades showed after the previous change), and in
+  matches a remote player's body is kept opaque; the log now records how both players are drawn.
+- Arena matches: the invited player's game crashed two seconds after the host's first Command Style change, while
+  loading the host's style into a per-player resource group the PC never set up. Everyone shares the game's group
+  again; `[Arena] SeparateStyleResources` is now an experimental option (off) that stays inside the game's own pool.
+- The in-game Mirage Link opens from the arena terminal (Terminal or Mirage Link), so any controller reaches it;
+  its window shows six lines, and dashes and quotes in status texts no longer show as "?".
 - Arena matches: the enemies are shared again. The PC's enemy manager never gave enemies a network handle (the PSP
   did), so the host's enemies sent nothing and every game ran its own. Every game now numbers the match's enemies the
   PSP way; the host's enemies send their records and the others' copies follow them, and damage from any player

@@ -12,8 +12,9 @@ namespace MirageNet.Game
     /// Mirage Link inside the game: everything the Mirage Link window does (see <see cref="LinkPanel"/>), in one of
     /// the game's own windows (a message box without buttons whose text MirageNet replaces), steered with the game's
     /// own buttons: Up/Down to choose, Confirm, Cancel to go back, Left/Right to change a value, L/R for steps of
-    /// ten. Opens with F9 or by holding Select (Back) for a moment, wherever the player has control. Names and chat
-    /// are typed on the keyboard while the game has the focus. Game thread only.
+    /// ten. Opens from the arena terminal (its reaction command asks "Terminal" or "Mirage Link", so any controller
+    /// reaches it), with F9, or by holding Select (Back) where the game maps that button. Names and chat are typed on
+    /// the keyboard while the game has the focus. Game thread only.
     /// </summary>
     public static unsafe class InGameLink
     {
@@ -49,6 +50,17 @@ namespace MirageNet.Game
         private static readonly byte[] KeyState = new byte[256];
         private static string[] _recent = new string[0];
         private static int _recentVersion = -1;
+        private static string _requested;          // asked for elsewhere (the terminal): opens once the game is free
+        private static long _requestedAtMs;
+        private const uint KnownButtons = 0x00F000F0u | 0xF000u | 0x0300u | 0x0008u | 0x0001u;
+        private static uint _seenButtons;
+
+        /// <summary>Opens the window as soon as the game is free (game thread; the terminal's question closes first).</summary>
+        public static void RequestOpen(string how)
+        {
+            _requested = how;
+            _requestedAtMs = Clock.ElapsedMilliseconds;
+        }
 
         public static void Install()
         {
@@ -59,7 +71,7 @@ namespace MirageNet.Game
             Verify(0x547C60, "0F B7 05 5D A5 2D 00 C3");                                       // cancel button
             Verify(0x53ACD0, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 3D 72 36 BA 10"); // window check
             Available = true;
-            Log.Info("InGameLink: ready (F9, or hold Select/Back, opens Mirage Link in the game)");
+            Log.Info("InGameLink: ready (the arena terminal, F9, or holding Select/Back opens Mirage Link in the game)");
         }
 
         /// <summary>Every frame on the game thread (after GameUi's own tick).</summary>
@@ -71,8 +83,27 @@ namespace MirageNet.Game
             ushort padLock = *(ushort*)Native.Rva(RvaPadLock);
             uint pressed = padLock == 0 ? *(uint*)Native.Rva(RvaPadPressed) : 0;
 
+            // Which buttons the player's controller sends, once each: tells which ones could open the window.
+            uint unknown = pressed & ~KnownButtons & ~_seenButtons;
+            if (unknown != 0)
+            {
+                _seenButtons |= unknown;
+                Log.Info("InGameLink: the controller sends button bit(s) 0x" + unknown.ToString("X") + ", which MirageNet does not use yet");
+            }
+
             if (_handle == 0)
             {
+                if (_requested != null)
+                {
+                    if (now - _requestedAtMs > 5000) _requested = null; // the game never became free
+                    else if (Enabled && g.HasLocalPlayer && padLock == 0 && GameUi.Idle)
+                    {
+                        string how = _requested;
+                        _requested = null;
+                        Open(now, how);
+                        return;
+                    }
+                }
                 bool f9 = focused && (GetAsyncKeyState(VkF9) & 0x8000) != 0;
                 bool f9Pressed = f9 && !_f9Down;
                 _f9Down = f9;

@@ -540,10 +540,14 @@ Mapped 2026-12-22 after the fifth test, where both games froze at each player's 
   local player's style, and the end of theirs killed the local style's effects (`sub_140270850`). `StyleSync` makes
   the getter answer from a table (net id 0 and outside network games: 0x13EC) and the loader use the getter.
   A lookup of an already loaded file moves it to the requester's group (`sub_140115610`), as on PSP.
-* **Remote players are created hidden.** The arena room's spawn (`sub_14026AB60`) leaves the draw bit `+0x190` bit 0
-  clear; the PSP reader showed the player right after creating its weapon: `0x08927E7C(1, 1, 1, player, 1)`, PC
-  `sub_14021FBF0(player, 1, 1.0, 1.0, 1.0)` (also the weapon's, if its `+0x24C` bit 0). Without it only the keyblade
-  was drawn (fifth test).
+  *(runtime, sixth test)* Loading into the PSP's groups crashes the PC: the loader thread died two seconds after the
+  host's style change (access violation at `0x1400E96F4`, `mov rbx, [rsi+0x18]` with `rsi = 0x9C00`, while opening
+  `arc/pc/xcs06vx.arc`); those groups' pools (11..13) are not set up on PC. Everyone now shares 0x13EC by default;
+  `[Arena] SeparateStyleResources` (experimental) uses unused groups in the shared group's own pool instead
+  (0x13ED..0x13EF, pool 3).
+* **Show/hide (corrected, see §17).** The PSP reader called `0x08927E7C(1, 1, 1, player, 1)` after creating a remote
+  player's weapon; the PC's `sub_14021FBF0(player, 1, 1.0, 1.0, 1.0)` only records the mode in `+0x190` bit 0 and
+  starts a fade. Calling it made the lobby's other players see-through (sixth test), so MirageNet doesn't.
 
 ## 15. The in-game Mirage Link: a window and the pad
 
@@ -578,3 +582,20 @@ Mapped 2026-12-22 after the fifth test showed "enemy records mine 0" on the host
   every game spawns the same enemies in the same order.
 * The writer and reader run around every enemy's state update (`0x140003A40` and siblings: vfunc 0x198, the state,
   vfunc 0x1A0). The reader skips a buffer whose `+0x02` is 1 or 3 and records older than 300 frames.
+
+## 17. Drawing remote players
+
+* **Opacity.** `sub_14021FBF0(object, mode, from, to, time)` stores the fade (`+0x58` from, `+0x5C` to, `+0x60`
+  duration, `+0x64` left), sets `+0x194` bit 1 (fading) and records the mode in `+0x190` bit 0 (nothing but the
+  routine itself and two player toggles, `0x140291E40`/`0x140292030`, reads that bit; the game shows a player with
+  `(1, 1.0, 1.0, 1.0)` and hides one with `(0, 0, 0, 1.0)`, `sub_1402175A0`). The fade step (`sub_1401D1FE0`, also at
+  the end of `sub_1401D5EC0`) counts `+0x64` down by the frame time `+0x20` and writes the model's (`+0x70`) opacity
+  `+0x8C`; `sub_140299880` sets the same opacity directly (with model `+0x40` bit 1).
+* *(runtime)* In the fifth test the lobby showed the other player and the arena did not; in the sixth, after
+  MirageNet called the show routine for remote players, the lobby lost them too: remote players apparently never run
+  the fade step. MirageNet no longer calls it, keeps a remote match player's model opaque unless the game fades it
+  out (`PlayerSync.KeepMatchPlayerDrawn`), and logs both players' drawing state 2 s and 15 s after a remote player
+  appears ("PlayerSync: drawing of net slot ...") until the arena's cause is confirmed.
+* **Controllers.** The game reads pads through XInput, DirectInput and Steam Input (`SteamInput006`). A PS5 controller
+  goes through Steam Input, whose actions need not include the PSP Select button, so the in-game Mirage Link also
+  opens from the lobby terminal's reaction command, and MirageNet logs any button bit it does not know.

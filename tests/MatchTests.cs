@@ -235,6 +235,10 @@ internal static class MatchTests
         Check(GameUi.OneLine("You joined X's match.\nWait for X to start it.") == "You joined X's match. Wait for X to start it.", "banner text is one line");
         Check(GameUi.OneLine("  a \r\n\t b  ") == "a b", "runs of blanks become one space, none at the ends");
         Check(GameUi.OneLine(null) == "" && GameUi.OneLine("\n") == "", "no text");
+
+        // status texts carry typographic punctuation, which the game's font lacks (sixth test: "UDP ? GoldWalkerrr")
+        Check(System.Text.Encoding.ASCII.GetString(GameUi.ToGameText("Connected via UDP \u2014 Ven\u2019s \u201CArena\u201D\u2026")) ==
+              "Connected via UDP - Ven's \"Arena\"...", "punctuation becomes ASCII");
     }
 
     private static byte[] WithMembers(int n, byte[] pairs)

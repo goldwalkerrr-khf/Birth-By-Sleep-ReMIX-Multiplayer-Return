@@ -45,13 +45,13 @@ AutoOnline=true      ; while you are connected to other players, the Mirage Aren
 LoadOtherCharacters=true ; in the lobby, load the model of another player's character (Ventus, Aqua, Terra) so you
                      ; see them; false = players using a character the lobby has not loaded stay hidden there.
                      ; The arena loads every player's character by itself.
-SeparateStyleResources=true ; in matches the other players' Command Styles load into resource groups of their own,
-                     ; as on PSP, so their style changes never unload yours; false = everyone shares one group
+SeparateStyleResources=false ; experimental: in matches the other players' Command Styles load into resource groups
+                     ; of their own, so their style changes never unload yours; false = everyone shares one group
 StyleWaitMs=1500     ; how long a Command Style change waits for the other players to confirm it (250-10000)
 
 [UI]
 ShowWindow=true      ; show the Mirage Link window at startup (Ctrl+F12 toggles it at any time)
-InGameLink=true      ; Mirage Link inside the game, in the game's own window: F9 or hold Select (Back) opens it
+InGameLink=true      ; Mirage Link inside the game, in the game's own window: the arena terminal or F9 opens it
 
 [Research]
 Enabled=false        ; development only: logs which multiplayer code paths run and writes memory dumps of game
@@ -69,6 +69,7 @@ this page short.
 | settings_version | Setting | Old default | New default |
 |---|---|---|---|
 | 2 | `[Research] Enabled` | `true` | `false` (memory dumps are for development runs only) |
+| 3 | `[Arena] SeparateStyleResources` | `true` | `false` (the PSP's per-player groups crashed the PC's loader) |
 
 A file from before the change that still has the old default moves to the new one; a value you set yourself after the
 change is kept.
