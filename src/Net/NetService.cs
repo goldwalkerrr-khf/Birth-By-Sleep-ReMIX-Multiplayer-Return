@@ -92,7 +92,8 @@ namespace MirageNet.Net
     {
         public byte[] A;
         public byte[] B;
-        public DateTime LastUtc;
+        /// <summary>When the last buffer came, on <see cref="NetService"/>'s monotonic clock (milliseconds).</summary>
+        public long LastMs;
         /// <summary>Channel A packets received so far: in a match every packet counts for the arena's clocks.</summary>
         public int ACount;
     }
@@ -165,6 +166,7 @@ namespace MirageNet.Net
         /// <summary>2/3: raw 0x400-byte buffers (protocol 1); 4/5: <see cref="SlotCodec"/>-packed (protocol 2+).</summary>
         public const byte PayloadPresence = 1, PayloadSlotA = 2, PayloadSlotB = 3, PayloadSlotAPacked = 4, PayloadSlotBPacked = 5;
         private const int SlotRateHz = 30;
+        private const long RemoteSlotsFreshMs = 5000;
         private static readonly object SlotLock = new object();
         private static byte[] _pendingLocalA, _pendingLocalB;
         private static long _nextSlotSendMs;
@@ -180,16 +182,19 @@ namespace MirageNet.Net
             }
         }
 
-        /// <summary>Game thread: latest buffers per remote session slot (entries older than 5 s are dropped).</summary>
+        /// <summary>
+        /// Game thread: latest buffers per remote session slot (entries older than 5 s are left out, measured on a
+        /// monotonic clock so a change of the system time doesn't age them).
+        /// </summary>
         public static Dictionary<int, RemoteSlots> SnapshotRemoteSlots()
         {
             var result = new Dictionary<int, RemoteSlots>();
-            DateTime cutoff = DateTime.UtcNow.AddSeconds(-5);
+            long cutoff = Clock.ElapsedMilliseconds - RemoteSlotsFreshMs;
             lock (SlotLock)
             {
                 foreach (KeyValuePair<int, RemoteSlots> kv in Remote)
                 {
-                    if (kv.Value.LastUtc >= cutoff) result[kv.Key] = kv.Value;
+                    if (kv.Value.LastMs >= cutoff) result[kv.Key] = kv.Value;
                 }
             }
             return result;
@@ -205,7 +210,7 @@ namespace MirageNet.Net
                 RemoteSlots r;
                 if (!Remote.TryGetValue(slot, out r)) { r = new RemoteSlots(); Remote[slot] = r; }
                 if (isA) { r.A = data; r.ACount++; } else r.B = data;
-                r.LastUtc = DateTime.UtcNow;
+                r.LastMs = Clock.ElapsedMilliseconds;
             }
         }
 

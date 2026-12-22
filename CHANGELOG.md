@@ -127,6 +127,15 @@ must update.
 - A settings change is no longer lost when the settings file can't be written at that moment (for example, another
   program has it open). The change is kept, MirageNet tries again a moment later up to three times after each change,
   and once more when the game exits.
+- A match member whose packets stopped for more than 5 seconds lost its net slot for the rest of the match, so its
+  buffers (and the host's block, for the match's host) never reached the arena again. Members now keep their slots
+  until the match ends; the arena's own packet clocks decide when a member has left. In the lobby, players who stop
+  sending are still released.
+- The 5-second age of other players' buffers is measured on a monotonic clock, so a change of the system time no
+  longer ages them.
+- Test instance: the copy of the player's saves goes into a `<folder>.partial` folder and is renamed into place once
+  every file is copied, so a copy that stopped part-way is no longer used as the sandbox. The next start copies over
+  that partial folder again.
 
 ### Protocol
 

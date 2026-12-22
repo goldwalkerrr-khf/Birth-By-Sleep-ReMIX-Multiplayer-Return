@@ -116,6 +116,7 @@ internal static class NetTests
         Add("Arena match messages: malformed and out-of-range input is rejected", MatchTests.WireRejectsBadInput);
         Add("Arena match roster: joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);
         Add("Arena match: members take net slots 1..n, nobody shares a slot", MatchTests.MembersTakeTheSlotsTheArenaReads);
+        Add("Arena match: members keep their net slots while their packets pause", MatchTests.MembersKeepTheirSlotsThroughAGap);
         Add("Arena match buffers: deck data passes, bad numbers don't, leftover targets are cleared", MatchTests.MatchBuffersReachGameMemoryOnlyWhenSafe);
         Add("In-game windows: printable ASCII only, names short and never empty", MatchTests.GameWindowTextIsPlainAscii);
         Add("Arena match: the match goes on through the map change and ends back in the lobby", MatchTests.MatchSurvivesTheMapChange);
@@ -153,6 +154,7 @@ internal static class NetTests
         Add("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
         Add("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
         Add("Settings: version compare", SettingsTests.VersionCompare);
+        Add("Test instance: an interrupted save copy is copied again, a complete one is kept", SandboxTests.InterruptedSeedIsCopiedAgain);
         Add("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
         Add("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
         Add("Dependencies: BouncyCastle is the pinned file, next to MirageNet.dll", DependencyTests.BouncyCastleIsPinnedAndNextToMirageNet);
