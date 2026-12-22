@@ -546,6 +546,33 @@ Case 'settings and logs are kept unless -Purge' {
     Check 'only the exe is left' ((Snapshot $g) -eq "/$exeName $(Get-Sha256 (Join-Path $g $exeName))") (Snapshot $g)
 }
 
+Case '-Purge removes a link in MirageNet\ (or MirageNet\ itself as a link), never what it points to' {
+    # A junction on Windows (no admin rights needed), a symbolic link elsewhere.
+    $linkType = 'SymbolicLink'
+    if ($env:OS -eq 'Windows_NT') { $linkType = 'Junction' }
+    $g = New-Game
+    $null = Run $install @{ GameDir = $g }
+    $outside = Join-Path $WorkDir ('outside-' + (Split-Path -Leaf $g))
+    New-Item -ItemType Directory $outside | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $outside 'keep.txt'), 'outside data')
+    $null = New-Item -ItemType $linkType -Path (Join-Path $g 'MirageNet/research') -Target $outside
+    $u = Run $uninstall @{ GameDir = $g; Purge = $true }
+    Check '-Purge succeeds' (-not $u.Error) $u.Error
+    Check '-Purge removes MirageNet\' (-not (Test-Path -LiteralPath (Join-Path $g 'MirageNet'))) ''
+    Check 'the folder a link inside it points to is untouched' ((Test-Path -LiteralPath (Join-Path $outside 'keep.txt')) -and [System.IO.File]::ReadAllText((Join-Path $outside 'keep.txt')) -eq 'outside data') ''
+    $g2 = New-Game
+    $outside2 = Join-Path $WorkDir ('outside-' + (Split-Path -Leaf $g2))
+    New-Item -ItemType Directory $outside2 | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $outside2 'keep.txt'), 'outside data')
+    $null = New-Item -ItemType $linkType -Path (Join-Path $g2 'MirageNet') -Target $outside2
+    $r2 = Run $install @{ GameDir = $g2 }
+    Check 'install into a linked MirageNet\ succeeds' (-not $r2.Error) $r2.Error
+    $u2 = Run $uninstall @{ GameDir = $g2; Purge = $true }
+    Check '-Purge of a linked MirageNet\ succeeds' (-not $u2.Error) $u2.Error
+    Check 'the link is removed' (-not (Test-Path -LiteralPath (Join-Path $g2 'MirageNet'))) ''
+    Check 'the folder it points to is untouched' ((Test-Path -LiteralPath (Join-Path $outside2 'keep.txt')) -and [System.IO.File]::ReadAllText((Join-Path $outside2 'keep.txt')) -eq 'outside data') ''
+}
+
 Case 'only backup names the installer makes are accepted from an install record' {
     $stamp = '20240101-000000'
     foreach ($n in @("$configName.bak-$stamp", "$configName.bak-$stamp-2", "$configName.bak-$stamp-15")) {

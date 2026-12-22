@@ -24,6 +24,22 @@ $restored = New-Object System.Collections.Generic.List[string]
 $kept = New-Object System.Collections.Generic.List[string]
 function Act([string]$Text) { if ($WhatIf) { Write-Host "What if: $Text" } }
 
+# Removes a folder and everything in it without going through links: a junction or symbolic link (a reparse point),
+# the folder itself or anything inside it, is removed as a link only, and what it points to is left as it is. Windows
+# PowerShell 5.1's Remove-Item -Recurse would also delete the contents of the folder a link points to.
+function Remove-TreeNoFollow([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [System.IO.Directory]::Delete($item.FullName, $false) }
+        else { [System.IO.File]::Delete($item.FullName) }
+    } elseif ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-TreeNoFollow $child.FullName }
+        Remove-Item -LiteralPath $item.FullName -Force
+    } else {
+        Remove-Item -LiteralPath $item.FullName -Force
+    }
+}
+
 $dll = Join-Path $GameDir 'MirageNet.dll'
 $config = Join-Path $GameDir $configName
 $dataDir = Join-Path $GameDir 'MirageNet'
@@ -139,7 +155,7 @@ if ($manifest) {
 if (Test-Path -LiteralPath $dataDir) {
     if ($Purge) {
         Act 'remove the folder MirageNet\ and everything in it'
-        if (-not $WhatIf) { Remove-Item -LiteralPath $dataDir -Recurse -Force }
+        if (-not $WhatIf) { Remove-TreeNoFollow $dataDir }
         $removed.Add('MirageNet\ (settings, logs, research dumps, install record)')
     } else {
         if (Test-Path -LiteralPath $manifestPath) {

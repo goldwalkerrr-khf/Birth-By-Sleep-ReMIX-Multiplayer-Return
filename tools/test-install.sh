@@ -628,6 +628,31 @@ case_purge() {
     only_exe "$G"; check 'only the exe is left' $? "$(snapshot "$G")"
 }
 
+case_purge_links() {
+    local outside
+    new_game
+    run "$INSTALL" --game-dir "$G"
+    outside="$WORK/outside-${G##*/}"
+    mkdir -- "$outside"
+    printf 'outside data' > "$outside/keep.txt"
+    ln -s -- "$outside" "$G/MirageNet/research"
+    run "$UNINSTALL" --game-dir "$G" --purge
+    check '--purge succeeds' "$RC" "$OUT"
+    [[ ! -e $G/MirageNet && ! -L $G/MirageNet ]]; check '--purge removes MirageNet/' $?
+    [[ -f $outside/keep.txt && $(< "$outside/keep.txt") == 'outside data' ]]; check 'the folder a link inside it points to is untouched' $?
+    new_game
+    outside="$WORK/outside-${G##*/}"
+    mkdir -- "$outside"
+    printf 'outside data' > "$outside/keep.txt"
+    ln -s -- "$outside" "$G/MirageNet"
+    run "$INSTALL" --game-dir "$G"
+    check 'install into a linked MirageNet/ succeeds' "$RC" "$OUT"
+    run "$UNINSTALL" --game-dir "$G" --purge
+    check '--purge of a linked MirageNet/ succeeds' "$RC" "$OUT"
+    [[ ! -e $G/MirageNet && ! -L $G/MirageNet ]]; check 'the link is removed' $?
+    [[ -f $outside/keep.txt && $(< "$outside/keep.txt") == 'outside data' ]]; check 'the folder it points to is untouched' $?
+}
+
 # Starts "sleep 60" under another command name (argv[0]) and waits until /proc shows it; sets FAKE_PID.
 start_fake_process() {
     local i
@@ -840,6 +865,7 @@ run_case 'a hand install or a recorded older pin: the BouncyCastle DLL is Mirage
 run_case 'a BouncyCastle DLL that is not provably MirageNet'"'"'s stops the install, even next to MirageNet.dll' case_foreign_bc_with_mirage
 run_case 'uninstall without an install record (manual install)' case_no_record
 run_case 'settings and logs are kept unless --purge' case_purge
+run_case '--purge removes a link in MirageNet/ (or MirageNet/ itself as a link), never what it points to' case_purge_links
 run_case 'install and uninstall refuse while the game runs' case_game_running
 run_case 'install records are shared with the PowerShell scripts' case_cross_platform
 run_case 'guided mode: menu, game choice, plan, then y/N' case_guided

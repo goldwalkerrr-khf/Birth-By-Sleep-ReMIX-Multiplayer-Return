@@ -106,7 +106,9 @@ questions. It refuses while the game is running, then:
 * puts back the config backup recorded at install, and lists any other `...exe.config.bak-*` backup the record
   doesn't name as kept. Without a record it doesn't guess: it names the newest `...exe.config.bak-*` file, and
   `-RestoreBackup` restores it;
-* removes the install record and keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`;
+* removes the install record and keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`.
+  `-Purge` removes a junction or symbolic link (the folder itself or one inside it) as a link only, never the
+  contents of the folder it points to;
 * prints what it removed, restored and kept. It says the folder is as before only when that is true.
 
 `-WhatIf` and `-GameDir` work as for install.
