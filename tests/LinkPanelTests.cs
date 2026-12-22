@@ -217,4 +217,54 @@ internal static class LinkPanelTests
             s.InSession = true;
         }
     }
+
+    /// <summary>
+    /// Other players' lobby, session and host names reach the window as they were sent, and some characters grow in
+    /// game text (an ellipsis is three dots): every line and every page stays within the limits in game text bytes,
+    /// and the whole page with its NUL fits the game's 0x200-byte text buffers.
+    /// </summary>
+    public static void FitsTheGameTextBuffers()
+    {
+        Check(GameUi.PanelTextBytes < 0x200, "the window's text and its NUL fit 0x200 bytes: " + GameUi.PanelTextBytes);
+        string dots = new string('\u2026', 60);
+        string mixed = "";
+        for (int i = 0; i < 12; i++) mixed += "\u2026\u00e9\u6f22\u2014\u201c\ud83d\ude00";
+        LinkState s = InSteamSession();
+        s.Status = "Connected via Steam \u2014 " + dots;
+        s.MatchStatus = dots;
+        s.OfferSlot = 1;
+        s.OfferName = dots;
+        s.Recent = new[] { "Aqua: " + dots, mixed };
+        s.Players[1].Name = dots;
+        s.Players[1].Where = mixed;
+        var lobbies = new LinkSession[8];
+        for (int i = 0; i < lobbies.Length; i++) lobbies[i] = new LinkSession { Label = (i % 2 == 0 ? dots : mixed) + i, Id = (ulong)(i + 1) };
+        s.SteamLobbies = lobbies;
+        var lan = new LinkSession[8];
+        for (int i = 0; i < lan.Length; i++) lan[i] = new LinkSession { Label = (i % 2 == 0 ? mixed : dots) + i, Host = "192.168.1." + (i + 2), Port = 7777 };
+        s.LanSessions = lan;
+
+        foreach (LinkPage page in new[] { LinkPage.Main, LinkPage.SteamList, LinkPage.LanList, LinkPage.Players, LinkPage.Chat })
+        {
+            var p = new LinkPanel();
+            s.InSession = page != LinkPage.SteamList && page != LinkPage.LanList;
+            if (page != LinkPage.Main)
+            {
+                if (page == LinkPage.SteamList || page == LinkPage.LanList) { Select(p, s, "Join a session"); p.Confirm(s); }
+                Select(p, s, page == LinkPage.SteamList ? "Steam lobbies" : page == LinkPage.LanList ? "LAN sessions" : page == LinkPage.Players ? "Players (" : "Chat");
+                p.Confirm(s);
+            }
+            for (int step = 0; step < 12; step++, p.Down(s))
+            {
+                string text = p.Render(s);
+                byte[] game = GameUi.ToGameText(text, int.MaxValue);
+                string shown = System.Text.Encoding.ASCII.GetString(game);
+                Check(game.Length <= GameUi.PanelTextBytes, page + ": " + game.Length + " bytes of game text:\n" + shown);
+                string[] lines = shown.Split('\n');
+                Check(lines.Length <= LinkPanel.MaxLines, page + ": " + lines.Length + " lines");
+                foreach (string l in lines) Check(l.Length <= LinkPanel.LineChars, page + ": line of " + l.Length + " bytes: " + l);
+                Check(Array.FindAll(lines, l => l.StartsWith("> ")).Length == 1, page + ": exactly one choice is marked");
+            }
+        }
+    }
 }

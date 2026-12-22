@@ -74,6 +74,9 @@ must update.
 
 ### Fixed
 
+- The in-game Mirage Link's text stays within the game's 0x200-byte text buffers: the window takes at most 0x1FF
+  bytes, and each line is cut on its game text, so lobby, session and host names whose characters grow there (an
+  ellipsis becomes three dots) no longer make a line wider than 44 characters.
 - The other players are visible in the lobby again (only their keyblades showed after the previous change), and in
   matches a remote player's body is kept opaque; the log now records how both players are drawn.
 - Arena matches: the invited player's game crashed two seconds after the host's first Command Style change, while

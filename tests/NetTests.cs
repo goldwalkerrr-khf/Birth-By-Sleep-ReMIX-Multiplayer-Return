@@ -121,6 +121,7 @@ internal static class NetTests
         Add("In-game Mirage Link: pages, lists, leaving and the character", LinkPanelTests.SteeringAndPages);
         Add("In-game Mirage Link: the address editor and keyboard typing", LinkPanelTests.AddressAndTyping);
         Add("In-game Mirage Link: every page fits the game's window", LinkPanelTests.FitsTheGameWindow);
+        Add("In-game Mirage Link: lines and pages fit in game text bytes, whatever characters other players send", LinkPanelTests.FitsTheGameTextBuffers);
         Add("Arena match messages: round trips", MatchTests.WireRoundTrips);
         Add("Arena match messages: malformed and out-of-range input is rejected", MatchTests.WireRejectsBadInput);
         Add("Arena match roster: joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);

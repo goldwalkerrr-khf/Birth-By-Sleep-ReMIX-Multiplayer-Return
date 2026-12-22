@@ -428,7 +428,8 @@ namespace MirageNet.Game
         private static void Line(StringBuilder sb, string text)
         {
             if (sb.Length > 0) sb.Append('\n');
-            string t = (text ?? "").Replace('\n', ' ');
+            // cut on the game text: other players' names can hold characters that grow there (an ellipsis is three dots)
+            string t = Encoding.ASCII.GetString(GameUi.ToGameText((text ?? "").Replace('\n', ' '), int.MaxValue));
             sb.Append(t.Length > LineChars ? t.Substring(0, LineChars - 3) + "..." : t);
         }
     }
