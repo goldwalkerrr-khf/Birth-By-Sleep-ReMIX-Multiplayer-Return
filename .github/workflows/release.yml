@@ -41,6 +41,11 @@ jobs:
         shell: powershell
         run: .\scripts\build.ps1 -Test
 
+      # Packed now, from the DLL the test-suite just ran against: the install test below builds bin\ again.
+      - name: Make the release ZIP from the tested build
+        shell: powershell
+        run: .\tools\release\make-package.ps1 -Tag $env:GITHUB_REF_NAME -OutDir "$env:RUNNER_TEMP\dist"
+
       - name: Install round-trip test (fake game folder, no game files)
         shell: powershell
         run: .\tools\test-install.ps1
@@ -52,10 +57,6 @@ jobs:
       - name: Release tools test (version check, stable ZIP)
         shell: powershell
         run: .\tools\test-release.ps1
-
-      - name: Make the release ZIP
-        shell: powershell
-        run: .\tools\release\make-package.ps1 -Tag $env:GITHUB_REF_NAME -OutDir "$env:RUNNER_TEMP\dist"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

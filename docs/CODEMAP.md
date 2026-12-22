@@ -78,7 +78,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `scripts/launch-instance2.ps1` | Starts a second, sandboxed copy of the game for two-player tests |
 | `build.cmd`, `install.cmd`, `uninstall.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
 | `.github/workflows/build.yml` | On push and pull request: check-repo, version check, build and test, install round trip, release tools test (Windows); the Linux install round trip and shellcheck (`linux-install-test`, ubuntu) |
-| `.github/workflows/release.yml` | On a `v*` tag: version check against the tag, the same checks, then an attested draft release with the ZIP (see diagram e) |
+| `.github/workflows/release.yml` | On a `v*` tag: version check against the tag, the repository check and the test-suite, the ZIP packed from that tested build, then the other checks and an attested draft release with the ZIP (see diagram e) |
 | `.github/release.yml` | Categories for GitHub's generated release notes, protocol changes first |
 | `.github/` (rest) | Issue forms, pull request template, `CODEOWNERS`, `dependabot.yml` (Actions updates, SHA pins) |
 | `CHANGELOG.md` | The single source of release notes; `Mod.Version` needs a section in it |
@@ -278,9 +278,10 @@ flowchart TD
     tag["push a v* tag"] --> rbuild["release.yml build job, Windows, read-only token"]
     rbuild --> vcheck["check-version: tag is v + Mod.Version, CHANGELOG.md has its section"]
     changelog["CHANGELOG.md"] -. "section becomes the notes" .-> vcheck
-    vcheck --> rsteps["check-repo, build -Test, test-install, test-release"]
-    rsteps --> pkg["make-package: sorted ZIP dated from the tag commit, SHA256SUMS.txt"]
-    pkg --> rjob["draft-release job, runs no repository code"]
+    vcheck --> rsteps["check-repo, build -Test"]
+    rsteps --> pkg["make-package from the tested build: sorted ZIP dated from the tag commit, SHA256SUMS.txt"]
+    pkg --> rafter["test-install, test-build-deps, test-release"]
+    rafter --> rjob["draft-release job, runs no repository code"]
     rjob --> attest["attest the ZIP's build provenance"]
     attest --> draft["draft release: changelog section, build id and hash, generated list"]
     relcfg[".github/release.yml"] -. "categories" .-> draft

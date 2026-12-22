@@ -33,9 +33,11 @@ copy made at build time), not from a second list.
    git push origin vX.Y.Z
    ```
 4. **Wait for the `release` workflow** (Actions tab). Its build job checks that the tag is `v` + `Mod.Version` and
-   that `CHANGELOG.md` has the section, then runs `tools\check-repo.ps1`, the test-suite, `tools\test-install.ps1`
-   and `tools\test-release.ps1`, and packs the ZIP. Its release job attests the ZIP's build provenance and creates
-   the draft. The build job has a read-only token; only the release job, which runs no repository code, can write.
+   that `CHANGELOG.md` has the section, then runs `tools\check-repo.ps1` and the test-suite, packs the ZIP from that
+   tested build, and then runs `tools\test-install.ps1`, `tools\test-build-deps.ps1` and `tools\test-release.ps1`
+   (the install test builds `bin\` again, so the ZIP is made before it). Its release job attests the ZIP's build
+   provenance and creates the draft. The build job has a read-only token; only the release job, which runs no
+   repository code, can write.
 5. **Review the draft** (Releases page): the notes, the attached ZIP and its contents. Download the ZIP and verify
    it as a player would (below).
 6. **Publish** the draft by hand.
