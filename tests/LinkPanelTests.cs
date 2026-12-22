@@ -1,0 +1,220 @@
+using System;
+using MirageNet.Game;
+
+/// <summary>The in-game Mirage Link's menus (LinkPanel): what it offers, how it is steered and what it shows.</summary>
+internal static class LinkPanelTests
+{
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static LinkState Alone()
+    {
+        return new LinkState { Name = "Ven", Character = 2, SteamEnabled = true, SteamReady = true, LanPort = 7777 };
+    }
+
+    private static LinkState InSteamSession()
+    {
+        LinkState s = Alone();
+        s.InSession = true;
+        s.SteamSession = true;
+        s.IsHost = true;
+        s.Status = "Steam session: 2 players";
+        s.Players = new[]
+        {
+            new LinkPlayer { Number = 1, Name = "Ven", Character = "Ventus", Ping = "host", You = true, Host = true, Where = "Mirage Arena lobby" },
+            new LinkPlayer { Number = 2, Name = "Aqua", Character = "Aqua", Ping = "40 ms", Ready = true, Where = "Mirage Arena lobby" },
+        };
+        return s;
+    }
+
+    /// <summary>Moves the cursor to the first choice whose text starts with <paramref name="label"/>.</summary>
+    private static void Select(LinkPanel p, LinkState s, string label)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            string text = p.Render(s);
+            foreach (string line in text.Split('\n'))
+                if (line.StartsWith("> " + label)) return;
+            p.Down(s);
+        }
+        throw new Exception("no choice \"" + label + "\" on page " + p.Page + ":\n" + p.Render(s));
+    }
+
+    public static void OffersWhatTheWindowOffers()
+    {
+        var p = new LinkPanel();
+        LinkState alone = Alone();
+        string text = p.Render(alone);
+        Check(text.Contains("Host a session") && text.Contains("Join a session"), "alone: host and join");
+        Check(!text.Contains("Leave the session") && !text.Contains("Ready:"), "alone: nothing to leave or be ready for");
+
+        LinkState s = InSteamSession();
+        for (int i = 0; i < 12; i++) p.Down(s);
+        string all = "";
+        for (int i = 0; i < 12; i++) { all += p.Render(s) + "\n"; p.Down(s); }
+        foreach (string want in new[] { "Players (2)", "Character: Ventus", "Ready: no", "Chat", "Name: Ven", "Invite Steam friends", "Leave the session", "Testing options", "Close" })
+            Check(all.Contains(want), "in a session the main page offers \"" + want + "\"");
+        Check(!all.Contains("Host a session"), "no hosting while in a session");
+
+        s.OfferSlot = 1;
+        s.OfferName = "Aqua";
+        s.CanJoinMatch = true;
+        p = new LinkPanel();
+        Select(p, s, "Join Aqua's arena match");
+        LinkAction a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinMatch && a.Value == 1, "joining the recruiter's match");
+    }
+
+    public static void SteeringAndPages()
+    {
+        var p = new LinkPanel();
+        LinkState s = Alone();
+        Check(p.Cancel().Command == LinkCommand.Close, "Cancel on the first page closes");
+
+        Select(p, s, "Host a session");
+        int cursor = p.Cursor;
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Page == LinkPage.Host, "host page");
+        Select(p, s, "On Steam, friends only");
+        Check(p.Confirm(s).Command == LinkCommand.HostSteamFriends, "host on Steam for friends");
+        Select(p, s, "On Steam, public");
+        Check(p.Confirm(s).Command == LinkCommand.HostSteamPublic, "host a public Steam lobby");
+        Select(p, s, "On the LAN or internet (UDP 7777)");
+        Check(p.Confirm(s).Command == LinkCommand.HostLan, "host on the LAN");
+        Check(p.Cancel().Command == LinkCommand.None && p.Page == LinkPage.Main && p.Cursor == cursor, "back where it was");
+
+        // the cursor wraps both ways
+        var w = new LinkPanel();
+        w.Up(s);
+        Check(w.Render(s).Contains("> Close"), "up from the top reaches the last choice");
+        w.Down(s);
+        Check(w.Cursor == 0, "and down comes back: " + w.Cursor);
+
+        // lists fetch as they open, and joining uses what was picked
+        Select(p, s, "Join a session");
+        p.Confirm(s);
+        Select(p, s, "Steam lobbies");
+        Check(p.Confirm(s).Command == LinkCommand.RefreshSteam && p.Page == LinkPage.SteamList, "Steam lobbies are searched when the list opens");
+        s.SteamLobbies = new[] { new LinkSession { Label = "Terra's Mirage Arena (1/3)", Id = 42 } };
+        Select(p, s, "Terra's Mirage Arena");
+        LinkAction a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinSteam && a.Id == 42, "joining the picked lobby");
+        p.Cancel();
+        Select(p, s, "LAN sessions");
+        Check(p.Confirm(s).Command == LinkCommand.ScanLan, "the LAN is scanned when the list opens");
+        s.LanSessions = new[] { new LinkSession { Label = "LAN game (1/3)", Host = "192.168.1.5", Port = 7777 } };
+        Select(p, s, "LAN game");
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinAddress && a.Host == "192.168.1.5" && a.Port == 7777, "joining the picked LAN session");
+
+        // leaving asks first, and "No" is where the cursor starts
+        p = new LinkPanel();
+        s = InSteamSession();
+        Select(p, s, "Leave the session");
+        p.Confirm(s);
+        Check(p.Page == LinkPage.ConfirmLeave && p.Render(s).Contains("> No, stay"), "leaving asks, No first");
+        p.Confirm(s);
+        Check(p.Page == LinkPage.Main, "No goes back");
+        Select(p, s, "Leave the session");
+        p.Confirm(s);
+        p.Down(s);
+        Check(p.Confirm(s).Command == LinkCommand.Leave && p.Page == LinkPage.Main, "Yes leaves");
+
+        // character: Confirm or Left/Right
+        p = new LinkPanel();
+        Select(p, s, "Character: Ventus");
+        Check(p.Side(s, 1).Value == 3 && p.Side(s, -1).Value == 1 && p.Confirm(s).Value == 3, "Ventus -> Aqua / Terra");
+        Check(LinkPanel.NextCharacter(3, 1) == 1 && LinkPanel.NextCharacter(1, -1) == 3 && LinkPanel.NextCharacter(0, 1) == 3, "wraps");
+        Select(p, s, "Ready: no");
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.SetReady && a.Value == 1, "ready");
+    }
+
+    public static void AddressAndTyping()
+    {
+        int[] f;
+        Check(LinkPanel.TryParseAddress("192.168.1.23:7000", 7777, out f) && f[0] == 192 && f[3] == 23 && f[4] == 7000, "address with port");
+        Check(LinkPanel.TryParseAddress("10.0.0.2", 7777, out f) && f[4] == 7777, "address without port");
+        foreach (string bad in new[] { "", "1.2.3", "1.2.3.256", "a.b.c.d", "1.2.3.4:0", "1.2.3.4:70000", "1.2.3.4:x" })
+            Check(!LinkPanel.TryParseAddress(bad, 7777, out f), "not an address: " + bad);
+
+        var p = new LinkPanel();
+        LinkState s = Alone();
+        p.SetAddress("192.168.1.255:7000", 7777);
+        Select(p, s, "Join a session");
+        p.Confirm(s);
+        Select(p, s, "Enter an address");
+        p.Confirm(s);
+        Check(p.Page == LinkPage.Address && p.Render(s).Contains("[192] . 168 . 1 . 255 : 7000"), "address page:\n" + p.Render(s));
+        p.Side(s, 1); p.Side(s, 1); p.Side(s, 1);
+        p.Up(s);
+        Check(p.AddressText == "192.168.1.0:7000", "255 + 1 wraps to 0: " + p.AddressText);
+        p.Down(s);
+        p.Shoulder(-1);
+        Check(p.AddressText == "192.168.1.245:7000", "L takes 10: " + p.AddressText);
+        p.Side(s, 1); p.Side(s, 1);
+        Check(p.AddressField == 4, "the port is the last field");
+        p.Shoulder(1);
+        LinkAction a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinAddress && a.Host == "192.168.1.245" && a.Port == 7100, "joins " + a.Host + ":" + a.Port);
+
+        // typing a name on the keyboard
+        p = new LinkPanel();
+        Select(p, s, "Name: Ven");
+        p.Confirm(s);
+        Check(p.WantsKeyboard, "typing");
+        foreach (char c in " Terra%\u00e9!") p.Typed(c);
+        p.Backspace();
+        Check(p.Render(s).Contains(" Terra_"), "typed text, % and accents dropped, backspace: " + p.Render(s));
+        a = p.TypedEnter();
+        Check(a.Command == LinkCommand.SetName && a.Text == "Terra" && p.Page == LinkPage.Main && !p.WantsKeyboard, "name set");
+
+        // a chat line; an empty one sends nothing
+        Select(p, s, "Chat");
+        p.Confirm(s);
+        Select(p, s, "Say \"Good game!\"");
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.Say && a.Text == "Good game!", "quick chat line");
+        Select(p, s, "Type a message");
+        p.Confirm(s);
+        Check(p.TypedEnter().Command == LinkCommand.None && p.Page == LinkPage.Chat, "nothing typed: nothing sent");
+        for (int i = 0; i < 100; i++) p.Typed('x');
+        Select(p, s, "Type a message");
+        p.Confirm(s);
+        for (int i = 0; i < 100; i++) p.Typed('x');
+        Check(p.TypedEnter().Text.Length == LinkPanel.MaxTyped, "typed text is limited");
+    }
+
+    public static void FitsTheGameWindow()
+    {
+        LinkState s = InSteamSession();
+        s.Name = new string('N', 80);
+        var lobbies = new LinkSession[20];
+        for (int i = 0; i < lobbies.Length; i++) lobbies[i] = new LinkSession { Label = "A very long lobby name that goes on and on number " + i, Id = (ulong)(i + 1) };
+        s.SteamLobbies = lobbies;
+        s.Recent = new[] { "Aqua: hello there, this is a rather long chat line", "Terra joined" };
+
+        foreach (LinkPage page in new[] { LinkPage.Main, LinkPage.SteamList, LinkPage.Chat })
+        {
+            var p = new LinkPanel();
+            if (page == LinkPage.SteamList)
+            {
+                s.InSession = false;
+                Select(p, s, "Join a session"); p.Confirm(s);
+                Select(p, s, "Steam lobbies"); p.Confirm(s);
+                for (int i = 0; i < 9; i++) p.Down(s);
+            }
+            if (page == LinkPage.Chat) { Select(p, s, "Chat"); p.Confirm(s); }
+            string text = p.Render(s);
+            string[] lines = text.Split('\n');
+            Check(lines.Length <= LinkPanel.MaxLines, page + ": " + lines.Length + " lines");
+            foreach (string l in lines) Check(l.Length <= LinkPanel.LineChars, page + ": line too long: " + l);
+            Check(Array.FindAll(lines, l => l.StartsWith("> ")).Length == 1, page + ": exactly one choice is marked");
+            byte[] game = GameUi.ToGameText(text, 1024);
+            Check(game.Length == text.Length, page + ": plain game text");
+            if (page == LinkPage.SteamList) Check(lines[0].Contains("(10/22)"), "a long list says where the cursor is: " + lines[0]);
+            s.InSession = true;
+        }
+    }
+}

@@ -24,6 +24,9 @@ namespace MirageNet.Game
         /// <summary>Set from Mirage Link: run the restored sync while the online lobby is active.</summary>
         public static volatile bool Enabled = true;
 
+        /// <summary>The match info block (sub_14034DC00; +4 players in the match), set by <see cref="Bind"/>.</summary>
+        public static byte* NetInfo;
+
         // ---- player object (PC offset; PSP offset)
         private const int HandleAlt = 0x08;          // GetHandle (vfunc +0x38) = [+0x1D8] or else [+0x08]
         private const int Gauge = 0x70;              // PSP +0x48: object with the id word (+0xB0; PSP +0x80)
@@ -277,7 +280,15 @@ namespace MirageNet.Game
             if (number != 0xFF)
             {
                 *(byte**)(pl + StateBlock) = slot + BlockOffset;
-                // +0x132 and the party table copy into block +0x88.. come from objects not mapped yet.
+                // +0x132 comes from an object not mapped yet.
+                // Block +0x88..: the player manager's style tokens of every player in the match (PSP +0x140 + n),
+                // which this game's copies of the others wrote when they showed their style changes. Each player's
+                // arena (sub_140353B40) reads its own entry back from everyone: a style change goes on only once all
+                // of them have shown it (StyleSync). Without this copy nobody ever confirmed one.
+                byte* manager = *(byte**)(pl + Manager);
+                int players = NetInfo == null ? 0 : NetInfo[4];
+                if (manager != null)
+                    for (int k = 0; k < players && k < 6; k++) slot[BlockOffset + 0x88 + k] = manager[ManagerBytesA + k];
                 slot[0x11F] = pl[Field744];
                 if (number < 6) slot[BlockOffset + 0x88 + number] = pl[Field745];
                 *(short*)(slot + 0x130) = S16(pl, Request6F4);
@@ -386,19 +397,38 @@ namespace MirageNet.Game
         [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
         private delegate void PlayerFn(IntPtr player);
 
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        private delegate void VisibleFn(IntPtr player, int visible, float fadeFrom, float fadeTo, float fadeTime);
+
         private static PlayerFn _createWeapon;
+        private static VisibleFn _setVisible;
         private static readonly bool[] Reported = new bool[NetLib.MaxSlots];
         private static readonly int[] WeaponsCreated = new int[NetLib.MaxSlots];
         private const int WeaponLogLimit = 3;
 
-        /// <summary>Binds the PSP's weapon creator (PC 0x14021B570; PSP 0x08928B10), kept intact but unused on PC.</summary>
+        /// <summary>
+        /// Points <see cref="NetInfo"/> at the match info block and binds the PSP's weapon creator (PC 0x14021B570;
+        /// PSP 0x08928B10), kept intact but unused on PC, and the player's show/hide (PC 0x14021FBF0; PSP 0x08927E7C).
+        /// </summary>
         public static void Bind()
         {
+            NetInfo = (byte*)Native.Rva(0x10FA0550);
             byte[] want = { 0x40, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x48, 0xC7, 0x44, 0x24, 0x30, 0xFE, 0xFF, 0xFF, 0xFF };
             byte* p = (byte*)Native.Rva(0x21B570);
             for (int i = 0; i < want.Length; i++)
                 if (p[i] != want[i]) throw new InvalidOperationException("weapon creator at RVA 0x21B570 does not match");
             _createWeapon = (PlayerFn)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(Native.Rva(0x21B570), typeof(PlayerFn));
+            // Show/hide: flag +0x190 bit 0 (the body is drawn), fade values +0x58..+0x64, the same for the weapon.
+            Verify(0x21FBF0, "8B 81 90 01 00 00 83 E0 01 3B C2 74 61 83 89 94 01 00 00 02");
+            _setVisible = (VisibleFn)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(Native.Rva(0x21FBF0), typeof(VisibleFn));
+        }
+
+        private static void Verify(long rva, string expected)
+        {
+            string[] parts = expected.Split(' ');
+            byte* p = (byte*)Native.Rva(rva);
+            for (int i = 0; i < parts.Length; i++)
+                if (p[i] != Convert.ToByte(parts[i], 16)) throw new InvalidOperationException("code at RVA 0x" + rva.ToString("X") + " does not match");
         }
 
         public static void ResetReports()
@@ -455,6 +485,12 @@ namespace MirageNet.Game
                 bool log = WeaponsCreated[net]++ < WeaponLogLimit;
                 if (log) Log.Info("PlayerSync: net slot " + net + " has no weapon; creating one with the game's own routine");
                 _createWeapon(player);
+                // PSP 0x08927E7C(1.0, 1.0, 1.0, player, 1): show the player. The arena room creates the others
+                // hidden (sub_14026AB60) and left this to the reader, so without it only their keyblades showed
+                // (2026-12-22 test). Already shown players (the lobby's) are left as they are.
+                bool drawn = (*(uint*)(pl + Flags130) & 1u) != 0;
+                if (_setVisible != null) _setVisible(player, 1, 1f, 1f, 1f);
+                if (log && !drawn) Log.Info("PlayerSync: net slot " + net + " was hidden; shown as on PSP");
                 *(uint*)(pl + Flags) &= ~3u;
                 *(float*)(pl + Budget) = 0f;
                 byte* transform = *(byte**)(pl + Transform);

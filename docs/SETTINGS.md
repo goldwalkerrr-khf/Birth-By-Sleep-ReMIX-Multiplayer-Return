@@ -37,6 +37,7 @@ MaxPlayers=3         ; most players when hosting, 2-6 (Arena / Command Board use
 Password=            ; optional password for LAN / direct-IP sessions (not used for Steam lobbies); stored here in plain text
 Steam=true           ; use Steam lobbies and Steam networking for online play
 SteamCallbacks=true  ; receive Steam invites while the game is running
+LastAddress=         ; the address last joined from the in-game Mirage Link (written by MirageNet)
 
 [Arena]
 AutoOnline=true      ; while you are connected to other players, the Mirage Arena lobby goes online by itself when
@@ -44,9 +45,13 @@ AutoOnline=true      ; while you are connected to other players, the Mirage Aren
 LoadOtherCharacters=true ; in the lobby, load the model of another player's character (Ventus, Aqua, Terra) so you
                      ; see them; false = players using a character the lobby has not loaded stay hidden there.
                      ; The arena loads every player's character by itself.
+SeparateStyleResources=true ; in matches the other players' Command Styles load into resource groups of their own,
+                     ; as on PSP, so their style changes never unload yours; false = everyone shares one group
+StyleWaitMs=1500     ; how long a Command Style change waits for the other players to confirm it (250-10000)
 
 [UI]
 ShowWindow=true      ; show the Mirage Link window at startup (Ctrl+F12 toggles it at any time)
+InGameLink=true      ; Mirage Link inside the game, in the game's own window: F9 or hold Select (Back) opens it
 
 [Research]
 Enabled=false        ; development only: logs which multiplayer code paths run and writes memory dumps of game

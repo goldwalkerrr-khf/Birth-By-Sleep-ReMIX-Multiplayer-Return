@@ -112,6 +112,46 @@ internal static unsafe class PlayerSyncTests
             Marshal.FreeHGlobal((IntPtr)p);
     }
 
+    /// <summary>
+    /// A local match player sends the player manager's style tokens of everyone in the match (block +0x88..), then
+    /// its own token (+0x11F) and its own entry: the confirmations the others' arenas wait for.
+    /// </summary>
+    public static void MatchPackSendsStyleConfirmations()
+    {
+        byte* local = Alloc(0x800), slot = Alloc(0x404), transform = Alloc(0x200), manager = Alloc(0x200), info = Alloc(0x40);
+        byte* saved = PlayerSync.NetInfo;
+        try
+        {
+            *(uint*)(local + 0x318) = 0x80000000u;
+            local[PlayerSync.Kind] = 3;
+            local[PlayerSync.Number] = 0;
+            *(byte**)(local + 0x80) = transform;
+            *(byte**)(local + 0x360) = manager;
+            local[0x744] = 12;                       // the token of the style the player is changing to
+            local[0x745] = 12;                       // the token as the arena's check copied it
+            manager[0x1C8 + 0] = 3;                  // agreement on my own last style
+            manager[0x1C8 + 1] = 7;                  // the other player's style change, shown here
+            manager[0x1C8 + 2] = 9;                  // (not in a 2-player match)
+            info[4] = 2;                             // players in the match
+            PlayerSync.NetInfo = info;
+
+            Check(PlayerSync.Pack(local, slot), "pack refused a match player");
+            Check(slot[0x11C + 1] == 7, "the other player's style change is not confirmed: " + slot[0x11C + 1]);
+            Check(slot[0x11C + 0] == 12, "my own entry carries my token: " + slot[0x11C + 0]);
+            Check(slot[0x11F] == 12, "my token");
+            Check(slot[0x11C + 2] == 0, "players outside the match are not sent");
+
+            PlayerSync.NetInfo = null;                // no match info: nothing but the player's own fields
+            for (int i = 0; i < 0x404; i++) slot[i] = 0;
+            Check(PlayerSync.Pack(local, slot) && slot[0x11C + 1] == 0 && slot[0x11C] == 12, "without match info");
+        }
+        finally
+        {
+            PlayerSync.NetInfo = saved;
+            foreach (byte* p in new[] { local, slot, transform, manager, info }) Marshal.FreeHGlobal((IntPtr)p);
+        }
+    }
+
     /// <summary>A remote lobby player (kind 2, number 1) with a manager, and a sender buffer that unpacks cleanly.</summary>
     private static void MakeRemote(byte* remote, byte* manager, byte* slot)
     {

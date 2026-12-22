@@ -11,6 +11,15 @@ must update.
 
 ### Added
 
+- Mirage Link inside the game: press F9 or hold Select (Back) wherever you have control, and one of the game's own
+  windows offers everything the Mirage Link window does: host on Steam (friends or public) or on the LAN/internet,
+  join a Steam lobby, a LAN session or an address, invite Steam friends, the players with ping and location, chat
+  (quick lines with the pad, any text with the keyboard), your name, character and ready, joining another player's
+  arena match, leaving, and the testing switches. It uses the game's buttons, including your own key bindings.
+  `[UI] InGameLink` turns it off. The Mirage Link window follows the character and ready chosen in the game.
+- Command Styles in matches load the other players' files into groups of their own, as the PSP did
+  (`[Arena] SeparateStyleResources`), so their style changes no longer unload yours.
+
 - Arena matches together (experimental: the start runs with two players, the match itself is not yet confirmed
   in-game): while the Mirage Arena lobby is online, a match created at the lobby terminal can be joined by the others
   **in the game**: their centre circle lights up, the game's info banner says who is recruiting, and the circle's
@@ -58,6 +67,14 @@ must update.
   rows.
 
 ### Fixed
+
+- Arena matches: the first Command Style change froze both games. MirageNet's state writer never sent back the
+  confirmations of the other players' style changes, so the change waited forever with the world stopped. They are
+  sent now, and a change goes on after `[Arena] StyleWaitMs` (1.5 s) should a confirmation still be missing.
+- Arena matches: the other players' bodies were invisible (only their keyblades showed): the arena creates them
+  hidden and the PSP's network reader showed them, which MirageNet now does too.
+- The info banner's texts are one line: the banner is a scrolling one-line ticker, and the second line of the
+  join and recruitment notices was cut off.
 
 - The way to join a match could never be used: it waited for the lobby's menu to be idle at 0, but the online lobby
   idles at 6.

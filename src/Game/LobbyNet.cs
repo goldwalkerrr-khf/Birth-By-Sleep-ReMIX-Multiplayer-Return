@@ -60,6 +60,9 @@ namespace MirageNet.Game
 
         public static bool Installed { get; private set; }
 
+        private static bool _linkHinted;
+        private static long _linkHintAtFrame = -1;
+
         public static void Install()
         {
             _lobbyVtable = Native.ImageBase.ToInt64() + 0x665F18; // NetGame::CMirageArena
@@ -115,6 +118,22 @@ namespace MirageNet.Game
             catch (Exception ex)
             {
                 Log.Warn("MatchNet: not available (" + ex.Message + "); arena matches stay single-player");
+            }
+            try
+            {
+                if (GameUi.Available) InGameLink.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("InGameLink: not available (" + ex.Message + "); use the Mirage Link window (Ctrl+F12)");
+            }
+            try
+            {
+                if (MatchNet.Installed) StyleSync.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("StyleSync: not available (" + ex.Message + "); in matches the others' Command Styles share your style's files");
             }
             Installed = true;
         }
@@ -188,6 +207,11 @@ namespace MirageNet.Game
         {
             if (!Installed) return;
             _frames++;
+            if (InGameLink.Available)
+            {
+                try { InGameLink.Tick(g); }
+                catch (Exception ex) { InGameLink.Fail(ex); }
+            }
             IntPtr lobby = CurrentLobby();
             short state = lobby == IntPtr.Zero ? (short)-1 : *(short*)(lobby + LobbyStateOffset);
             short menu = lobby == IntPtr.Zero ? (short)-1 : *(short*)(lobby + MenuStateOffset);
@@ -207,7 +231,12 @@ namespace MirageNet.Game
             {
                 _lastLobby = lobby;
                 CharacterModels.Reset(); // extra models belong to the map they were loaded in
+                _linkHintAtFrame = lobby != IntPtr.Zero ? _frames + 180 : -1; // once the lobby has settled
             }
+            // Once per game: say where Mirage Link is in the game (the banner needs the lobby's messages).
+            if (!_linkHinted && _linkHintAtFrame >= 0 && _frames >= _linkHintAtFrame && InGameLink.Available && InGameLink.Enabled &&
+                GameUi.Info("Mirage Link is in the game too: press F9 or hold Select (Back)."))
+                _linkHinted = true;
 
             // Arena matches (milestone 2): recruiting and joining run in the online lobby; from the start until the
             // arena is gone the library and channel A keep running wherever the player is (lobby object or not).
@@ -638,6 +667,7 @@ namespace MirageNet.Game
             NetLib.SlotA(0)[0x05] = 1;
             NetService.PublishLocalSlots(NetLib.Copy(NetLib.SlotA(0), NetLib.SlotBytes), null);
             ApplyRemoteSlots(true);
+            if (StyleSync.Installed) StyleSync.AfterReceive();
             if (!sync) return;
             int localState = g.HasLocalPlayer ? *(int*)((byte*)g.LocalPlayer.Address + 0x304) : -1;
             GameState.ForEachPlayer(p =>

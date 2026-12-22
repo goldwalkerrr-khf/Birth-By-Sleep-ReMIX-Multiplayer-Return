@@ -12,11 +12,14 @@ the messages MirageNet shows.
 
 ## Multiplayer gameplay isn't there yet
 
-* **Matches are not confirmed yet.** Starting a co-op arena match together works up to the move into the arena
-  (joining happens in the game, at the lobby's centre circle). Loading into the arena with two players failed in the
-  last test and is fixed, but not yet tested; the match itself, with both players and shared enemies in one arena,
-  has not run yet ([TESTING.md](TESTING.md#experimental-an-arena-match-together)). Different characters (Ventus,
-  Aqua, Terra) are meant to work together; that is untested too. Prizes drop separately for each player.
+* **Matches are not confirmed yet.** Two players load into one arena and round 1 starts (fifth test,
+  2026-12-22). In that test the other player's body was invisible and the first Command Style change froze both
+  games; both are fixed but not yet tested, and the enemies may still run separately in each game (the host's
+  enemies sent no records yet). Different characters (Ventus, Aqua, Terra) are meant to work together; that is
+  untested too. Prizes drop separately for each player ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+* **The in-game Mirage Link is new and untested in the game.** How many lines the game's window shows, and whether
+  the Select (Back) button reaches the game as PSP Select, are still to be seen; F9 always opens it, and the Mirage
+  Link window (Ctrl+F12) does the same things.
   Versus, Command Board and Rumble Racing are not started ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or

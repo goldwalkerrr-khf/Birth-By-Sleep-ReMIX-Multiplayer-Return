@@ -56,6 +56,19 @@ namespace MirageNet.Game
 
         public static bool Available { get; private set; }
 
+        // ---- the in-game Mirage Link's window: a message box of type 0 (no buttons), which stays open until code
+        //      closes it (its update closes only on the flag below) and whose text can be replaced while it is open.
+        private const long RvaBoxClose = 0x10F8B3D6;   // byte: set to close the open box (its update animates it out)
+        public const int PanelBody = 0x5B, PanelTitle = 0x5A; // the box's text and title elements (layout iwr_00)
+        private const int PanelTextBytes = 1024;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SetTextFn(int layout, int element, IntPtr text, int a, int b);
+        private static SetTextFn _setText;  // sub_1401A8330: a layout element's text from a raw string
+        private static readonly IntPtr[] PanelRing = new IntPtr[4];
+        private static int _panelNext;
+
+        /// <summary>True when the in-game Mirage Link's window can be used.</summary>
+        public static bool PanelAvailable { get { return Available && _setText != null; } }
+
         public static void Install()
         {
             _info = Bind<InfoFn>(0x1B5880, "48 83 EC 28 E8 27 02 00 00 48 8B 0D 78 5B DD 10");
@@ -72,6 +85,20 @@ namespace MirageNet.Game
                 *(byte*)Ring[i] = 0;
             }
             Available = true;
+            try
+            {
+                _setText = Bind<SetTextFn>(0x1A8330, "40 53 55 56 57 41 56 48 81 EC 30 02 00 00");
+                for (int i = 0; i < PanelRing.Length; i++)
+                {
+                    PanelRing[i] = Marshal.AllocHGlobal(PanelTextBytes + 1);
+                    *(byte*)PanelRing[i] = 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                _setText = null;
+                Log.Warn("GameUi: the in-game Mirage Link is not available (" + ex.Message + ")");
+            }
         }
 
         /// <summary>The pad's lock mask (0 = the player's buttons and sticks reach the game).</summary>
@@ -112,11 +139,13 @@ namespace MirageNet.Game
         /// <summary>
         /// A short notice in the game's info banner (it does not stop the player). Only where the lobby's messages are
         /// loaded: the banner opens with one of them, and without it the game would not open a banner for us to fill.
+        /// The banner is a one-line ticker that scrolls long text sideways; a second line would be drawn squashed
+        /// under the first and cut off by the bar (2026-12-22 test), so the text always goes in as one line.
         /// </summary>
         public static bool Info(string text)
         {
             if (!Available || _lookup(InfoTemplate, 0) == IntPtr.Zero) return false;
-            IntPtr t = Put(text);
+            IntPtr t = Put(OneLine(text));
             _info(InfoTemplate);
             *(IntPtr*)Native.Rva(RvaInfoText) = t;
             Log.Info("GameUi: info banner shown (" + Shape(text) + ")");
@@ -151,6 +180,48 @@ namespace MirageNet.Game
             return true;
         }
 
+        /// <summary>
+        /// Opens the in-game Mirage Link's window (a game message box without buttons) with <paramref name="text"/>.
+        /// Returns its handle, or 0 if the game could not open one now.
+        /// </summary>
+        public static int OpenPanel(string text)
+        {
+            if (!PanelAvailable || !Idle || _onAnswer != null) return 0;
+            int h = _box(0, BoxTemplate, PutPanel(text), 1, 30f, 0);
+            Log.Info("GameUi: Mirage Link window " + (h == 0 ? "refused by the game" : "opened"));
+            return h;
+        }
+
+        /// <summary>True while the window <paramref name="handle"/> is the open box, opening or open (box states 0..2, not closing).</summary>
+        public static bool PanelOpen(int handle)
+        {
+            sbyte state = *(sbyte*)Native.Rva(RvaBoxState);
+            return handle != 0 && *(int*)Native.Rva(RvaBoxHandle) == handle && state >= 0 && state <= 2;
+        }
+
+        /// <summary>Replaces the text of element <paramref name="element"/> (<see cref="PanelBody"/> or <see cref="PanelTitle"/>).</summary>
+        public static void SetPanelText(int handle, int element, string text)
+        {
+            if (!PanelAvailable || handle == 0 || *(int*)Native.Rva(RvaBoxHandle) != handle) return;
+            _setText(handle, element, PutPanel(text), 0, 0);
+        }
+
+        /// <summary>Closes the window the way the game closes its boxes (with its closing animation).</summary>
+        public static void ClosePanel(int handle)
+        {
+            if (handle != 0 && *(int*)Native.Rva(RvaBoxHandle) == handle) *(byte*)Native.Rva(RvaBoxClose) = 1;
+        }
+
+        private static IntPtr PutPanel(string text)
+        {
+            byte[] b = ToGameText(text, PanelTextBytes);
+            IntPtr p = PanelRing[_panelNext];
+            _panelNext = (_panelNext + 1) % PanelRing.Length;
+            Marshal.Copy(b, 0, p, b.Length);
+            *((byte*)p + b.Length) = 0;
+            return p;
+        }
+
         /// <summary>True while a question of ours waits for its answer.</summary>
         public static bool Asking { get { return _onAnswer != null; } }
 
@@ -183,13 +254,16 @@ namespace MirageNet.Game
         /// names can contain any character), at most <see cref="MaxText"/> bytes. '%' becomes '?' as well, since
         /// docs/RE-NOTES.md §13 shows the game's text setters taking a format argument.
         /// </summary>
-        public static byte[] ToGameText(string text)
+        public static byte[] ToGameText(string text) { return ToGameText(text, MaxText); }
+
+        /// <summary><see cref="ToGameText(string)"/> with another length limit (the Mirage Link window takes more).</summary>
+        public static byte[] ToGameText(string text, int max)
         {
             if (text == null) text = "";
-            var sb = new StringBuilder(Math.Min(text.Length, MaxText));
+            var sb = new StringBuilder(Math.Min(text.Length, max));
             foreach (char c in text)
             {
-                if (sb.Length >= MaxText) break;
+                if (sb.Length >= max) break;
                 if (c == '\n') sb.Append('\n');
                 else if (c == '%') sb.Append('?'); // no format characters (see above)
                 else if (c >= 0x20 && c < 0x7F) sb.Append(c);
@@ -197,6 +271,23 @@ namespace MirageNet.Game
                 else sb.Append('?');
             }
             return Encoding.ASCII.GetBytes(sb.ToString());
+        }
+
+        /// <summary>Text for the one-line info banner: line breaks and runs of spaces become single spaces.</summary>
+        public static string OneLine(string text)
+        {
+            if (text == null) return "";
+            var sb = new StringBuilder(text.Length);
+            bool space = false;
+            foreach (char c in text)
+            {
+                bool blank = c == ' ' || c == '\n' || c == '\r' || c == '\t';
+                if (blank) { space = sb.Length > 0; continue; }
+                if (space) sb.Append(' ');
+                space = false;
+                sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         /// <summary>A player's name as shown in a window: game text, at most 16 characters, never empty.</summary>

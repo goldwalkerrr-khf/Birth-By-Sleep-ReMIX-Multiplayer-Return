@@ -255,6 +255,24 @@ namespace MirageNet.Net
 
         public static bool TryDequeueUiLine(out string line) { return UiLines.TryDequeue(out line); }
 
+        private const int RecentLimit = 20;
+        private static readonly List<string> Recent = new List<string>();
+        private static int _recentVersion;
+
+        /// <summary>
+        /// Any thread: the last chat and event lines (without times), oldest first, for the in-game Mirage Link. The
+        /// window's own queue is drained by the window, so this keeps a copy. <paramref name="version"/> changes with
+        /// every new line.
+        /// </summary>
+        public static string[] RecentLines(out int version)
+        {
+            lock (Recent)
+            {
+                version = _recentVersion;
+                return Recent.ToArray();
+            }
+        }
+
         /// <summary>Reliable game events from other players (network thread): session slot, payload.</summary>
         public static event Action<byte, byte[]> GameEventReceived;
 
@@ -759,6 +777,12 @@ namespace MirageNet.Net
 
         private static void Show(string line)
         {
+            lock (Recent)
+            {
+                Recent.Add(line);
+                if (Recent.Count > RecentLimit) Recent.RemoveAt(0);
+                _recentVersion++;
+            }
             UiLines.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
             while (UiLines.Count > 500)
             {

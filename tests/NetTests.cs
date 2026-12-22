@@ -105,6 +105,13 @@ internal static class NetTests
         Add("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
         Add("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
         Add("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
+        Add("Command Styles: a match player sends the confirmations of the others' style changes", PlayerSyncTests.MatchPackSendsStyleConfirmations);
+        Add("Command Styles: other players load into groups of their own, the local player keeps the shared one", StyleTests.GroupsByPlayer);
+        Add("Command Styles: a style change waits for confirmation only so long", StyleTests.StyleChangeNeverWaitsForever);
+        Add("In-game Mirage Link: offers what the window offers", LinkPanelTests.OffersWhatTheWindowOffers);
+        Add("In-game Mirage Link: pages, lists, leaving and the character", LinkPanelTests.SteeringAndPages);
+        Add("In-game Mirage Link: the address editor and keyboard typing", LinkPanelTests.AddressAndTyping);
+        Add("In-game Mirage Link: every page fits the game's window", LinkPanelTests.FitsTheGameWindow);
         Add("Arena match messages: round trips", MatchTests.WireRoundTrips);
         Add("Arena match messages: malformed and out-of-range input is rejected", MatchTests.WireRejectsBadInput);
         Add("Arena match roster: joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);

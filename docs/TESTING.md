@@ -335,3 +335,18 @@ button as a fallback. To call a match off, use the terminal as usual.
 Please send both logs (the lines start with `MatchNet:`, `GameUi:`, `LobbyNet:` and `CharacterModels:`) and a clip
 from each side, and say how far it got: the notices, the question, the start, the move to the arena, whether the
 other player appears there and moves, and whether the enemies are the same on both screens.
+
+In the arena, also try a **Command Style change** on each side (for example Thunderbolt). Both games should keep
+running; the log says `StyleSync: the others confirmed the local style change ... after N ms`, or, if a
+confirmation never came, `StyleSync: no confirmation ...; it goes on without it`. The other player's body should
+show (`PlayerSync: net slot 1 was hidden; shown as on PSP`).
+
+### The in-game Mirage Link
+
+Press **F9**, or hold **Select (Back)** for a moment, wherever you control your character: the game's own window
+opens with Mirage Link's pages. Up/Down choose, Confirm opens or does, Cancel goes back (and closes on the first
+page), Left/Right change the character or move between the address fields, L/R change an address field by ten.
+Please check that the text fits the window on every page, that hosting and joining (Steam, LAN and by address),
+chat (quick lines and typing on the keyboard: Enter sends, Esc cancels), the character and ready switches and
+*Leave* behave as in the Mirage Link window, and that the window closes cleanly. The log lines start with
+`InGameLink:` (they never contain names or chat text).

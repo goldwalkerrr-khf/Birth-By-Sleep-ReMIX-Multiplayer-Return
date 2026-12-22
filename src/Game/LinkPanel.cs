@@ -1,0 +1,435 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace MirageNet.Game
+{
+    /// <summary>The pages of the in-game Mirage Link.</summary>
+    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing }
+
+    /// <summary>What a choice in the in-game Mirage Link asks the game side to do.</summary>
+    public enum LinkCommand
+    {
+        None, Close, HostSteamFriends, HostSteamPublic, HostLan, RefreshSteam, ScanLan, JoinSteam, JoinAddress, Invite,
+        Leave, JoinMatch, SetCharacter, SetReady, Say, SetName, ToggleOnline, ToggleGhost, ToggleSync
+    }
+
+    public struct LinkAction
+    {
+        public LinkCommand Command;
+        public string Text;     // chat line or name
+        public ulong Id;        // Steam lobby
+        public string Host;     // address to join
+        public int Port;
+        public int Value;       // character, ready (0/1), session slot of a match
+
+        public static LinkAction Of(LinkCommand c) { return new LinkAction { Command = c }; }
+    }
+
+    /// <summary>A copy of everything the in-game Mirage Link shows (built on the game thread each frame it is open).</summary>
+    public sealed class LinkState
+    {
+        public string Name = "Player";
+        public byte Character = 2;          // 1 Terra, 2 Ventus, 3 Aqua
+        public bool InSession, IsHost, Ready, SteamSession, SteamEnabled, SteamReady, SteamBusy, Scanning;
+        public string Status = "Not connected";
+        public LinkPlayer[] Players = new LinkPlayer[0];
+        public LinkSession[] SteamLobbies = new LinkSession[0];
+        public LinkSession[] LanSessions = new LinkSession[0];
+        public int OfferSlot = -1;          // a player recruiting for an arena match (session slot), -1 none
+        public string OfferName = "";
+        public bool CanJoinMatch;
+        public string MatchStatus = "";
+        public bool LobbyAvailable, Online, Ghost, Sync;
+        public string[] Recent = new string[0];
+        public int LanPort = 7777;
+    }
+
+    public sealed class LinkPlayer
+    {
+        public int Number;
+        public string Name = "", Character = "", Ping = "", Where = "";
+        public bool Ready, You, Host;
+    }
+
+    public sealed class LinkSession
+    {
+        public string Label = "";
+        public bool Joinable = true;
+        public ulong Id;
+        public string Host = "";
+        public int Port;
+    }
+
+    /// <summary>
+    /// The in-game Mirage Link's menus, without any game memory (unit-tested, tests/LinkPanelTests.cs). It offers what
+    /// the Mirage Link window offers: name, character and ready; hosting on Steam (friends or public) or on the LAN or
+    /// internet; joining a Steam lobby, a LAN session or an address; inviting Steam friends; the players with their
+    /// ping and where they are; chat (quick lines with the pad, any text with the keyboard); joining another player's
+    /// arena match; leaving; and the testing switches. The game side shows <see cref="Render"/> in one of the game's
+    /// own windows and feeds it the game's buttons.
+    /// </summary>
+    public sealed class LinkPanel
+    {
+        public const int MaxLines = 7;          // the game's window holds about this many lines; lists scroll past that
+        public const int LineChars = 44;        // longer lines are cut so the window never grows past the screen
+        public const int MaxTyped = 60;
+        public static readonly string[] Characters = { "Terra", "Ventus", "Aqua" };
+        public static readonly string[] QuickLines =
+        {
+            "Hello!", "Ready when you are.", "Let's start!", "Good game!", "One moment, please.", "Thanks!",
+        };
+
+        private struct Item
+        {
+            public string Label;
+            public LinkCommand Command;
+            public LinkPage To;
+            public bool Opens;          // goes to page To
+            public bool Inert;          // shown only (players)
+            public LinkSession Session;
+            public int Value;
+            public string Text;
+        }
+
+        private LinkPage _page = LinkPage.Main;
+        private readonly Stack<KeyValuePair<LinkPage, int>> _back = new Stack<KeyValuePair<LinkPage, int>>();
+        private int _cursor;
+        private bool _typingName;
+        private readonly StringBuilder _typed = new StringBuilder();
+        private readonly int[] _address = { 127, 0, 0, 1, 7777 };
+        private int _field;
+
+        public LinkPage Page { get { return _page; } }
+        public int Cursor { get { return _cursor; } }
+        public int AddressField { get { return _field; } }
+
+        /// <summary>True while text is typed on the keyboard (the pad's buttons are ignored then).</summary>
+        public bool WantsKeyboard { get { return _page == LinkPage.Typing; } }
+
+        /// <summary>The address the address page starts from ("a.b.c.d:port"; anything unreadable is ignored).</summary>
+        public void SetAddress(string text, int defaultPort)
+        {
+            _address[4] = defaultPort;
+            int[] parsed;
+            if (TryParseAddress(text, defaultPort, out parsed)) Array.Copy(parsed, _address, 5);
+        }
+
+        public string AddressText { get { return _address[0] + "." + _address[1] + "." + _address[2] + "." + _address[3] + ":" + _address[4]; } }
+
+        public static bool TryParseAddress(string text, int defaultPort, out int[] fields)
+        {
+            fields = null;
+            if (string.IsNullOrEmpty(text)) return false;
+            string host = text.Trim();
+            int port = defaultPort;
+            int colon = host.IndexOf(':');
+            if (colon >= 0)
+            {
+                if (!int.TryParse(host.Substring(colon + 1), out port) || port < 1 || port > 65535) return false;
+                host = host.Substring(0, colon);
+            }
+            string[] parts = host.Split('.');
+            if (parts.Length != 4) return false;
+            var f = new int[5];
+            for (int i = 0; i < 4; i++)
+                if (!int.TryParse(parts[i], out f[i]) || f[i] < 0 || f[i] > 255) return false;
+            f[4] = port;
+            fields = f;
+            return true;
+        }
+
+        // ------------------------------------------------------------------ pages
+
+        private List<Item> Items(LinkState s)
+        {
+            var items = new List<Item>();
+            switch (_page)
+            {
+                case LinkPage.Main:
+                    items.Add(Go("Players (" + s.Players.Length + ")", LinkPage.Players));
+                    if (!s.InSession)
+                    {
+                        items.Add(Go("Host a session", LinkPage.Host));
+                        items.Add(Go("Join a session", LinkPage.Join));
+                    }
+                    if (s.OfferSlot >= 0)
+                        items.Add(Do("Join " + s.OfferName + "'s arena match" + (s.CanJoinMatch ? "" : " (in the online lobby)"),
+                                     LinkCommand.JoinMatch, s.OfferSlot));
+                    items.Add(Do("Character: " + CharacterName(s.Character), LinkCommand.SetCharacter, NextCharacter(s.Character, 1)));
+                    if (s.InSession) items.Add(Do("Ready: " + (s.Ready ? "yes" : "no"), LinkCommand.SetReady, s.Ready ? 0 : 1));
+                    items.Add(Go("Chat", LinkPage.Chat));
+                    items.Add(Go("Name: " + s.Name, LinkPage.Typing, "name"));
+                    if (s.InSession && s.SteamSession) items.Add(Do("Invite Steam friends", LinkCommand.Invite, 0));
+                    if (s.InSession) items.Add(Go("Leave the session", LinkPage.ConfirmLeave));
+                    items.Add(Go("Testing options", LinkPage.Testing));
+                    items.Add(Do("Close", LinkCommand.Close, 0));
+                    break;
+                case LinkPage.Host:
+                    if (s.SteamEnabled)
+                    {
+                        string wait = s.SteamReady ? "" : " (Steam not ready)";
+                        items.Add(Do("On Steam, friends only" + wait, LinkCommand.HostSteamFriends, 0));
+                        items.Add(Do("On Steam, public" + wait, LinkCommand.HostSteamPublic, 0));
+                    }
+                    items.Add(Do("On the LAN or internet (UDP " + s.LanPort + ")", LinkCommand.HostLan, 0));
+                    items.Add(Back());
+                    break;
+                case LinkPage.Join:
+                    if (s.SteamEnabled) items.Add(Go("Steam lobbies", LinkPage.SteamList));
+                    items.Add(Go("LAN sessions", LinkPage.LanList));
+                    items.Add(Go("Enter an address", LinkPage.Address));
+                    items.Add(Back());
+                    break;
+                case LinkPage.SteamList:
+                    foreach (LinkSession l in s.SteamLobbies) items.Add(Join(l));
+                    items.Add(Do(s.SteamBusy ? "Searching..." : "Search again", LinkCommand.RefreshSteam, 0));
+                    items.Add(Back());
+                    break;
+                case LinkPage.LanList:
+                    foreach (LinkSession l in s.LanSessions) items.Add(Join(l));
+                    items.Add(Do(s.Scanning ? "Scanning..." : "Scan again", LinkCommand.ScanLan, 0));
+                    items.Add(Back());
+                    break;
+                case LinkPage.Players:
+                    foreach (LinkPlayer p in s.Players)
+                    {
+                        string who = p.Number + ". " + p.Name + (p.You ? " (you)" : p.Host ? " (host)" : "");
+                        string what = p.Character + ", " + p.Ping + (p.Ready ? ", ready" : "") + (p.Where.Length > 0 ? ", " + p.Where : "");
+                        items.Add(new Item { Label = who + " - " + what, Inert = true });
+                    }
+                    if (s.Players.Length == 0) items.Add(new Item { Label = "Nobody yet: host or join a session.", Inert = true });
+                    items.Add(Back());
+                    break;
+                case LinkPage.Chat:
+                    foreach (string q in QuickLines) items.Add(new Item { Label = "Say \"" + q + "\"", Command = LinkCommand.Say, Text = q });
+                    items.Add(Go("Type a message (keyboard)", LinkPage.Typing, "chat"));
+                    items.Add(Back());
+                    break;
+                case LinkPage.Testing:
+                    items.Add(Do("Go online without a session: " + OnOff(s.Online), LinkCommand.ToggleOnline, 0));
+                    items.Add(Do("Ghost self-test: " + OnOff(s.Ghost), LinkCommand.ToggleGhost, 0));
+                    items.Add(Do("PSP movement sync: " + OnOff(s.Sync), LinkCommand.ToggleSync, 0));
+                    items.Add(Back());
+                    break;
+                case LinkPage.ConfirmLeave:
+                    items.Add(Back("No, stay"));
+                    items.Add(Do("Yes, leave the session", LinkCommand.Leave, 0));
+                    break;
+            }
+            return items;
+        }
+
+        private static Item Go(string label, LinkPage to, string text = null) { return new Item { Label = label, Opens = true, To = to, Text = text }; }
+        private static Item Do(string label, LinkCommand c, int value) { return new Item { Label = label, Command = c, Value = value }; }
+        private static Item Back(string label = "Back") { return new Item { Label = label, Opens = true, To = (LinkPage)(-1) }; }
+        private static Item Join(LinkSession l)
+        {
+            return new Item { Label = l.Label, Command = l.Id != 0 ? LinkCommand.JoinSteam : LinkCommand.JoinAddress, Session = l };
+        }
+
+        private static string OnOff(bool on) { return on ? "on" : "off"; }
+
+        public static string CharacterName(byte c) { return c >= 1 && c <= 3 ? Characters[c - 1] : "Ventus"; }
+
+        /// <summary>The next character in Terra, Ventus, Aqua order (wrapping), <paramref name="step"/> = +1 or -1.</summary>
+        public static int NextCharacter(byte c, int step)
+        {
+            int i = (c >= 1 && c <= 3 ? c - 1 : 1) + step;
+            return (i % 3 + 3) % 3 + 1;
+        }
+
+        // ------------------------------------------------------------------ input
+
+        public LinkAction Up(LinkState s) { return Move(s, -1); }
+        public LinkAction Down(LinkState s) { return Move(s, 1); }
+
+        private LinkAction Move(LinkState s, int step)
+        {
+            if (_page == LinkPage.Address)
+            {
+                ChangeField(-step); // up (-1) raises the number
+                return default(LinkAction);
+            }
+            int n = Items(s).Count;
+            if (n > 0) _cursor = ((_cursor + step) % n + n) % n;
+            return default(LinkAction);
+        }
+
+        /// <summary>Left/right: the address page moves between its fields; on "Character" it changes the character.</summary>
+        public LinkAction Side(LinkState s, int step)
+        {
+            if (_page == LinkPage.Address)
+            {
+                _field = Math.Max(0, Math.Min(4, _field + step));
+                return default(LinkAction);
+            }
+            List<Item> items = Items(s);
+            if (_cursor < items.Count && items[_cursor].Command == LinkCommand.SetCharacter)
+                return new LinkAction { Command = LinkCommand.SetCharacter, Value = NextCharacter(s.Character, step) };
+            return default(LinkAction);
+        }
+
+        /// <summary>The shoulder buttons change an address field by 10 (the port by 100).</summary>
+        public void Shoulder(int step) { if (_page == LinkPage.Address) ChangeField(step * (_field == 4 ? 100 : 10)); }
+
+        /// <summary>Adds <paramref name="delta"/> to the selected address field, wrapping around its range.</summary>
+        private void ChangeField(int delta)
+        {
+            int max = _field == 4 ? 65535 : 255, min = _field == 4 ? 1 : 0;
+            int v = _address[_field] + delta;
+            if (v > max) v = min + (v - max - 1);
+            if (v < min) v = max - (min - v - 1);
+            _address[_field] = v;
+        }
+
+        public LinkAction Confirm(LinkState s)
+        {
+            if (_page == LinkPage.Address)
+                return new LinkAction { Command = LinkCommand.JoinAddress, Host = _address[0] + "." + _address[1] + "." + _address[2] + "." + _address[3], Port = _address[4] };
+            List<Item> items = Items(s);
+            if (items.Count == 0) return default(LinkAction);
+            if (_cursor >= items.Count) _cursor = items.Count - 1;
+            Item it = items[_cursor];
+            if (it.Inert) return default(LinkAction);
+            if (it.Opens)
+            {
+                if ((int)it.To < 0) return Cancel();
+                return Open(it.To, it.Text);
+            }
+            switch (it.Command)
+            {
+                case LinkCommand.JoinSteam:
+                    return new LinkAction { Command = LinkCommand.JoinSteam, Id = it.Session.Id };
+                case LinkCommand.JoinAddress:
+                    return new LinkAction { Command = LinkCommand.JoinAddress, Host = it.Session.Host, Port = it.Session.Port };
+                case LinkCommand.Say:
+                    return new LinkAction { Command = LinkCommand.Say, Text = it.Text };
+                case LinkCommand.Leave:
+                    Home();
+                    return LinkAction.Of(LinkCommand.Leave);
+                default:
+                    return new LinkAction { Command = it.Command, Value = it.Value };
+            }
+        }
+
+        private LinkAction Open(LinkPage page, string text)
+        {
+            _back.Push(new KeyValuePair<LinkPage, int>(_page, _cursor));
+            _page = page;
+            _cursor = 0;
+            _field = 0;
+            if (page == LinkPage.Typing)
+            {
+                _typingName = text == "name";
+                _typed.Length = 0;
+            }
+            // lists are fetched as they open, as the window's buttons do
+            if (page == LinkPage.SteamList) return LinkAction.Of(LinkCommand.RefreshSteam);
+            if (page == LinkPage.LanList) return LinkAction.Of(LinkCommand.ScanLan);
+            return default(LinkAction);
+        }
+
+        /// <summary>Back one page; on the first page it closes the panel.</summary>
+        public LinkAction Cancel()
+        {
+            if (_back.Count == 0) return LinkAction.Of(LinkCommand.Close);
+            KeyValuePair<LinkPage, int> prev = _back.Pop();
+            _page = prev.Key;
+            _cursor = prev.Value;
+            return default(LinkAction);
+        }
+
+        private void Home()
+        {
+            _back.Clear();
+            _page = LinkPage.Main;
+            _cursor = 0;
+        }
+
+        // ------------------------------------------------------------------ keyboard text
+
+        public void Typed(char c)
+        {
+            if (_page != LinkPage.Typing || _typed.Length >= MaxTyped) return;
+            if (c >= 0x20 && c < 0x7F && c != '%') _typed.Append(c);
+        }
+
+        public void Backspace() { if (_page == LinkPage.Typing && _typed.Length > 0) _typed.Length--; }
+
+        /// <summary>Enter: the typed name or chat line (nothing if empty); back to the page before.</summary>
+        public LinkAction TypedEnter()
+        {
+            if (_page != LinkPage.Typing) return default(LinkAction);
+            string text = _typed.ToString().Trim();
+            bool name = _typingName;
+            Cancel();
+            if (text.Length == 0) return default(LinkAction);
+            return new LinkAction { Command = name ? LinkCommand.SetName : LinkCommand.Say, Text = text };
+        }
+
+        // ------------------------------------------------------------------ text
+
+        /// <summary>
+        /// The window's text: status lines, then the choices (the selected one marked with "&gt;"). At most
+        /// <see cref="MaxLines"/> lines: a longer list shows the part around the cursor and its position.
+        /// </summary>
+        public string Render(LinkState s)
+        {
+            var head = new List<string>();
+            switch (_page)
+            {
+                case LinkPage.Main:
+                    head.Add(s.InSession ? s.Status : "Not connected to other players.");
+                    if (s.MatchStatus.Length > 0) head.Add(s.MatchStatus);
+                    break;
+                case LinkPage.Host: head.Add("Host a session for others to join:"); break;
+                case LinkPage.Join: head.Add("Join a session:"); break;
+                case LinkPage.SteamList: head.Add(s.SteamLobbies.Length == 0 ? (s.SteamBusy ? "Looking for Steam lobbies..." : "No Steam lobbies found.") : "Steam lobbies:"); break;
+                case LinkPage.LanList: head.Add(s.LanSessions.Length == 0 ? (s.Scanning ? "Looking on the LAN..." : "No LAN sessions found.") : "LAN sessions:"); break;
+                case LinkPage.Players: head.Add(s.InSession ? s.Status : "Not connected."); break;
+                case LinkPage.Chat:
+                    if (s.Recent.Length == 0) head.Add("No messages yet.");
+                    for (int i = Math.Max(0, s.Recent.Length - 2); i < s.Recent.Length; i++) head.Add(s.Recent[i]);
+                    break;
+                case LinkPage.Testing: head.Add("Testing options (as in the Mirage Link window):"); break;
+                case LinkPage.ConfirmLeave: head.Add("Leave the session? Everyone else stays in it."); break;
+                case LinkPage.Address:
+                    var a = new StringBuilder();
+                    for (int i = 0; i < 5; i++)
+                    {
+                        if (i > 0) a.Append(i == 4 ? " : " : " . ");
+                        a.Append(i == _field ? "[" + _address[i] + "]" : _address[i].ToString());
+                    }
+                    return Lines("Join by address (the host's IP and UDP port):", a.ToString(),
+                                 "Up/Down: change, Left/Right: next field,", "L/R: by 10, Confirm: join, Back: return.");
+                case LinkPage.Typing:
+                    return Lines((_typingName ? "Type your name" : "Type a message") + " on the keyboard.",
+                                 "> " + _typed + "_", "Enter: done, Esc: cancel.");
+            }
+            List<Item> items = Items(s);
+            if (_cursor >= items.Count) _cursor = Math.Max(0, items.Count - 1);
+            int room = Math.Max(3, MaxLines - head.Count);
+            if (items.Count > room) head[head.Count - 1] += " (" + (_cursor + 1) + "/" + items.Count + ")";
+            int first = Math.Max(0, Math.Min(_cursor - room / 2, items.Count - room));
+            int last = Math.Min(items.Count, first + room);
+            var lines = new List<string>(head);
+            for (int i = first; i < last; i++) lines.Add((i == _cursor ? "> " : "   ") + items[i].Label);
+            return Lines(lines.ToArray());
+        }
+
+        private static string Lines(params string[] lines)
+        {
+            var sb = new StringBuilder();
+            foreach (string l in lines) Line(sb, l);
+            return sb.ToString();
+        }
+
+        private static void Line(StringBuilder sb, string text)
+        {
+            if (sb.Length > 0) sb.Append('\n');
+            string t = (text ?? "").Replace('\n', ' ');
+            sb.Append(t.Length > LineChars ? t.Substring(0, LineChars - 3) + "..." : t);
+        }
+    }
+}

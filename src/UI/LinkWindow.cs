@@ -55,6 +55,7 @@ namespace MirageNet.UI
         private readonly bool _startVisible;
         private List<LobbyInfo> _shownLobbies;
         private List<LanHostInfo> _shownLan;
+        private bool _syncing;   // SyncSelf is setting the controls: don't send them back
         private string _shownRosterKey = "";
         private bool _nameEdited;
 
@@ -177,6 +178,7 @@ namespace MirageNet.UI
             _character.SelectedIndex = Math.Max(0, NetService.Local.Character - 1);
             _character.SelectedIndexChanged += (s, e) =>
             {
+                if (_syncing) return;
                 PushSelf();
                 Mod.SaveSetting("General.Character", ((Character)(_character.SelectedIndex + 1)).ToString());
             };
@@ -184,7 +186,7 @@ namespace MirageNet.UI
             _ready.Text = "Ready";
             _ready.AutoSize = true;
             _ready.Margin = new Padding(12, 6, 0, 0);
-            _ready.CheckedChanged += (s, e) => PushSelf();
+            _ready.CheckedChanged += (s, e) => { if (!_syncing) PushSelf(); };
             identity.Controls.Add(_ready);
             root.Controls.Add(identity, 0, 0);
 
@@ -485,6 +487,7 @@ namespace MirageNet.UI
             }
 
             UpdatePlayers(v);
+            SyncSelf(v);
             _lobbyOnline.Enabled = LobbyNet.Installed;
             _ghostTest.Enabled = LobbyNet.Installed;
             _playerSync.Enabled = LobbyNet.Installed;
@@ -503,6 +506,23 @@ namespace MirageNet.UI
                   + string.Format("   |   {0:0} fps{1}", FrameHook.FramesPerSecond, Research.Enabled ? "   |   research mode on" : "")
                 : (GameBuild.Description ?? "Game build not checked");
             _gameStatus.Text = game;
+        }
+
+        /// <summary>
+        /// The in-game Mirage Link changes the character and ready too: follow them here, so the window never sends
+        /// back an old choice.
+        /// </summary>
+        private void SyncSelf(NetView v)
+        {
+            _syncing = true;
+            try
+            {
+                int character = Math.Max(0, Math.Min(2, NetService.Local.Character - 1));
+                if (!_character.Focused && !_character.DroppedDown && _character.SelectedIndex != character) _character.SelectedIndex = character;
+                foreach (Member m in v.Members)
+                    if (m.Slot == v.LocalSlot && v.InSession && !_ready.Focused && _ready.Checked != m.Ready) _ready.Checked = m.Ready;
+            }
+            finally { _syncing = false; }
         }
 
         /// <summary>The "Join" button for a match another player recruits for, and what MatchNet is doing.</summary>

@@ -230,6 +230,11 @@ internal static class MatchTests
         Check(GameUi.Name("A name that is far too long") == "A name that is f", "names are cut to 16 characters");
         Check(GameUi.Name("two\nlines") == "two lines", "a name never breaks the line");
         Check(GameUi.Name(null) == "Another player" && GameUi.Name("   ") == "Another player", "an empty name still reads");
+
+        // the info banner is a one-line ticker: a second line would be cut off by the bar
+        Check(GameUi.OneLine("You joined X's match.\nWait for X to start it.") == "You joined X's match. Wait for X to start it.", "banner text is one line");
+        Check(GameUi.OneLine("  a \r\n\t b  ") == "a b", "runs of blanks become one space, none at the ends");
+        Check(GameUi.OneLine(null) == "" && GameUi.OneLine("\n") == "", "no text");
     }
 
     private static byte[] WithMembers(int n, byte[] pairs)

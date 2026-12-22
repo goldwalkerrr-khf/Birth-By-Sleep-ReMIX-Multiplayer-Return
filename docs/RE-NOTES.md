@@ -508,3 +508,54 @@ What MirageNet uses to talk to the player inside the game, in its own windows (`
   state is not 1, 2 or 4, so MirageNet routes the call at `0x140251E0F` through its own check and offers the join there.
 * **The lobby's menu machine** (`+0x6E`) idles at 6 after arriving (0 → 2 → 4 → 5 → 6) and at 0 after a transporter
   (6 → 7..10 → 0); the first two-player test (2026-12-22) waited for 0 and never offered the join.
+* **The info banner is a one-line ticker.** It scrolls a long line sideways; a second line (`\n`) is drawn squashed
+  under the first and cut off by the bar (fifth test, 2026-12-22), so `GameUi.Info` always sends one line.
+
+## 14. Command Styles in network matches
+
+Mapped 2026-12-22 after the fifth test, where both games froze at each player's first Command Style change.
+
+* **The agreement.** A style change by the local player (`sub_140286380`; PSP `0x0898B6A4`) stops the world in
+  sub-state 1 (`sub_14026CAD0(manager, 1)`), loads the style's files (`sub_14027BF20`), and after 30 frames, in a
+  network game (`sub_14034DD50`), waits in sub-state 3 until `sub_140270C20` answers non-zero: that copies the
+  player's token `+0x744` (style table byte 7, `0x140814907 + id * 0x18`) to `+0x745` and compares it with the
+  player manager's table `+0x1C8 + number` (PSP `+0x140`). Manager flag `0x80000` or a player without a number skips
+  the wait. Only sub-state 4 restarts the world (`sub_14026CAD0(manager, 0)`).
+* **Who fills the table.** Each game's copy of a remote player shows the change (`sub_140270850` when its state
+  block's token `+0x8B` changes, then `sub_1402702E0`) and, once the files are loaded (`sub_14011FB90`), writes the
+  token to its manager's table at the sender's number. Every writer copies that table into its state block
+  `+0x88 + k` (buffer `+0x11C + k`) for each player k of the match (`netinfo +4`), then its own token at `+0x11F`
+  and its own `+0x745` at `+0x88 + number` (PSP writer `0x08989DE8`). The arena (`sub_140353B40`, PSP
+  `0x08A45FE8`) reads its own entry `+0x11C + my number` from every live player in the match (A slot `+0x01` = 5,
+  packet age under 600) and sets the table entry to the token only if all of them sent it back, else 0.
+  MirageNet's writer lacked the table copy, so nobody ever confirmed and the world stayed stopped. `StyleSync` also
+  confirms a change itself after `[Arena] StyleWaitMs` should the others still not answer.
+* **Resource groups.** The PSP gave each player a group of their own in the Mirage Arena (`0x089979E0`: with the
+  mode `0x08B5AB80` not 0x1388, net id 0/1/2 -> `0x14B4`/`0x1518`/`0x157C`; the mode is set to 0x8FC in world 15
+  by `0x08998B48`). The PC stubbed the getter (`0x14027AFC0`: `mov eax, 0x13EC; ret`, called by `0x14022DDF1`,
+  `0x140260A2F`, `0x14027087A`, `0x14028A9A7`, `0x14028B591`) and inlined 0x13EC eight times in the loader
+  `sub_14027BF20` (`0x14027BF52` … `0x14027C138`), whose 5th argument is still the player's net id (all six
+  callers). The resource manager still maps those groups to pools 11..13 (`sub_14011C8C0`). With one group, a
+  remote player's style change killed the effects (`sub_1401311C0`) and freed the files (`sub_140119120`) of the
+  local player's style, and the end of theirs killed the local style's effects (`sub_140270850`). `StyleSync` makes
+  the getter answer from a table (net id 0 and outside network games: 0x13EC) and the loader use the getter.
+  A lookup of an already loaded file moves it to the requester's group (`sub_140115610`), as on PSP.
+* **Remote players are created hidden.** The arena room's spawn (`sub_14026AB60`) leaves the draw bit `+0x190` bit 0
+  clear; the PSP reader showed the player right after creating its weapon: `0x08927E7C(1, 1, 1, player, 1)`, PC
+  `sub_14021FBF0(player, 1, 1.0, 1.0, 1.0)` (also the weapon's, if its `+0x24C` bit 0). Without it only the keyblade
+  was drawn (fifth test).
+
+## 15. The in-game Mirage Link: a window and the pad
+
+* **Window:** a message box of type 0 (`sub_1401B4490(0, ...)`) has no buttons and its update closes it only when
+  the flag `0x150F8B3D6` is set (then states 3 → 5 and `sub_1401B44B0`); `sub_1401A8330(handle, 0x5B, text, 0, 0)`
+  replaces its text while it is open and element 0x5A is its title. The box state `0x140810910` is 0..2 while it
+  opens or is open.
+* **Pad state** (PSP button bits: Select 0x1, Start 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L 0x100,
+  R 0x200, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000; the left stick adds the same directions
+  shifted by 16): pressed `0x148F64930`, new presses `& 0x148F64934` (`sub_1400ECD90`), released `0x148F64938`,
+  auto-repeat `0x148F6493C` (`sub_1400ECD40`), all read as 0 while the lock mask `0x148F6499C` is set. The confirm and
+  cancel buttons are the words `0x1408221C0` and `0x1408221C4` (`sub_140547C70`, `sub_140547C60`).
+* **Keyboard:** the exe has no message loop of its own (no `TranslateMessage`/`PeekMessage` import), so typed text is
+  read with `GetAsyncKeyState`/`ToUnicode`, only while the game's window (`0x1510DE358`, `sub_14053ACD0`) has the focus.
+

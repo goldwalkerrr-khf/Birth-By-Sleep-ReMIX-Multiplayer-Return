@@ -100,10 +100,17 @@ AutoOnline=true
 ; Load another character's model in the lobby when a player using that character is there, so Ventus, Aqua and
 ; Terra can meet in the lobby (the arena loads every player's character by itself). false = such players stay hidden.
 LoadOtherCharacters=true
+; In matches, the other players' Command Styles load into resource groups of their own, as on PSP, so their style
+; changes never unload yours. false = everyone shares the PC's single group (the unpatched behaviour).
+SeparateStyleResources=true
+; How long (milliseconds) a Command Style change waits for the other players to confirm it before going on.
+StyleWaitMs=1500
 
 [UI]
 ; Show the Mirage Link window at startup. Ctrl+F12 toggles it at any time.
 ShowWindow=true
+; Mirage Link inside the game, in one of the game's own windows: press F9 or hold Select (Back) to open it.
+InGameLink=true
 
 [Research]
 ; Development only: records which multiplayer code paths run, with logs and memory dumps of game objects in
@@ -227,6 +234,10 @@ VerboseLog=false
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
             LobbyNet.AutoOnline = Settings.GetBool("Arena.AutoOnline", true);
             CharacterModels.LoadOthers = Settings.GetBool("Arena.LoadOtherCharacters", true);
+            StyleSync.SeparateResources = Settings.GetBool("Arena.SeparateStyleResources", true);
+            StyleSync.WaitLimitMs = Math.Max(250, Math.Min(10000, Settings.GetInt("Arena.StyleWaitMs", 1500)));
+            StyleSync.ApplyGroups();
+            InGameLink.Enabled = Settings.GetBool("UI.InGameLink", true);
         }
 
         /// <summary>

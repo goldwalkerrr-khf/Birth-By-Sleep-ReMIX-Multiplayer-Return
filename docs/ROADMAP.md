@@ -76,8 +76,13 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   shares the host's enemies; the arena's own preload loads every player's character, and the lobby loads another
   player's character on demand. Fourth test: both games loaded the arena room but nothing spawned, because the PC
   builds the arena room's match object only with the network off; MirageNet restores the PSP's rule (RE-NOTES §12),
-  and prizes are created locally. Next, from what the test shows: the other player spawning and moving in the arena,
+  and prizes are created locally. Fifth test: both players in one arena and round 1 started; the other player's body
+  was invisible (the PSP reader's "show" call was missing) and the first Command Style change froze both games (the
+  style confirmations were never sent back); both fixed, and the others' styles load into groups of their own as on
+  PSP (RE-NOTES §14). Next: confirm those, the host's enemies on both screens (no enemy records were sent yet),
   damage, rounds and results.
+* 🧪 Mirage Link in the game (built 2026-12-22): F9 or a held Select opens every Mirage Link feature in the game's own
+  window, steered with the game's buttons (RE-NOTES §15).
 
 ## Phase 3b: co-op Arena details
 Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player

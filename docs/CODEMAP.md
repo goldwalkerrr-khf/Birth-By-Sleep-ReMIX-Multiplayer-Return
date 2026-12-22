@@ -30,7 +30,10 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/GameState.cs` | `GameSnapshot` captured each frame (world, room, local player), `WorldNames` |
 | `src/Game/LobbyNet.cs` | Starts and drives the Mirage Arena lobby's network flow; exchanges slot buffers with `NetService`; keeps the library and channel A running through a match |
 | `src/Game/CharacterModels.cs` | Ventus/Aqua/Terra models in the Mirage Arena: whether one is loaded, loading another player's character in the lobby with the game's loader, holding that player back until it is there |
-| `src/Game/GameUi.cs` | MirageNet's notices and questions in the game's own windows (info banner, OK and Yes/No message box); the pad's input lock (menu bit) and whether a menu or box is open |
+| `src/Game/GameUi.cs` | MirageNet's notices and questions in the game's own windows (info banner, OK and Yes/No message box, the in-game Mirage Link's buttonless box); the pad's input lock (menu bit) and whether a menu or box is open |
+| `src/Game/InGameLink.cs` | The in-game Mirage Link: opens with F9 or a held Select, reads the game's pad (and the keyboard for typing), runs the same NetService calls as the window |
+| `src/Game/LinkPanel.cs` | The in-game Mirage Link's pages, choices, address editor and text, without game memory (unit-tested) |
+| `src/Game/StyleSync.cs` | Command Styles online: per-player resource groups (getter and loader patches) and the confirmation safety net; `StyleRules` (pure, unit-tested) |
 | `src/Game/MatchNet.cs` | Arena matches: recruit, join and start from the online lobby, the library's match states, player numbers, the host flag and the `IsNowGameMaster` patch, the match through the arena map change until the lobby is back, the match player setup, the prize-sync patch, the input-lock watchdog; `MatchRoster` and `MatchRules` (pure, unit-tested) |
 | `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |
 | `src/Game/NetPlayers.cs` | Lobby player manager: profile-name and remote-player despawn repairs |

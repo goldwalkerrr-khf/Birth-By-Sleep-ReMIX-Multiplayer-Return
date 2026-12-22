@@ -81,6 +81,37 @@ namespace MirageNet.Core
             Log.Info(string.Format("Code patch '{0}' applied in place at RVA 0x{1:X}", name, rva));
         }
 
+        /// <summary>
+        /// Writes <paramref name="code"/> to new executable memory near the game (for helpers that patched code calls)
+        /// and returns its address. Also usable for small data that code near the game reads RIP-relative.
+        /// </summary>
+        public static long AllocateCode(byte[] code)
+        {
+            long at = AllocateCave(code.Length);
+            for (int i = 0; i < code.Length; i++) ((byte*)at)[i] = code[i];
+            Native.FlushInstructionCache(Native.GetCurrentProcess(), new IntPtr(at), new UIntPtr((uint)code.Length));
+            return at;
+        }
+
+        /// <summary><c>call target</c> at <paramref name="site"/>, padded with NOPs to <paramref name="length"/> bytes.</summary>
+        public static byte[] CallTo(long site, long target, int length)
+        {
+            if (length < 5) throw new ArgumentException("a call needs 5 bytes");
+            var b = new byte[length];
+            b[0] = 0xE8;
+            WriteRel32(b, 1, site + 5, target);
+            for (int i = 5; i < length; i++) b[i] = 0x90;
+            return b;
+        }
+
+        /// <summary>The 32-bit displacement from the end of an instruction at <paramref name="nextInstruction"/>.</summary>
+        public static int Rel32(long nextInstruction, long target)
+        {
+            long rel = target - nextInstruction;
+            if (rel < int.MinValue || rel > int.MaxValue) throw new InvalidOperationException("target out of rel32 range");
+            return (int)rel;
+        }
+
         public static void RemoveAll()
         {
             foreach (Applied a in Patches)

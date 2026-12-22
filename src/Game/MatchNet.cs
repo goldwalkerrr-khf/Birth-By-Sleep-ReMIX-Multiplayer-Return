@@ -519,7 +519,7 @@ namespace MirageNet.Game
             }
             // said once per recruitment, not again after a "No" or a failed join; tried again until it is shown
             MatchRules.Announce(pick, ref _announced, () => InfoFrom((byte)pick, MatchRules.BannerKind.Recruiting,
-                NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle or use the terminal to join."));
+                NameOf(view, (byte)pick) + " is recruiting for an arena match: join at the centre circle or the terminal."));
         }
 
         private static int _announced = -1;  // recruiter whose match the banner announced
@@ -579,7 +579,7 @@ namespace MirageNet.Game
             _nextRecruitMs = Clock.ElapsedMilliseconds + RecruitRepeatMs;
             Status = "Recruiting: others join at their centre circle. Step into the circle and confirm to start.";
             Log.Info("MatchNet: recruiting for arena match index " + settings[5] + " (" + Hexes(settings) + ") -> " + NetLib.Describe());
-            GameUi.Info("Other players can now join your match at the centre circle.\nStep in yourself and confirm when everyone is there.");
+            GameUi.Info("Your match is open: others join at the centre circle. Step in and confirm when everyone is there.");
         }
 
         private static void TickRecruiting(IntPtr lobby, int onlineState, NetView view)
@@ -737,9 +737,9 @@ namespace MirageNet.Game
             {
                 // the player answered Yes standing in the circle: they are in it now, as after the circle's reaction
                 Log.Info("MatchNet: entered the centre circle after joining");
-                GameUi.Info("You joined " + name + "'s match.\nWait in the circle for " + name + " to start it.");
+                GameUi.Info("You joined " + name + "'s match. Wait in the circle for " + name + " to start it.");
             }
-            else GameUi.Info("You joined " + name + "'s match.\nWait for " + name + " to start it.");
+            else GameUi.Info("You joined " + name + "'s match. Wait for " + name + " to start it.");
             _enterOnAccept = false;
         }
 
