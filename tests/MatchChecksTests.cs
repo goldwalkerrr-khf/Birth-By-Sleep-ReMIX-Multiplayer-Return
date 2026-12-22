@@ -172,4 +172,23 @@ internal static class MatchChecksTests
     {
         return (bool)Call(typeof(MatchRules), "RecruitAllowed", ended, slot, now);
     }
+
+    public static void BannersAndRecruitsArePaced()
+    {
+        // a scripted clock in milliseconds
+        IDictionary<byte, long> shown = new Dictionary<byte, long>();
+        int banners = 0;
+        for (long now = 0; now < 30000; now += 100) // a Ready flip every 100 ms for 30 s
+            if (Banner(shown, 2, now)) banners++;
+        Check(banners >= 6 && banners <= 11, banners + " banners for one sender in 30 s (one every 3 s at most)");
+        Check(Banner(shown, 3, 29950), "another sender has its own pace");
+
+        IDictionary<byte, long> ended = new Dictionary<byte, long>();
+        Check(RecruitTaken(ended, 2, 0), "a first recruitment");
+        ended[2] = 1000; // its recruitment ended at 1 s
+        Check(!RecruitTaken(ended, 2, 1500), "a new one 0.5 s after the end is ignored");
+        Check(!RecruitTaken(ended, 2, 2999), "and up to 2 s after it");
+        Check(RecruitTaken(ended, 2, 3000), "2 s after the end it is taken (the recruiter repeats every 3 s)");
+        Check(RecruitTaken(ended, 4, 1500), "other senders are not affected");
+    }
 }

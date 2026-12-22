@@ -478,7 +478,7 @@ namespace MirageNet.Game
             _litForOffer = true;
             if (_announced == pick) return; // said once per recruitment, not again after a "No" or a failed join
             _announced = pick;
-            GameUi.Info(NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle or use the terminal to join.");
+            InfoFrom((byte)pick, NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle or use the terminal to join.");
             Log.Info("MatchNet: offering session slot " + pick + "'s match at the centre circle");
         }
 
@@ -1134,8 +1134,13 @@ namespace MirageNet.Game
                 }
                 switch (m.Kind)
                 {
-                    case MatchWire.Recruit: Recruiting[from] = m.Settings; break;
-                    case MatchWire.RecruitEnd: Recruiting.Remove(from); break;
+                    case MatchWire.Recruit:
+                        if (Recruiting.ContainsKey(from) || MatchRules.RecruitAllowed(RecruitEndedMs, from, Clock.ElapsedMilliseconds))
+                            Recruiting[from] = m.Settings;
+                        break;
+                    case MatchWire.RecruitEnd:
+                        if (Recruiting.Remove(from)) RecruitEndedMs[from] = Clock.ElapsedMilliseconds;
+                        break;
                     case MatchWire.Join: OnJoin(from); break;
                     case MatchWire.Ready: OnMemberReady(from, m.Value != 0); break;
                     case MatchWire.Leave: OnMemberLeave(from); break;
@@ -1192,7 +1197,7 @@ namespace MirageNet.Game
             Members.Add(new MatchRoster.Member { Slot = from });
             Send(from, MatchWire.AcceptMessage(_settings));
             Log.Info("MatchNet: session slot " + from + " joined (" + Members.Count + " joined)");
-            GameUi.Info(NameOf(NetService.View, from) + " joined your match.");
+            InfoFrom(from, NameOf(NetService.View, from) + " joined your match.");
         }
 
         private static void OnMemberReady(byte from, bool ready)
@@ -1203,7 +1208,7 @@ namespace MirageNet.Game
             if (m.Ready == ready) return;
             m.Ready = ready;
             Log.Info("MatchNet: session slot " + from + (ready ? " stepped into" : " left") + " the circle");
-            GameUi.Info(NameOf(NetService.View, from) + (ready ? " is in the circle, ready to start." : " stepped out of the circle."));
+            InfoFrom(from, NameOf(NetService.View, from) + (ready ? " is in the circle, ready to start." : " stepped out of the circle."));
         }
 
         private static void OnMemberLeave(byte from)
@@ -1211,7 +1216,16 @@ namespace MirageNet.Game
             if (_phase != Phase.Recruiting) return;
             if (Members.RemoveAll(x => x.Slot == from) == 0) return;
             Log.Info("MatchNet: session slot " + from + " left the match");
-            GameUi.Info(NameOf(NetService.View, from) + " left your match.");
+            InfoFrom(from, NameOf(NetService.View, from) + " left your match.");
+        }
+
+        private static readonly Dictionary<byte, long> BannerShownMs = new Dictionary<byte, long>();  // session slot: its last banner
+        private static readonly Dictionary<byte, long> RecruitEndedMs = new Dictionary<byte, long>(); // session slot: its last RecruitEnd
+
+        /// <summary>An info banner about another player, at most one per player every <see cref="MatchRules.BannerGapMs"/>.</summary>
+        private static void InfoFrom(byte from, string text)
+        {
+            if (MatchRules.BannerAllowed(BannerShownMs, from, Clock.ElapsedMilliseconds)) GameUi.Info(text);
         }
 
         // ---------------------------------------------------------------- helpers
@@ -1384,6 +1398,35 @@ namespace MirageNet.Game
         {
             if ((mask & 4) == 0 || menuOpen || boxOpen) return false;
             return !(inLobby && inCircle && (matchState == 1 || matchState == 2));
+        }
+
+        /// <summary>The shortest time between two info banners about the same player.</summary>
+        public const long BannerGapMs = 3000;
+
+        /// <summary>How long after a player's recruitment ended a new one from them is not taken.</summary>
+        public const long RecruitHoldMs = 2000;
+
+        /// <summary>
+        /// Whether a banner about <paramref name="slot"/> may show at <paramref name="nowMs"/>: none shown for it in the
+        /// last <see cref="BannerGapMs"/>. Records the time in <paramref name="shownMs"/> when it may.
+        /// </summary>
+        public static bool BannerAllowed(IDictionary<byte, long> shownMs, byte slot, long nowMs)
+        {
+            long last;
+            if (shownMs.TryGetValue(slot, out last) && nowMs - last < BannerGapMs) return false;
+            shownMs[slot] = nowMs;
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a recruitment from <paramref name="slot"/> is taken at <paramref name="nowMs"/>: its last one (in
+        /// <paramref name="endedMs"/>) ended at least <see cref="RecruitHoldMs"/> before. A recruiter repeats its
+        /// Recruit every 3 s, so a real new recruitment is still seen.
+        /// </summary>
+        public static bool RecruitAllowed(IDictionary<byte, long> endedMs, byte slot, long nowMs)
+        {
+            long ended;
+            return !endedMs.TryGetValue(slot, out ended) || nowMs - ended >= RecruitHoldMs;
         }
     }
 
