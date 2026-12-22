@@ -54,10 +54,12 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md):
 
 * **From a release ZIP:** download `MirageNet-<version>.zip` from the Releases page and follow `INSTALL.txt` inside
-  it: copy two files next to the game exe, or double-click `install.cmd`. Nothing to build.
+  it: copy three files next to the game exe (`MirageNet.dll`, `BouncyCastle.Cryptography.dll` and the `.exe.config`),
+  or double-click `install.cmd`. Nothing to build.
 * **From the sources:** clone or download this repository, then double-click `install.cmd`. It builds MirageNet,
   finds the game through your Steam libraries, checks the exe build, backs up a config that belongs to something
-  else, and adds `MirageNet.dll` and `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
+  else, and adds `MirageNet.dll`, `BouncyCastle.Cryptography.dll` and
+  `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
 
 `uninstall.cmd` removes MirageNet's files and restores a backed-up config. Double-clicked, both show a short menu
 (install, uninstall, check only), find the game, show the plan and ask before changing anything; with any option,

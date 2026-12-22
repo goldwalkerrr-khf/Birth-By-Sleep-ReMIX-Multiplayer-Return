@@ -22,10 +22,13 @@ grey such sessions out ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#greyed-sessions)
 2. Extract the new `MirageNet-<version>.zip` (on Windows, unblock it first if needed: right-click > Properties >
    Unblock).
 3. Run `install.cmd` from the extracted folder and choose *Install or update* (on Linux: `bash scripts/install.sh`).
-   It replaces `MirageNet.dll` and the config next to the game exe, and rewrites the install record.
+   It replaces `MirageNet.dll`, `BouncyCastle.Cryptography.dll` and the config next to the game exe, and rewrites the
+   install record.
 
-Or copy the two files from the ZIP over the old ones by hand. Then run the installer once anyway when you can, or
-read the note on the install record below.
+Or copy the three files from the ZIP (`MirageNet.dll`, `BouncyCastle.Cryptography.dll` and
+`KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config`) over the old ones by hand. An update from a version without
+`BouncyCastle.Cryptography.dll` needs it too: without it, LAN and direct-IP play stay off (Steam play still works).
+Then run the installer once anyway when you can, or read the note on the install record below.
 
 ## Updating from the sources
 
@@ -36,7 +39,7 @@ nothing in the game folder changes.
 
 * **Settings, logs and research dumps** in `<game>\MirageNet` are never touched by the installer.
 * **The install record** (`MirageNet\install.json`) is rewritten: the new version and build id, where it came from
-  (sources or release ZIP), the time, and the SHA-256 of the two installed files. The uninstaller uses these hashes to
+  (sources or release ZIP), the time, and the SHA-256 of the three installed files. The uninstaller uses these hashes to
   remove only files it can identify as MirageNet's.
 * **A config backup** made by an earlier install stays recorded as long as the file is still there, so the
   uninstaller can still put it back. If the config next to the exe isn't MirageNet's again (another mod replaced it),
