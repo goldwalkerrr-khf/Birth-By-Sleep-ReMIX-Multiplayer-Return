@@ -298,9 +298,23 @@ namespace MirageNet.Net
 
         // ------------------------------------------------------------------ commands (network thread)
 
+        /// <summary>
+        /// LAN and direct IP are encrypted with BouncyCastle; without the pinned file they are refused (Steam play, which
+        /// Steam encrypts, still works). Returns false after telling the player.
+        /// </summary>
+        private static bool EncryptionAvailable()
+        {
+            string problem = Dependencies.CheckBouncyCastle();
+            if (problem == null) return true;
+            Ui("LAN and direct-IP play are off: " + problem + ". They need the encryption library; Steam play still works. " +
+               "Reinstall this MirageNet release to restore BouncyCastle.Cryptography.dll.");
+            return false;
+        }
+
         public static void HostLan(string sessionName)
         {
             LeaveSession("starting a new session");
+            if (!EncryptionAvailable()) return;
             try
             {
                 _udpHost = new UdpTransport(LanPort) { AcceptIncoming = true };
@@ -320,6 +334,7 @@ namespace MirageNet.Net
         public static void JoinUdp(string host, int port)
         {
             LeaveSession("joining another session");
+            if (!EncryptionAvailable()) return;
             IPAddress address;
             if (!IPAddress.TryParse(host, out address))
             {
@@ -353,7 +368,7 @@ namespace MirageNet.Net
                 Ui("LAN scan failed: " + ex.Message);
                 return;
             }
-            _scanNonce = (uint)Environment.TickCount;
+            _scanNonce = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0); // matches replies to this scan; not guessable
             ScanResults.Clear();
             _scanner.UnconnectedReceived += OnScanReply;
             byte[] query = LanDiscovery.Query(_scanNonce);

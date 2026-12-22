@@ -44,7 +44,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/SessionCompat.cs` | `WhyNotJoinable`: the join check for listed sessions |
 | `src/Net/Transport.cs` | `ITransport`, `Delivery` and `Channels` |
 | `src/Net/UdpCrypto.cs` | The LAN and direct-IP cryptography ([PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)): `HostHandshake` and `GuestHandshake` (SRP-6a with a password, X25519 without), the HKDF key schedule bound to the transcript, `SecureChannel` (AES-256-GCM records, packet numbers) and `ReplayWindow`; every primitive is BouncyCastle's |
-| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket: the encrypted handshake (HELLO, CHALLENGE, PROOF, ACCEPT), records sealed with `UdpCrypto.SecureChannel`, handshake limits, the refusal to older builds |
+| `src/Net/UdpTransport.cs` | LAN and direct-IP transport over one UDP socket: the stateless cookie round trip and the encrypted handshake (HELLO, COOKIE, HELLO with the cookie, CHALLENGE, PROOF, ACCEPT), records sealed with `UdpCrypto.SecureChannel`, handshake limits, the reply budget, the refusal to older builds |
 | `src/Net/SteamTransport.cs` | `SteamTransport`, `SteamLobby` (with `ISteamLobbyApi` for tests) and `LobbyInfo` |
 | `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
 | `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
@@ -52,7 +52,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/MatchWire.cs` | The arena-match session events (recruit, join, accept, ready, start, ...) |
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
-| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules) |
+| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`: one regression test per finding of the protocol review, attacks over raw sockets) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data |
 | `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |
@@ -191,8 +191,11 @@ Details worth knowing (`Session.HandleHello`, `HandleAsHost`, `HandleAsGuest`):
   `ProtocolVersion`, `GameBuild.Fingerprint`, the build id (`Mod.BuildId`), and a free slot.
 - The password is for LAN and direct IP only, and the session no longer checks it: `CreateHost` gives the transport
   the password (`SetHostPassword`, which keeps only an SRP salt and verifier) and two hooks, `AdmissionCheck` (the
-  lockout) and `WrongPassword` (counts a wrong proof); `CreateGuest` calls `SetGuestPassword`. `PasswordAttemptLimit`
-  wrong passwords from one address within `PasswordLockoutMs` lock that address out for `PasswordLockoutMs`.
+  lockout, asked at HELLO and again at PROOF) and `WrongPassword` (counts a wrong proof); `CreateGuest` calls
+  `SetGuestPassword`. `PasswordAttemptLimit` wrong passwords from one address within `PasswordLockoutMs` lock that
+  address out for `PasswordLockoutMs`. Only `CountWrongPassword` adds to the table (`_attempts`, at most 4096
+  addresses, least recently failed out); `SweepLockouts` clears quiet entries from `Poll` every 10 s.
+- `NetService.HostLan` and `JoinUdp` refuse when `Dependencies.CheckBouncyCastle` failed (Steam is unaffected).
 - `Session.SecurityText` gives the UI the connection's protection ("encrypted, password-verified" or "encrypted, not
   verified (no password)"; null over Steam); `NetService.FormatStatus` appends it to the window's session line.
 - Everything other than HELLO, PING and PONG is ignored from a connection that has not joined.
@@ -226,10 +229,11 @@ flowchart TD
 
 - Channels (`Channels` in `Transport.cs`): `Control` 0 (reliable), `State` 1 (unreliable), `Events` 2 (reliable).
 - `UdpTransport`: 8-byte header (`'M' 'N'`, version, type, connection id), datagrams of at most 1400 bytes. Connections
-  use version 2: a four-message handshake (`UdpCrypto`, see [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)), then every
-  datagram is a record sealed by the connection's `SecureChannel` (24 bytes of overhead; `TestDropFilter` sees the
-  plaintext, `TestWireTap` the sealed bytes). Connectionless datagrams (LAN discovery) and the refusal to older builds
-  stay version 1. The rest of this paragraph is inside the records:
+  use version 2: a cookie round trip and a four-message handshake (`UdpCrypto`, see
+  [PROTOCOL-SECURITY.md](PROTOCOL-SECURITY.md)), then every datagram is a record sealed by the connection's
+  `SecureChannel` (24 bytes of overhead; `TestDropFilter` sees the plaintext, `TestWireTap` the sealed bytes).
+  Connectionless datagrams (LAN discovery) and the refusal to older builds stay version 1. The rest of this paragraph
+  is inside the records:
   reliable messages up to 1 MB split into 1100-byte fragments, unreliable payloads up to `MaxUnreliablePayload`.
   Reliable channels use a 512-sequence window. An ACK (`UdpTransport.Ack`) carries the next expected sequence number,
   a 32-bit mask and, when the receiver holds more, a bitmap of up to 60 bytes for the rest of the window; builds

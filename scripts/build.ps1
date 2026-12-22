@@ -9,7 +9,7 @@
 # SHA-256 and the SHA-256 of lib/net461/BouncyCastle.Cryptography.dll inside it against the pins in
 # src\Core\Dependencies.cs, and copies the DLL to bin\. Any failed download or mismatch stops the build. Later builds
 # use the file in deps\ and need no network; to build offline, put the .nupkg there by hand (docs/INSTALL.md).
-# MIRAGENET_DEPS_URL replaces the download address (a mirror, or a test); the pinned hashes still apply.
+# MIRAGENET_DEPS_URL replaces the download address, for tests and offline mirrors; the pinned hashes always apply.
 param([switch]$Test, [switch]$DepsOnly)
 
 $ErrorActionPreference = 'Stop'

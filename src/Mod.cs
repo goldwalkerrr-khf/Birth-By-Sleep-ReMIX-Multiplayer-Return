@@ -144,7 +144,7 @@ VerboseLog=false
             // LAN and direct-IP play need BouncyCastle (the encryption); Steam play does not.
             string depProblem = Dependencies.CheckBouncyCastle();
             if (depProblem == null) Log.Info("BouncyCastle.Cryptography " + Dependencies.BouncyCastlePackageVersion + " OK (pinned SHA-256)");
-            else Log.Warn("BouncyCastle check failed (LAN and direct-IP encryption needs it): " + depProblem);
+            else Log.Warn("BouncyCastle check failed, so LAN and direct-IP play are off (Steam play still works): " + depProblem);
 
             if (Sandbox.IsTestInstance)
             {

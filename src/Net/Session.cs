@@ -85,7 +85,15 @@ namespace MirageNet.Net
         private readonly Dictionary<int, long> _dropAt = new Dictionary<int, long>();      // rejected connections
         private readonly Dictionary<int, string> _dropReason = new Dictionary<int, string>();
         private readonly Dictionary<int, long> _handshakeDeadline = new Dictionary<int, long>(); // host, UDP: not joined yet
+        // Wrong-password bookkeeping, per remote address (UDP hosts). Only a wrong password proof adds an entry; the
+        // table holds at most MaxTrackedAddresses (the least recently failed one makes room) and is swept every
+        // LockoutSweepMs. LockoutWork counts entries touched, scanned or evicted, for the tests.
+        private const int MaxTrackedAddresses = 4096;
+        private const int LockoutSweepMs = 10000;
         private readonly Dictionary<string, PasswordAttempts> _attempts = new Dictionary<string, PasswordAttempts>();
+        private readonly LinkedList<string> _attemptOrder = new LinkedList<string>();
+        private long _nextLockoutSweepMs;
+        internal long LockoutWork;
         private int _hostConnection = -1;
         private long _joinStartedMs;
         private long _lastHelloMs = -100000;
@@ -129,6 +137,7 @@ namespace MirageNet.Net
         {
             public int Wrong;
             public long WindowStartMs, LockedUntilMs;
+            public LinkedListNode<string> Order;
         }
 
         public static Session CreateHost(ITransport transport, LocalPlayerInfo local, string name, int maxPlayers)
@@ -204,6 +213,7 @@ namespace MirageNet.Net
             _transport.Poll();
             if (State == SessionState.Closed) return;
             long now = Now;
+            if (Role == SessionRole.Host) SweepLockouts(now);
 
             if (Role == SessionRole.Guest && State == SessionState.Connecting)
             {
@@ -525,36 +535,62 @@ namespace MirageNet.Net
             _dropReason[conn] = reason;
         }
 
-        /// <summary>The transport asks before it starts a handshake: a locked-out address is refused (UDP only).</summary>
+        /// <summary>
+        /// The transport asks before it starts a handshake and again before it checks a proof: a locked-out address is
+        /// refused (UDP only). A lookup only; it never adds an entry.
+        /// </summary>
         private string CheckAdmission(System.Net.IPAddress address)
         {
-            PasswordAttempts a = Attempts(address);
+            LockoutWork++;
+            PasswordAttempts a;
+            if (!_attempts.TryGetValue(address.ToString(), out a)) return null;
             return Now < a.LockedUntilMs ? "too many wrong passwords from this address; try again later" : null;
         }
 
-        /// <summary>Wrong-password bookkeeping for a remote address.</summary>
-        private PasswordAttempts Attempts(System.Net.IPAddress address)
+        /// <summary>Forgets addresses that are quiet again; runs every LockoutSweepMs from Poll.</summary>
+        private void SweepLockouts(long now)
         {
-            string key = address.ToString();
-            PasswordAttempts a;
-            if (_attempts.TryGetValue(key, out a)) return a;
-            long now = Now;
-            foreach (string old in new List<string>(_attempts.Keys)) // forget addresses that are quiet again
+            if (now < _nextLockoutSweepMs) return;
+            _nextLockoutSweepMs = now + LockoutSweepMs;
+            LinkedListNode<string> n = _attemptOrder.First;
+            while (n != null)
             {
-                PasswordAttempts o = _attempts[old];
-                if (now >= o.LockedUntilMs && now - o.WindowStartMs > PasswordLockoutMs) _attempts.Remove(old);
+                LinkedListNode<string> next = n.Next;
+                PasswordAttempts o = _attempts[n.Value];
+                LockoutWork++;
+                if (now >= o.LockedUntilMs && now - o.WindowStartMs > PasswordLockoutMs)
+                {
+                    _attempts.Remove(n.Value);
+                    _attemptOrder.Remove(n);
+                }
+                n = next;
             }
-            a = new PasswordAttempts { WindowStartMs = now };
-            _attempts[key] = a;
-            return a;
         }
 
         /// <summary>The transport reports a wrong password proof from this address.</summary>
         private void CountWrongPassword(System.Net.IPAddress address)
         {
-            PasswordAttempts a = Attempts(address);
-            Log.Info("Refused a connection: wrong session password");
+            string key = address.ToString();
             long now = Now;
+            PasswordAttempts a;
+            LockoutWork++;
+            if (_attempts.TryGetValue(key, out a))
+            {
+                _attemptOrder.Remove(a.Order); // most recently failed goes last
+                _attemptOrder.AddLast(a.Order);
+            }
+            else
+            {
+                if (_attempts.Count >= MaxTrackedAddresses)
+                {
+                    LockoutWork++;
+                    _attempts.Remove(_attemptOrder.First.Value);
+                    _attemptOrder.RemoveFirst();
+                }
+                a = new PasswordAttempts { WindowStartMs = now, Order = _attemptOrder.AddLast(key) };
+                _attempts[key] = a;
+            }
+            Log.Info("Refused a connection: wrong session password");
             if (now - a.WindowStartMs > PasswordLockoutMs)
             {
                 a.Wrong = 0;

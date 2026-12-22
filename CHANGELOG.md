@@ -41,8 +41,8 @@ must update.
   different `BouncyCastle.Cryptography.dll` already in the game folder stops the install before any change; the
   pinned file already there is kept, recorded as there before MirageNet (also across reinstalls), and left by
   uninstall. The release ZIP carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
-- At start, MirageNet logs whether BouncyCastle loaded and is the pinned file; if not, LAN and direct-IP play will
-  be off while Steam play still works.
+- At start, MirageNet checks that BouncyCastle loaded and is the pinned file; if not, it says so, and LAN and
+  direct-IP hosting and joining are refused while Steam play still works.
 - The Mirage Link window's session line shows how a LAN or direct-IP session is protected: "encrypted,
   password-verified" or "encrypted, not verified (no password)".
 
@@ -52,6 +52,7 @@ must update.
   build that tries to join a new host is refused with "different MirageNet build"; a new build that tries to join an
   old host gets "no answer from host". LAN discovery still lists sessions of either version (greyed out).
 - The session HELLO no longer carries the password; the transport handshake proves it before the session starts.
+- The handshake starts with a stateless cookie round trip (HELLO, COOKIE, HELLO with the cookie).
 
 ### Security
 
@@ -61,9 +62,20 @@ must update.
   once. Without a password, an ephemeral X25519 exchange encrypts the traffic but can't tell who is on the other
   end, so someone on the network path could sit in the middle; such sessions are shown as "not verified". There is
   no unencrypted mode. Design, threat model and open risks: [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md).
-- A guest with a password refuses a host that has none. Wrong passwords still lock an address out (five a minute),
-  now counted by the handshake. Handshakes are rate-limited, and a first datagram must be padded to 320 bytes so
-  the host can't be used to amplify traffic.
+- A guest with a password refuses a host that has none. Wrong passwords still lock an address out: exactly five
+  checked per minute, now counted by the handshake, also for handshakes opened before the lock started. The lockout
+  table only grows on wrong passwords and is bounded.
+- Spoofed packets get no further than a small stateless reply: the host does no handshake work, keeps no state and
+  takes no connection slot until the sender returns a cookie that proves it receives at its address. Unfinished
+  handshakes don't count toward the connection limit. Connection ids and nonces come from the OS random generator.
+  A first datagram must be padded to 320 bytes, every handshake reply is smaller than what it answers, and the two
+  larger replies (to older builds, and to LAN discovery) share a budget of 20 a second, so the host can't be used to
+  amplify traffic.
+- Records per connection and direction are limited to 2^24 (a long session reconnects after about two days), and
+  reasons received from the network are cut to 100 characters without control characters.
+- An independent review of the protocol found the design sound and six availability and packaging issues, all
+  fixed with regression tests; the list is in
+  [docs/PROTOCOL-SECURITY.md](docs/PROTOCOL-SECURITY.md#11-review-findings-and-fixes).
 - `MirageNet.ini` still stores the password in plain text.
 
 ### Changed

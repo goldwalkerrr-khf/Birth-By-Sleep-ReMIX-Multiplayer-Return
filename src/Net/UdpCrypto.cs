@@ -45,13 +45,31 @@ namespace MirageNet.Net
         public const int KeyLen = 32, IvLen = 4, PacketNumberLen = 8, TagLen = 16;
         /// <summary>Bytes a record adds after the 8-byte datagram header: packet number and tag.</summary>
         public const int RecordOverhead = PacketNumberLen + TagLen;
-        /// <summary>A channel never seals packet number 2^48 or later; the connection closes before that.</summary>
-        public const ulong PacketNumberLimit = 1UL << 48;
+        /// <summary>
+        /// A channel never seals packet number 2^24 or later; the connection closes before that. With records of at most
+        /// 1400 bytes that is under 2^31 AES blocks per key (docs/PROTOCOL-SECURITY.md, section 5).
+        /// </summary>
+        public const ulong PacketNumberLimit = 1UL << 24;
         /// <summary>The SRP identity I: there are no user names, one password per session.</summary>
         public const string SrpIdentity = "MirageNet-v2";
 
         private static readonly Srp6GroupParameters Group = Org.BouncyCastle.Crypto.Agreement.Srp.Srp6StandardGroups.rfc5054_2048;
+        // One OS generator for the whole process, always used under its lock (also through OsRandom).
         private static readonly RandomNumberGenerator Os = new RNGCryptoServiceProvider();
+        private static readonly RandomNumberGenerator SharedOs = new LockedOsRandom();
+
+        private sealed class LockedOsRandom : RandomNumberGenerator
+        {
+            public override void GetBytes(byte[] data)
+            {
+                lock (Os) Os.GetBytes(data);
+            }
+
+            public override void GetNonZeroBytes(byte[] data)
+            {
+                lock (Os) Os.GetNonZeroBytes(data);
+            }
+        }
 
         /// <summary>RFC 5054's 2048-bit group, g = 2. Fixed: never sent, so it can't be negotiated down.</summary>
         public static Srp6GroupParameters SrpGroup { get { return Group; } }
@@ -67,7 +85,18 @@ namespace MirageNet.Net
         /// <summary>A BouncyCastle SecureRandom that draws from the operating system's random source.</summary>
         internal static SecureRandom OsRandom()
         {
-            return new SecureRandom(new CryptoApiRandomGenerator(new RNGCryptoServiceProvider()));
+            return new SecureRandom(new CryptoApiRandomGenerator(SharedOs));
+        }
+
+        /// <summary>HMAC-SHA256 (BouncyCastle), for the stateless handshake cookie.</summary>
+        public static byte[] HmacSha256(byte[] key, byte[] data)
+        {
+            var mac = new Org.BouncyCastle.Crypto.Macs.HMac(new Sha256Digest());
+            mac.Init(new KeyParameter(key));
+            mac.BlockUpdate(data, 0, data.Length);
+            var r = new byte[mac.GetMacSize()];
+            mac.DoFinal(r, 0);
+            return r;
         }
 
         /// <summary>
@@ -445,7 +474,7 @@ namespace MirageNet.Net
             internal set { lock (_sendLock) _nextPn = value; }
         }
 
-        /// <summary>True once every packet number below 2^48 is used: the connection must close.</summary>
+        /// <summary>True once every packet number below PacketNumberLimit is used: the connection must close.</summary>
         public bool Exhausted { get { return NextPacketNumber >= UdpCrypto.PacketNumberLimit; } }
 
         private static byte[] Nonce(byte[] iv, ulong pn)

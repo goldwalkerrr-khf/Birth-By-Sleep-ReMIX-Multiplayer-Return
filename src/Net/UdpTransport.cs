@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 // The test hooks below are internal so that other code loaded in the game cannot set them; the test program sees them.
 [assembly: InternalsVisibleTo("MirageNet.Tests")]
@@ -15,8 +16,8 @@ namespace MirageNet.Net
     /// Connection-oriented messaging over a single UDP socket, used for LAN and direct-IP play.
     ///
     /// Datagram header (8 bytes): 'M' 'N' version type connId(u32). Every connection is encrypted (version 2,
-    /// docs/PROTOCOL-SECURITY.md): a four-message handshake (HELLO, CHALLENGE, PROOF, ACCEPT; SRP-6a with the session
-    /// password, X25519 without one) agrees on keys, then every datagram of the connection is an AES-256-GCM record
+    /// docs/PROTOCOL-SECURITY.md): a stateless cookie round trip (HELLO, COOKIE) and a four-message handshake (HELLO
+    /// with the cookie, CHALLENGE, PROOF, ACCEPT; SRP-6a with the session password, X25519 without one) agree on keys, then every datagram of the connection is an AES-256-GCM record
     /// (UdpCrypto.SecureChannel). There is no plaintext mode. Connectionless datagrams (LAN discovery) stay version 1,
     /// so builds of either version still see each other's sessions, and a version-1 CONNECT from an older build gets
     /// a version-1 refusal that it can show.
@@ -32,17 +33,23 @@ namespace MirageNet.Net
         /// <summary>The header version of connectionless datagrams (LAN discovery) and of the refusal to older builds.</summary>
         public const byte UnconnectedVersion = 1;
         /// <summary>
-        /// A HELLO is padded to at least this many bytes, and shorter ones get no answer: the CHALLENGE (305 bytes with a
-        /// password) is never larger than what a spoofed sender had to send, so the host can't be used to amplify.
+        /// A HELLO is padded to at least this many bytes, and shorter ones get no answer: the COOKIE (44 bytes) and the
+        /// CHALLENGE (305 bytes with a password) are never larger than the HELLO they answer.
         /// </summary>
         public const int MinHelloLength = 320;
+        /// <summary>The cookie's HMAC key changes this often; a cookie is accepted under the current and the previous key.</summary>
+        public const int CookieRotateMs = 5000;
+        /// <summary>The longest a cookie stays valid (two key periods); the shortest is one period.</summary>
+        public const int CookieLifetimeMs = 2 * CookieRotateMs;
+        /// <summary>Cookie length (HMAC-SHA256).</summary>
+        public const int CookieLen = 32;
         public const int DefaultPort = 47821;
         public const int DefaultMaxConnections = 16;
 
         private const byte Magic0 = (byte)'M';
         private const byte Magic1 = (byte)'N';
         private const byte THello = 1, TAccept = 2, TData = 3, TAck = 4, TPing = 5, TPong = 6,
-                           TDisconnect = 7, TUnconnected = 8, TRefuse = 9, TChallenge = 10, TProof = 11;
+                           TDisconnect = 7, TUnconnected = 8, TRefuse = 9, TChallenge = 10, TProof = 11, TCookie = 12;
         private const byte FReliable = 1, FFirst = 2, FLast = 4;
 
         private const int HeaderSize = 8;
@@ -59,11 +66,17 @@ namespace MirageNet.Net
         private const int LongPollGapMs = 100;
         private const int PingIntervalMs = 500;
         private const int SIO_UDP_CONNRESET = -1744830452;
-        // Damping for handshakes, which cost the host up to two 2048-bit exponentiations each: at most this many
-        // unfinished handshakes per remote address, and this many new ones per second in all. Over the limit a HELLO
-        // gets no answer; the guest's resend tries again.
+        // Damping for handshakes, which cost the host up to two 2048-bit exponentiations each. Only a HELLO with a valid
+        // cookie gets this far (the sender receives at its address). At most this many unfinished handshakes per remote
+        // address (over it the HELLO gets no answer; the guest's resend tries again), this many in all (the oldest one
+        // makes room), and this many new ones per second in all. Unfinished handshakes don't count toward MaxConnections.
         private const int MaxPendingPerAddress = 4;
+        private const int MaxPendingTotal = 16;
         private const int MaxHandshakesPerSecond = 32;
+        // While hosting, connectionless datagrams (LAN discovery) and refusals to older builds share one reply budget:
+        // ReplyBurst at once, refilled at ReplyRatePerSecond. Over it they are dropped unanswered.
+        private const double ReplyRatePerSecond = 20, ReplyBurst = 40;
+        private const int MaxReasonBytes = 100;
         private const string OlderBuildRefusal = "different MirageNet build (the host's is newer and encrypted); install the same release";
 
         /// <summary>Test hook: fraction of outgoing datagrams to drop (0 in production).</summary>
@@ -228,7 +241,7 @@ namespace MirageNet.Net
 
         private readonly Socket _socket;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private readonly Random _random = new Random();
+        // Test-only loss simulation (TestDropRate); never used for ids, nonces or keys, which come from the OS RNG.
         private readonly Random _dropRandom;
         private readonly byte[] _recvBuffer = new byte[2048];
         private readonly WireWriter _out = new WireWriter(MaxDatagram);
@@ -244,7 +257,11 @@ namespace MirageNet.Net
         private HostCredentials _hostCredentials = HostCredentials.For(null);
         private long _handshakeWindowMs;
         private int _handshakesInWindow;
-        private readonly Dictionary<string, long> _olderBuildRefusedMs = new Dictionary<string, long>();
+        private double _replyTokens = ReplyBurst;
+        private long _replyRefillMs;
+        private byte[] _cookieKey, _previousCookieKey;
+        private long _cookieKeyMs;
+        private ulong _cookieSlot;
 
         public string Name { get { return "UDP"; } }
         public int LocalPort { get; private set; }
@@ -305,7 +322,7 @@ namespace MirageNet.Net
 
         public UdpTransport(int port)
         {
-            _dropRandom = _testDropSeed.HasValue ? new Random(_testDropSeed.Value + _seededTransports++) : _random;
+            _dropRandom = _testDropSeed.HasValue ? new Random(_testDropSeed.Value + _seededTransports++) : new Random();
             MaxConnections = DefaultMaxConnections;
             _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             try
@@ -323,6 +340,9 @@ namespace MirageNet.Net
             _socket.Blocking = false;
             LocalPort = ((IPEndPoint)_socket.LocalEndPoint).Port;
             _lastPollMs = Now;
+            _replyRefillMs = _cookieKeyMs = Now;
+            _cookieKey = UdpCrypto.RandomBytes(32);
+            _previousCookieKey = UdpCrypto.RandomBytes(32);
         }
 
         private long Now
@@ -350,11 +370,7 @@ namespace MirageNet.Net
                 Announced = true,
                 Guest = new GuestHandshake(_guestPassword),
             };
-            // HELLO: nonce, the guest's random, zero padding up to MinHelloLength.
-            BeginPacket(THello, 0);
-            _out.U32(c.Nonce).Raw(c.Guest.Crand, 0, c.Guest.Crand.Length);
-            while (_out.Length < MinHelloLength) _out.U8(0);
-            c.Hello = _out.ToArray();
+            c.Hello = BuildHello(c, null);
             _byHandle[c.Handle] = c;
             SendHandshake(c.Hello, c);
             return c.Handle;
@@ -519,16 +535,80 @@ namespace MirageNet.Net
 
         // ------------------------------------------------------------------ internals
 
+        /// <summary>HELLO: nonce, the guest's random, the cookie (zeros before the host sent one), padding to MinHelloLength.</summary>
+        private byte[] BuildHello(Conn c, byte[] cookie)
+        {
+            BeginPacket(THello, 0);
+            _out.U32(c.Nonce).Raw(c.Guest.Crand, 0, c.Guest.Crand.Length).Raw(cookie ?? new byte[CookieLen], 0, CookieLen);
+            while (_out.Length < MinHelloLength) _out.U8(0);
+            return _out.ToArray();
+        }
+
+        /// <summary>Connection ids and nonces come from the OS RNG: an attacker who can't see them can't guess them.</summary>
         private uint NonZeroRandom()
         {
-            var b = new byte[4];
             uint v;
             do
             {
-                _random.NextBytes(b);
-                v = BitConverter.ToUInt32(b, 0);
+                v = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0);
             } while (v == 0 || _byConnId.ContainsKey(v));
             return v;
+        }
+
+        /// <summary>Takes one token of the reply budget (see ReplyRatePerSecond); false when it is used up.</summary>
+        private bool TakeReplyToken()
+        {
+            long now = Now;
+            _replyTokens = Math.Min(ReplyBurst, _replyTokens + (now - _replyRefillMs) * ReplyRatePerSecond / 1000.0);
+            _replyRefillMs = now;
+            if (_replyTokens < 1) return false;
+            _replyTokens -= 1;
+            return true;
+        }
+
+        /// <summary>A reason from the network, for the UI and the log: at most MaxReasonBytes, no control characters.</summary>
+        internal static string CleanReason(string reason)
+        {
+            if (reason == null) return "";
+            var sb = new StringBuilder(Math.Min(reason.Length, MaxReasonBytes));
+            foreach (char ch in reason)
+            {
+                if (sb.Length >= MaxReasonBytes) break;
+                if (ch < ' ' || (ch >= '\u007f' && ch <= '\u009f') || ch == '\u2028' || ch == '\u2029') continue;
+                sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ cookies
+
+        private void RotateCookieKeys()
+        {
+            long periods = (Now - _cookieKeyMs) / CookieRotateMs;
+            if (periods <= 0) return;
+            _cookieKeyMs += periods * CookieRotateMs;
+            _cookieSlot += (ulong)periods;
+            _previousCookieKey = periods == 1 ? _cookieKey : UdpCrypto.RandomBytes(32);
+            _cookieKey = UdpCrypto.RandomBytes(32);
+        }
+
+        /// <summary>HMAC-SHA256(key, label | slot | address | port | nonce): proves the sender receives at that address and port.</summary>
+        private static byte[] Cookie(byte[] key, ulong slot, IPEndPoint from, uint nonce)
+        {
+            var w = new WireWriter(64);
+            byte[] label = Encoding.ASCII.GetBytes("MirageNet v2 cookie");
+            w.Raw(label, 0, label.Length).U32((uint)slot).U32((uint)(slot >> 32));
+            byte[] address = from.Address.GetAddressBytes();
+            w.U8((byte)address.Length).Raw(address, 0, address.Length).U16((ushort)from.Port).U32(nonce);
+            return UdpCrypto.HmacSha256(key, w.ToArray());
+        }
+
+        private bool CookieValid(IPEndPoint from, uint nonce, byte[] hello, int offset)
+        {
+            var got = new byte[CookieLen];
+            Buffer.BlockCopy(hello, offset, got, 0, CookieLen);
+            return UdpCrypto.FixedTimeEquals(got, Cookie(_cookieKey, _cookieSlot, from, nonce)) |
+                   UdpCrypto.FixedTimeEquals(got, Cookie(_previousCookieKey, _cookieSlot - 1, from, nonce));
         }
 
         private void BeginPacket(byte type, uint connId)
@@ -710,10 +790,11 @@ namespace MirageNet.Net
             {
                 if (type == TUnconnected)
                 {
+                    if (AcceptIncoming && !TakeReplyToken()) return; // hosting: discovery answers share the reply budget
                     var h = UnconnectedReceived;
                     if (h != null) h(from, _recvBuffer, HeaderSize, length - HeaderSize);
                 }
-                else if (type == THello && length >= HeaderSize + 4)
+                else if (type == THello && length >= HeaderSize + 4 && AcceptIncoming && TakeReplyToken())
                 {
                     RefuseOlderBuild(from, r.U32()); // an unencrypted build's CONNECT
                 }
@@ -724,9 +805,32 @@ namespace MirageNet.Net
             switch (type)
             {
                 case THello:
-                    if (length < MinHelloLength) return; // see MinHelloLength: no answer, so no amplification
-                    HandleHello(from, r.U32(), Copy(_recvBuffer, HeaderSize + 4, UdpCrypto.RandLen), Copy(_recvBuffer, 0, length));
+                {
+                    if (length < MinHelloLength || !AcceptIncoming) return; // see MinHelloLength: no answer, so no amplification
+                    uint nonce = r.U32();
+                    RotateCookieKeys();
+                    if (!CookieValid(from, nonce, _recvBuffer, HeaderSize + 4 + UdpCrypto.RandLen))
+                    {
+                        // Stateless: nothing is stored, looked up or computed beyond the HMAC until the cookie comes back.
+                        BeginPacket(TCookie, 0);
+                        _out.U32(nonce).Raw(Cookie(_cookieKey, _cookieSlot, from, nonce), 0, CookieLen);
+                        Flush(from);
+                        return;
+                    }
+                    HandleHello(from, nonce, Copy(_recvBuffer, HeaderSize + 4, UdpCrypto.RandLen), Copy(_recvBuffer, 0, length));
                     return;
+                }
+                case TCookie:
+                {
+                    uint nonce = r.U32();
+                    if (length != HeaderSize + 4 + CookieLen) return;
+                    Conn pending = FindGuestHandshake(from, nonce);
+                    if (pending == null || pending.State != ConnState.Connecting) return;
+                    // Unauthenticated, like the first HELLO: a wrong cookie only earns another COOKIE from the host.
+                    pending.Hello = BuildHello(pending, Copy(_recvBuffer, HeaderSize + 4, CookieLen));
+                    SendHandshake(pending.Hello, pending);
+                    return;
+                }
                 case TChallenge:
                 {
                     uint nonce = r.U32();
@@ -751,7 +855,7 @@ namespace MirageNet.Net
                 {
                     uint nonce = r.U32();
                     Conn pending = FindGuestHandshake(from, nonce);
-                    if (pending != null) Remove(pending, "host refused the connection: " + r.Str());
+                    if (pending != null) Remove(pending, "host refused the connection: " + CleanReason(r.Remaining > 0 ? r.Str() : ""));
                     return;
                 }
             }
@@ -791,7 +895,7 @@ namespace MirageNet.Net
                     break;
                 }
                 case TDisconnect:
-                    Remove(c, "peer disconnected: " + (p.Remaining > 0 ? p.Str() : ""));
+                    Remove(c, "peer disconnected: " + CleanReason(p.Remaining > 0 ? p.Str() : ""));
                     break;
             }
         }
@@ -801,6 +905,13 @@ namespace MirageNet.Net
             var r = new byte[count];
             Buffer.BlockCopy(b, offset, r, 0, count);
             return r;
+        }
+
+        private int ConnectedCount()
+        {
+            int n = 0;
+            foreach (Conn c in _byHandle.Values) if (c.State != ConnState.Handshaking) n++;
+            return n;
         }
 
         private Conn FindGuestHandshake(IPEndPoint from, uint nonce)
@@ -832,16 +943,11 @@ namespace MirageNet.Net
         }
 
         /// <summary>
-        /// A version-1 CONNECT comes from a build without encryption. It gets a refusal in its own format, which it shows
-        /// as "host refused the connection: different MirageNet build ...". At most one per address a second.
+        /// A version-1 CONNECT comes from a build without encryption. While hosting, and within the reply budget, it gets
+        /// a refusal in its own format, which it shows as "host refused the connection: different MirageNet build ...".
         /// </summary>
         private void RefuseOlderBuild(IPEndPoint from, uint nonce)
         {
-            long now = Now, last;
-            string key = from.Address.ToString();
-            if (_olderBuildRefusedMs.TryGetValue(key, out last) && now - last < 1000) return;
-            if (_olderBuildRefusedMs.Count > 256) _olderBuildRefusedMs.Clear();
-            _olderBuildRefusedMs[key] = now;
             BeginPacket(TRefuse, 0, UnconnectedVersion);
             _out.U32(nonce).Str(OlderBuildRefusal, 100);
             Flush(from);
@@ -857,15 +963,18 @@ namespace MirageNet.Net
                 if (existing.State == ConnState.Handshaking) Emit(existing.Challenge, existing.Challenge.Length, from, null);
                 return;
             }
-            if (!AcceptIncoming) { Refuse(from, nonce, "not hosting"); return; }
             Func<IPAddress, string> check = AdmissionCheck;
             string why = check != null ? check(from.Address) : null;
             if (why != null) { Refuse(from, nonce, why); return; }
-            if (_byHandle.Count >= MaxConnections) { Refuse(from, nonce, "the host is full"); return; }
-            int pendingHere = 0;
+            if (ConnectedCount() >= MaxConnections) { Refuse(from, nonce, "the host is full"); return; }
+            int pendingHere = 0, pendingAll = 0;
+            Conn oldest = null;
             foreach (Conn c2 in _byHandle.Values)
             {
-                if (c2.State == ConnState.Handshaking && c2.Remote.Address.Equals(from.Address)) pendingHere++;
+                if (c2.State != ConnState.Handshaking) continue;
+                pendingAll++;
+                if (c2.Remote.Address.Equals(from.Address)) pendingHere++;
+                if (oldest == null || c2.CreatedMs < oldest.CreatedMs) oldest = c2;
             }
             if (pendingHere >= MaxPendingPerAddress) return;
             long now = Now;
@@ -876,6 +985,7 @@ namespace MirageNet.Net
             }
             if (_handshakesInWindow >= MaxHandshakesPerSecond) return;
             _handshakesInWindow++;
+            if (pendingAll >= MaxPendingTotal) Remove(oldest, "handshake displaced"); // never announced: nobody is told
 
             var c = new Conn
             {
@@ -927,6 +1037,16 @@ namespace MirageNet.Net
                 Emit(c.Accept, c.Accept.Length, from, null); // a repeated PROOF: our ACCEPT was lost
                 return;
             }
+            Func<IPAddress, string> check = AdmissionCheck;
+            string locked = check != null ? check(from.Address) : null;
+            if (locked != null)
+            {
+                // The address was locked out while this handshake was open: refused without checking the proof, so
+                // the lockout allows exactly PasswordAttemptLimit wrong passwords per window.
+                Remove(c, "handshake refused");
+                Refuse(from, nonce, locked);
+                return;
+            }
             byte[] hostProof;
             SecureChannel channel;
             ProofResult result = c.Host.OnProof(c.Hello, c.Challenge, buf, offset, count, out hostProof, out channel);
@@ -943,6 +1063,12 @@ namespace MirageNet.Net
                 {
                     Refuse(from, nonce, "the handshake failed (damaged or changed on the way)");
                 }
+                return;
+            }
+            if (ConnectedCount() >= MaxConnections)
+            {
+                Remove(c, "host full");
+                Refuse(from, nonce, "the host is full");
                 return;
             }
             c.Channel = channel;

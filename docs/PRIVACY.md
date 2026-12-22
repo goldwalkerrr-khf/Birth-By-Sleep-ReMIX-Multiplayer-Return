@@ -65,7 +65,8 @@ session" or "In a Mirage Arena session", which Steam can show to your friends; l
     everything, chat included. Set a password when you play over a network you don't control.
 
   What stays visible on the network: the IP addresses and ports, the size and timing of the traffic, and LAN
-  discovery replies (session name, host name, player counts, mode and build id), which are not encrypted.
+  discovery replies (session name, host name, player counts, mode and build id), which are not encrypted. Discovery
+  never carries the password, anything derived from it, or whether the session has one.
 * **Steam:** MirageNet sends through Steam networking (`ISteamNetworkingMessages`) and addresses other players by
   Steam account, not by IP address. MirageNet never sends your IP address itself. Steam carries and encrypts the
   traffic and normally relays it through Valve's network, so other players don't see your IP address. Whether Steam

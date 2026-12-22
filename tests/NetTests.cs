@@ -45,6 +45,22 @@ internal static class NetTests
         Add("UDP security: a no-password session is encrypted but shown as not verified", UdpNoPasswordNotVerified);
         Add("UDP security: a guest with a password refuses a host without one; a guest without one is told it is needed", UdpPasswordModeMismatch);
         Add("UDP security: a first datagram too short to rule out amplification gets no answer", UdpShortHelloIgnored);
+        Add("Hardening: HELLOs and admission checks create no lockout entries", HardeningTests.LockoutTableNotGrownByHellos);
+        Add("Hardening: the lockout table stays bounded, with linear work, under 20000 wrong passwords", HardeningTests.LockoutTableBounded);
+        Add("Hardening: no System.Random behind connection ids, nonces or handshakes", HardeningTests.NoSystemRandomInHandshake);
+        Add("Hardening: an off-path attacker can't predict a connection id and lock a player out", HardeningTests.OffPathLockout);
+        Add("Hardening: a HELLO without a cookie gets a smaller COOKIE reply and leaves no state", HardeningTests.CookieReplySmallAndStateless);
+        Add("Hardening: a cookie works only for its address, port and nonce, and expires", HardeningTests.CookieBinding);
+        Add("Hardening: spoofed HELLOs and unfinished handshakes don't fill the connection cap", HardeningTests.SpoofedHellosDontFillCap);
+        Add("Hardening: spoofed HELLOs from a player's own address don't keep it from joining", HardeningTests.SpoofedHellosDontBlockVictim);
+        Add("Hardening: spoofed HELLOs start no handshake work on a live host", HardeningTests.SpoofedHellosDontStallHost);
+        Add("Hardening: old-build refusals stay within the reply budget", HardeningTests.OldBuildRefusalsBudgeted);
+        Add("Hardening: a transport that is not hosting sends no old-build refusal", HardeningTests.OldBuildRefusalOnlyWhileHosting);
+        Add("Hardening: LAN discovery replies stay within the reply budget", HardeningTests.DiscoveryRepliesBudgeted);
+        Add("Hardening: without a matching BouncyCastle, LAN and direct-IP play are refused", HardeningTests.BouncyCastleMismatchRefusesUdp);
+        Add("Hardening: exactly five wrong passwords per window, even with handshakes held open", HardeningTests.LockoutExactlyFive);
+        Add("Hardening: a REFUSE reason is capped and loses control characters", HardeningTests.RefuseReasonSanitised);
+        Add("Hardening: the record limit per direction is conservative", HardeningTests.RecordLimitConservative);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
@@ -118,7 +134,7 @@ internal static class NetTests
         Add("UdpCrypto: no-password handshake is encrypted, not verified", UdpCryptoTests.NoPasswordHandshake);
         Add("UdpCrypto: proofs and keys are bound to the transcript", UdpCryptoTests.TranscriptBinding);
         Add("UdpCrypto: replayed, reflected and changed records are dropped", UdpCryptoTests.RecordTamperAndReplay);
-        Add("UdpCrypto: record nonces, packet numbers and the 2^48 limit", UdpCryptoTests.RecordNonces);
+        Add("UdpCrypto: record nonces, packet numbers and the record limit", UdpCryptoTests.RecordNonces);
         Add("UdpCrypto: replay window rules", UdpCryptoTests.ReplayWindowRules);
         Add("UdpCrypto: constant-time compare, OS random, transcript framing", UdpCryptoTests.Helpers);
 

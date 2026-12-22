@@ -160,7 +160,8 @@ mismatch"); nothing unchecked is kept or copied.
 **Offline builds:** once the package is in `deps\`, later builds use it and need no network. To build on a machine
 without network, download the same `.nupkg` elsewhere (nuget.org, package `BouncyCastle.Cryptography`, the version in
 `Dependencies.cs`) and put it in `deps\` by hand; the build checks it exactly as a download. `build.cmd -DepsOnly`
-does only this step. `MIRAGENET_DEPS_URL` replaces the download address (a mirror); the pinned hashes still apply.
+does only this step. `MIRAGENET_DEPS_URL` replaces the download address, for tests and offline mirrors; the pinned
+hashes always apply.
 
 Because the pins live in a source file, they are part of the build id: builds made with a different BouncyCastle
 file have a different build id and refuse to connect to each other.

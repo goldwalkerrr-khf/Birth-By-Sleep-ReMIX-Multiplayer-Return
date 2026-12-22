@@ -319,7 +319,7 @@ internal static class UdpCryptoTests
     }
 
     /// <summary>The nonce is iv(4) | packet number (8, big-endian), the AAD the header plus the packet number; each record
-    /// gets a new packet number, and the channel refuses to go past 2^48.</summary>
+    /// gets a new packet number, and the channel refuses to go past PacketNumberLimit (2^24).</summary>
     public static void RecordNonces()
     {
         byte[] k1 = UdpCrypto.RandomBytes(32), k2 = UdpCrypto.RandomBytes(32), iv1 = UdpCrypto.RandomBytes(4), iv2 = UdpCrypto.RandomBytes(4);
@@ -351,7 +351,7 @@ internal static class UdpCryptoTests
         bool threw = false;
         try { a.Seal(Header, payload, 0, payload.Length); }
         catch (InvalidOperationException) { threw = true; }
-        Check(threw, "sealed past 2^48");
+        Check(threw, "sealed past the packet number limit");
     }
 
     /// <summary>The replay window on its own, against a list of what it has seen.</summary>
