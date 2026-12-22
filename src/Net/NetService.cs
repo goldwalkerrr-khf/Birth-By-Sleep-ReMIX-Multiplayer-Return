@@ -573,13 +573,29 @@ namespace MirageNet.Net
             if (_steamTransport != null && Lobby.IsOwner && now >= _nextMemberPollMs)
             {
                 _nextMemberPollMs = now + 1000;
-                foreach (ulong member in Lobby.Members())
+                foreach (ulong member in NewLobbyMembers(KnownLobbyMembers, Lobby.Members(), SteamApi.LocalSteamId))
                 {
-                    if (member == SteamApi.LocalSteamId || !KnownLobbyMembers.Add(member)) continue;
                     SteamApi.AcceptSession(member);
                     _steamTransport.Probe(member);
                 }
             }
+        }
+
+        /// <summary>
+        /// The host's member poll: forgets members who are no longer in the lobby, so one who leaves and comes back is
+        /// accepted and probed again (their session was closed when their peer was removed), and returns the members not
+        /// seen before (never self).
+        /// </summary>
+        internal static List<ulong> NewLobbyMembers(HashSet<ulong> known, IEnumerable<ulong> members, ulong self)
+        {
+            var present = new HashSet<ulong>(members);
+            known.IntersectWith(present);
+            var fresh = new List<ulong>();
+            foreach (ulong member in members)
+            {
+                if (member != self && known.Add(member)) fresh.Add(member);
+            }
+            return fresh;
         }
 
         private static bool _lobbyEventsHooked;
