@@ -62,10 +62,10 @@ namespace MirageNet.Game
         public const int PanelBody = 0x5B, PanelTitle = 0x5A; // the box's text and title elements (layout iwr_00)
         /// <summary>
         /// Longest text of the in-game Mirage Link's window, in game text bytes: with its NUL it fits the game's
-        /// 0x200-byte text buffers (see <see cref="MaxText"/>). A page is at most LinkPanel.MaxLines lines of
-        /// LinkPanel.LineChars, well below it.
+        /// 0x200-byte text buffers (see <see cref="MaxText"/>) with a margin. A page is at most LinkPanel.MaxLines
+        /// lines of LinkPanel.LineChars, well below it.
         /// </summary>
-        public const int PanelTextBytes = 0x1FF;
+        public const int PanelTextBytes = 0x1F0;
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SetTextFn(int layout, int element, IntPtr text, int a, int b);
         private static SetTextFn _setText;  // sub_1401A8330: a layout element's text from a raw string
         private static readonly IntPtr[] PanelRing = new IntPtr[4];

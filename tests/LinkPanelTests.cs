@@ -342,7 +342,8 @@ internal static class LinkPanelTests
                 string text = p.Render(s);
                 byte[] game = GameUi.ToGameText(text, int.MaxValue);
                 string shown = System.Text.Encoding.ASCII.GetString(game);
-                Check(game.Length <= GameUi.PanelTextBytes, page + ": " + game.Length + " bytes of game text:\n" + shown);
+                Check(game.Length <= LinkPanel.MaxLines * (LinkPanel.LineChars + 1) && game.Length <= GameUi.PanelTextBytes,
+                    page + ": " + game.Length + " bytes of game text:\n" + shown);
                 string[] lines = shown.Split('\n');
                 Check(lines.Length <= LinkPanel.MaxLines, page + ": " + lines.Length + " lines");
                 foreach (string l in lines) Check(l.Length <= LinkPanel.LineChars, page + ": line of " + l.Length + " bytes: " + l);

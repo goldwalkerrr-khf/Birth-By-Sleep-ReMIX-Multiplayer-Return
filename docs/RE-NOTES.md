@@ -558,7 +558,7 @@ Mapped 2026-12-22 after the fifth test, where both games froze at each player's 
   opens or is open.
 * **Text size:** the game formats window text into 0x200-byte buffers, and the setter `sub_1401A8330` reserves 0x230
   bytes of stack (ASSUMPTION: it copies or formats the text into one such buffer; not traced). MirageNet's window text
-  is game text of at most 0x1FF bytes plus its NUL (`GameUi.PanelTextBytes`), and `LinkPanel` cuts each line on its
+  is game text of at most 0x1F0 bytes plus its NUL (`GameUi.PanelTextBytes`), and `LinkPanel` cuts each line on its
   game text, where an ellipsis (U+2026) is three bytes, so a page of six 44-byte lines stays near 270 bytes.
 * **Pad state** (PSP button bits: Select 0x1, Start 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L 0x100,
   R 0x200, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000; the left stick adds the same directions

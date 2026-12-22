@@ -74,7 +74,7 @@ must update.
 
 ### Fixed
 
-- The in-game Mirage Link's text stays within the game's 0x200-byte text buffers: the window takes at most 0x1FF
+- The in-game Mirage Link's text stays within the game's 0x200-byte text buffers: the window takes at most 0x1F0
   bytes, and each line is cut on its game text, so lobby, session and host names whose characters grow there (an
   ellipsis becomes three dots) no longer make a line wider than 44 characters.
 - The in-game Mirage Link asks before joining a Steam lobby or LAN session marked *can't join*, as the Mirage Link

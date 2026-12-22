@@ -251,7 +251,8 @@ flowchart TD
 - A LAN reply (`LanDiscovery.Reply`) and a Steam lobby's data (`mn_proto`, `mn_build`, `mn_mod`, set in
   `SteamLobby.Poll` after a create) carry the protocol, the game fingerprint and the build id, so
   `SessionCompat.WhyNotJoinable` can give the same reason the host's HELLO check would. The window greys sessions
-  that fail it and asks before joining one anyway (`LinkWindow.ConfirmJoin`).
+  that fail it and asks before joining one anyway (`LinkWindow.ConfirmJoin`), as does the in-game Mirage Link
+  (`LinkPage.ConfirmJoin`).
 
 ### e) Install and release flow
 
