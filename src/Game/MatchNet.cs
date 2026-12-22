@@ -901,6 +901,7 @@ namespace MirageNet.Game
             KeepHost();
             LogArena(arena);
             RepairMatchPlayers();
+            if (EnemySync.Installed) EnemySync.Tick();
         }
 
         /// <summary>A new arena object: the one the lobby's launcher made, or the arena room's own.</summary>
@@ -992,6 +993,8 @@ namespace MirageNet.Game
 
         private static void ApplyRoster(NetView view)
         {
+            // Every game counts the match's enemies from here, before the arena spawns any (EnemySync).
+            EnemySync.ResetIndex("match start");
             // PSP match-mode entry (0x088C48AC -> NetPdpA_Create): every channel-A buffer starts empty and every
             // slot's packet stamps at 0, so nothing from the lobby is mistaken for match data. The arena object does
             // not exist yet (the launcher waits for 0x1B), and the next packets refill the members' slots.
@@ -1116,11 +1119,11 @@ namespace MirageNet.Game
             int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
             string s = string.Format("phase {0} steps {1}/{2}/{3} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
                 "host block phase mine {11} A1 {12}; A1 payload {13} number {14} (word {15}) class {16} handle {17}; A2 payload {18}; " +
-                "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
+                "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24} (A1 status {25})", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
                 a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
                 a0[0x44], a1[0x44], a1[1], a1[0x9A], words[1], a1[0x9B], *(int*)(a1 + 0x94) > 0 ? "yes" : "no", a2[1],
                 *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local, NetLib.GameMaster,
-                EnemyRecords(a0), EnemyRecords(a1));
+                EnemyRecords(a0), EnemyRecords(a1), a1[0x02]); // the enemies' reader skips a buffer whose +0x02 is 1 or 3
             // In the arena room the match preload (sub_14034F270) has loaded every class in the match's class mask;
             // phase 3 creates a remote player only if its model is there (else error 0x1C008001). Checking earlier,
             // in the lobby, would only show the lobby's own character.
@@ -1153,6 +1156,7 @@ namespace MirageNet.Game
         {
             Log.Info("MatchNet: match over (" + why + ") -> " + NetLib.Describe());
             *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0; // MirageNet's lobby flow runs with the flag clear
+            EnemySync.ResetIndex("match over");
             // Undo what the match start filled in, so nothing of this match is read later: the scripts' host answer,
             // the host flag, the player numbers and count, and my number in the match info (a solo start reads it).
             SetScriptMaster(true);

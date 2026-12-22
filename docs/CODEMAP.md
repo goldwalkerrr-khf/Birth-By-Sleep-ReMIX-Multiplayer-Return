@@ -33,6 +33,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/GameUi.cs` | MirageNet's notices and questions in the game's own windows (info banner, OK and Yes/No message box, the in-game Mirage Link's buttonless box); the pad's input lock (menu bit) and whether a menu or box is open |
 | `src/Game/InGameLink.cs` | The in-game Mirage Link: opens with F9 or a held Select, reads the game's pad (and the keyboard for typing), runs the same NetService calls as the window |
 | `src/Game/LinkPanel.cs` | The in-game Mirage Link's pages, choices, address editor and text, without game memory (unit-tested) |
+| `src/Game/EnemySync.cs` | Enemy network handles in matches (the PC stubbed the enemy manager's handle function), so the host's enemies are shared |
 | `src/Game/StyleSync.cs` | Command Styles online: per-player resource groups (getter and loader patches) and the confirmation safety net; `StyleRules` (pure, unit-tested) |
 | `src/Game/MatchNet.cs` | Arena matches: recruit, join and start from the online lobby, the library's match states, player numbers, the host flag and the `IsNowGameMaster` patch, the match through the arena map change until the lobby is back, the match player setup, the prize-sync patch, the input-lock watchdog; `MatchRoster` and `MatchRules` (pure, unit-tested) |
 | `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |

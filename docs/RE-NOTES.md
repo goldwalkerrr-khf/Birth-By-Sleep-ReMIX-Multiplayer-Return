@@ -559,3 +559,22 @@ Mapped 2026-12-22 after the fifth test, where both games froze at each player's 
 * **Keyboard:** the exe has no message loop of its own (no `TranslateMessage`/`PeekMessage` import), so typed text is
   read with `GetAsyncKeyState`/`ToUnicode`, only while the game's window (`0x1510DE358`, `sub_14053ACD0`) has the focus.
 
+## 16. Enemy network handles
+
+Mapped 2026-12-22 after the fifth test showed "enemy records mine 0" on the host for the whole match.
+
+* The object factory `sub_1401D81F0` picks a manager by the name's first letter (`b` boss and `m` monster ->
+  `0x150F8C3F0`, category 9; `g` gimmick -> `0x150F8C3F8`, 4; `n` NPC -> `0x150F8C408`, 7), creates the object, asks
+  the manager for a network handle (vfunc 0x18) and hands it to `sub_1401D72F0`, which registers it in the network-id
+  table (`sub_1403586D0`, which needs the table `0x150FA0788` to exist and skips 0) and stores it at `+0x1D8`.
+* The enemy manager's vfunc 0x18 (vtable `0x140655978`, `0x1402DD050`) is stubbed on PC: `xor eax, eax; ret`. So no
+  enemy had a handle, `sub_1402DA350` (vfunc 0x198, the record writer) skipped every enemy and the others' copies
+  found no record (`sub_1402D4380`).
+* The game's other handles say the format: player word (`sub_1401AD4C0(0)`, `0x148F88068`) << 28 | object category
+  (`+0x28`) << 24 | an index (prizes `0x1401CF02C`, players `0x140270E76`; a fixed gimmick `0x1402EBC6F`). The reader
+  compares only the low 28 bits, so every game gives the same enemy the same index and category and its own player
+  word on top. `EnemySync` patches the stub to answer that in network games (with the table present): the index counts
+  the enemies since the match started (reset by every game at the match-mode entry), the same in every game because
+  every game spawns the same enemies in the same order.
+* The writer and reader run around every enemy's state update (`0x140003A40` and siblings: vfunc 0x198, the state,
+  vfunc 0x1A0). The reader skips a buffer whose `+0x02` is 1 or 3 and records older than 300 frames.

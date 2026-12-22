@@ -68,6 +68,10 @@ must update.
 
 ### Fixed
 
+- Arena matches: the enemies are shared again. The PC's enemy manager never gave enemies a network handle (the PSP
+  did), so the host's enemies sent nothing and every game ran its own. Every game now numbers the match's enemies the
+  PSP way; the host's enemies send their records and the others' copies follow them, and damage from any player
+  counts.
 - Arena matches: the first Command Style change froze both games. MirageNet's state writer never sent back the
   confirmations of the other players' style changes, so the change waited forever with the world stopped. They are
   sent now, and a change goes on after `[Arena] StyleWaitMs` (1.5 s) should a confirmation still be missing.

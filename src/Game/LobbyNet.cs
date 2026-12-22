@@ -135,6 +135,14 @@ namespace MirageNet.Game
             {
                 Log.Warn("StyleSync: not available (" + ex.Message + "); in matches the others' Command Styles share your style's files");
             }
+            try
+            {
+                if (MatchNet.Installed) EnemySync.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("EnemySync: not available (" + ex.Message + "); in matches every player runs their own enemies");
+            }
             Installed = true;
         }
 

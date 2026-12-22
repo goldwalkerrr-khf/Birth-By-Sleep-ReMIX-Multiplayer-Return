@@ -14,8 +14,8 @@ the messages MirageNet shows.
 
 * **Matches are not confirmed yet.** Two players load into one arena and round 1 starts (fifth test,
   2026-12-22). In that test the other player's body was invisible and the first Command Style change froze both
-  games; both are fixed but not yet tested, and the enemies may still run separately in each game (the host's
-  enemies sent no records yet). Different characters (Ventus, Aqua, Terra) are meant to work together; that is
+  games; both are fixed but not yet tested, and so is the fix that shares the host's enemies (the PC never gave
+  enemies a network handle, so they sent nothing). Different characters (Ventus, Aqua, Terra) are meant to work together; that is
   untested too. Prizes drop separately for each player ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
 * **The in-game Mirage Link is new and untested in the game.** How many lines the game's window shows, and whether
   the Select (Back) button reaches the game as PSP Select, are still to be seen; F9 always opens it, and the Mirage

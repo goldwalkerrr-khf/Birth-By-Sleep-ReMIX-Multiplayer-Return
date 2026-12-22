@@ -339,7 +339,9 @@ other player appears there and moves, and whether the enemies are the same on bo
 In the arena, also try a **Command Style change** on each side (for example Thunderbolt). Both games should keep
 running; the log says `StyleSync: the others confirmed the local style change ... after N ms`, or, if a
 confirmation never came, `StyleSync: no confirmation ...; it goes on without it`. The other player's body should
-show (`PlayerSync: net slot 1 was hidden; shown as on PSP`).
+show (`PlayerSync: net slot 1 was hidden; shown as on PSP`). The enemies should be the same on both screens and
+move together: the host's log says `EnemySync: the first enemy of the match got a network handle`, and its arena
+lines show `enemy records mine` above 0 (the other game's show them in `A1`).
 
 ### The in-game Mirage Link
 
