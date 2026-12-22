@@ -11,12 +11,12 @@ must update.
 
 ### Added
 
-- Arena matches together (experimental, the start with two players not yet tested in-game): while the Mirage Arena
-  lobby is online, a match created at the lobby terminal can be joined by the others **in the game**: their centre
-  circle lights up, the game's info banner says who is recruiting, and the circle's command asks *Join ...'s arena
-  match?* in the game's own message box. Everyone standing in the circle when the recruiter confirms starts the match
-  together; with nobody in the circle, or for other match types, it starts solo as before. See
-  [docs/TESTING.md](docs/TESTING.md).
+- Arena matches together (experimental: the start runs with two players, the match itself is not yet confirmed
+  in-game): while the Mirage Arena lobby is online, a match created at the lobby terminal can be joined by the others
+  **in the game**: their centre circle lights up, the game's info banner says who is recruiting, and the circle's
+  command (or the terminal) asks *Join ...'s arena match?* in the game's own message box. Everyone who joined starts
+  the match together when the recruiter confirms; with nobody joined, or for other match types, it starts solo as
+  before. See [docs/TESTING.md](docs/TESTING.md).
 - MirageNet's notices in the game's own windows (info banner and message box), for recruiting and joining.
 - Joining at the lobby terminal: while someone recruits, the terminal first asks whether to join (*No* opens it as
   usual), like the PSP terminal's join choice.

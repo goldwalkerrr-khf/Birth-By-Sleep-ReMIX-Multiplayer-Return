@@ -179,6 +179,8 @@ in a temporary folder (with dummy DLLs, and the copied BouncyCastle pin pointed 
   `SHA256SUMS.txt`, and `INSTALL.txt` names the three files; `make-package.ps1` refuses a BouncyCastle DLL that isn't
   the pinned one, or none, and writes no ZIP.
 
+Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
+
 ## The dependency fetch test (no network or game needed)
 
 ```powershell
@@ -197,8 +199,6 @@ powershell -ExecutionPolicy Bypass -File tools\test-build-deps.ps1
 * a pin that the DLL inside the package doesn't match stops with "BouncyCastle DLL hash mismatch" and copies
   nothing; a pin that isn't a SHA-256 stops too;
 * `.gitignore` keeps `deps/`, `bin/`, `*.nupkg` and `*.dll` out of git.
-
-Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
 Exit code 0 means every check passed. `-WorkDir` and `-Keep` work as for `tools/test-install.ps1`.
 
