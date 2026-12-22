@@ -46,6 +46,9 @@ namespace MirageNet.Core
         /// <summary>How long SaveSoon waits for more changes before writing the file.</summary>
         public static int SaveDelayMs = 1500;
 
+        /// <summary>How many times in a row a failed write is tried again, SaveDelayMs apart, before it waits for the next save.</summary>
+        internal const int MaxSaveRetries = 3;
+
         private readonly Dictionary<string, string> _values =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _dirty = new List<string>();
@@ -54,6 +57,7 @@ namespace MirageNet.Core
         private readonly string _path;
         private ISaveTimer _saveTimer;
         private int _saveWrites;
+        private int _saveFailures; // failed writes in a row, under _saveSync
 
         /// <summary>
         /// Makes the timer behind SaveSoon from the save it runs. Null (the default) means a thread-pool timer; tests
@@ -169,7 +173,9 @@ namespace MirageNet.Core
 
         /// <summary>
         /// Writes the changed values into the file as it is on disk now, so edits made to other keys in the meantime
-        /// are kept. Does nothing when nothing changed.
+        /// are kept. Does nothing when nothing changed. When the write fails the changes stay pending, and SaveSoon
+        /// tries again, up to MaxSaveRetries times in a row; after that they wait for the next save (the next change,
+        /// or the one at exit).
         /// </summary>
         public void Save()
         {
@@ -196,10 +202,24 @@ namespace MirageNet.Core
                         WriteFile(_path, updated);
                         Interlocked.Increment(ref _saveWrites);
                     }
+                    _saveFailures = 0;
                 }
                 catch (Exception ex)
                 {
-                    Log.Warn("Could not save settings: " + ex.Message);
+                    // Marks the keys changed again, ahead of any changed since and in their order, unless they already are.
+                    lock (_values)
+                    {
+                        int at = 0;
+                        foreach (string key in order)
+                        {
+                            if (!_dirty.Contains(key)) _dirty.Insert(at++, key);
+                        }
+                    }
+                    _saveFailures++;
+                    bool retry = _saveFailures <= MaxSaveRetries;
+                    Log.Warn("Could not save settings: " + ex.Message +
+                             (retry ? "; trying again shortly" : "; trying again at the next change or at exit"));
+                    if (retry) SaveSoon();
                 }
             }
         }

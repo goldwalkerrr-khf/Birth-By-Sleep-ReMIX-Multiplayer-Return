@@ -148,6 +148,7 @@ internal static class NetTests
         Add("Settings: saving keeps the player's comments and other lines", SettingsTests.SaveKeepsComments);
         Add("Settings: changes are saved once, after a short delay", SettingsTests.SaveSoonIsDebounced);
         Add("Settings: SaveSoon's thread-pool timer writes the file", SettingsTests.SaveSoonWritesOnItsTimer);
+        Add("Settings: a failed write keeps the changes and is tried again", SettingsTests.FailedSaveIsTriedAgain);
         Add("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
         Add("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
         Add("Settings: version compare", SettingsTests.VersionCompare);

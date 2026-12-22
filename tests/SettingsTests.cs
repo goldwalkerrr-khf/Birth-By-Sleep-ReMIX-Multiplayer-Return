@@ -219,6 +219,51 @@ internal static class SettingsTests
         }
     }
 
+    public static void FailedSaveIsTriedAgain()
+    {
+        string path = TempFile("failed");
+        // A folder where Save puts its temporary file makes the write fail on every platform.
+        string blocker = path + ".tmp";
+        int oldDelay = Settings.SaveDelayMs;
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            var clock = new FakeClock();
+            s.TimerFactory = clock.Make;
+            Settings.SaveDelayMs = 1000;
+            string before = Read(path);
+
+            Directory.CreateDirectory(blocker);
+            s.Set("General.PlayerName", "Kept");
+            s.Save();
+            Check(s.SaveWrites == 0 && Read(path) == before, "the write should have failed");
+            Check(clock.AnyArmed, "a failed write was not tried again");
+            Directory.Delete(blocker);
+            clock.Advance(1000);
+            Check(s.SaveWrites == 1 && Read(path).Contains("PlayerName=Kept"), "the change was lost after a failed write");
+
+            // A write that keeps failing is tried again MaxSaveRetries times, then left for the next save.
+            Directory.CreateDirectory(blocker);
+            s.Set("General.PlayerName", "Later");
+            s.Save();
+            for (int i = 1; i <= Settings.MaxSaveRetries; i++)
+            {
+                Check(clock.AnyArmed, "try " + i + " again was not scheduled");
+                clock.Advance(1000);
+            }
+            Check(!clock.AnyArmed, "still trying again after " + Settings.MaxSaveRetries + " failures");
+            Directory.Delete(blocker);
+            s.Save(); // as at exit
+            Check(s.SaveWrites == 2 && Read(path).Contains("PlayerName=Later"), "the save at exit lost the change");
+        }
+        finally
+        {
+            Settings.SaveDelayMs = oldDelay;
+            if (Directory.Exists(blocker)) Directory.Delete(blocker);
+            Remove(path);
+        }
+    }
+
     public static void NewKeysAreMerged()
     {
         string path = TempFile("merge");

@@ -19,7 +19,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Core/` | Game-independent plumbing |
 | `src/Core/Dependencies.cs` | The one third-party library, BouncyCastle.Cryptography (MIT): its version and SHA-256 pins (read by `scripts/build.ps1`, part of the build id), the exact-name `AssemblyResolve` fallback (`InstallResolver`, `Resolve`) and the runtime check `CheckBouncyCastle` |
 | `src/Core/Log.cs` | Size-capped file logger; `Log.Redact` masks public IPv4 addresses |
-| `src/Core/Settings.cs` | INI settings, keys `Section.Key`: `Load` adds keys new in a release and moves changed defaults (`DefaultChange`, `settings_version`); `Save` and the debounced `SaveSoon` rewrite only changed lines |
+| `src/Core/Settings.cs` | INI settings, keys `Section.Key`: `Load` adds keys new in a release and moves changed defaults (`DefaultChange`, `settings_version`); `Save` and the debounced `SaveSoon` rewrite only changed lines; a failed write keeps the changes and is tried again (`MaxSaveRetries`) |
 | `src/Core/GameBuild.cs` | Checks the exe's PE timestamp, image size and code signatures; `Fingerprint` for the handshake |
 | `src/Core/Hooks.cs` | `IatHook` (one import slot) and `VtableCounters` (counting stubs on virtual-table slots) |
 | `src/Core/CodePatch.cs` | Verified code patches: original bytes checked, `jmp` to a code cave, `RemoveAll` |
