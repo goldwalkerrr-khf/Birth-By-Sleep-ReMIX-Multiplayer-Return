@@ -187,6 +187,16 @@ internal static class LinkPanelTests
         Check(!InGameLink.ClosesForMatch(MatchNet.Phase.Idle, MatchNet.Phase.Joining), "asking to join does not close it");
     }
 
+    /// <summary>A join saves its address for next time only when the address page can read it back.</summary>
+    public static void OnlyReadableAddressesAreSaved()
+    {
+        Check(InGameLink.AddressToSave("192.168.1.5", 7777) == "192.168.1.5:7777", "a LAN host's address is saved");
+        Check(InGameLink.AddressToSave("10.0.0.2", 65535) == "10.0.0.2:65535" && InGameLink.AddressToSave("10.0.0.2", 1) == "10.0.0.2:1", "ports 1 and 65535");
+        foreach (int port in new[] { 0, -1, 65536 })
+            Check(InGameLink.AddressToSave("192.168.1.5", port) == null, "port " + port + " is not saved");
+        Check(InGameLink.AddressToSave("fe80::1", 7777) == null && InGameLink.AddressToSave("", 7777) == null, "an address the page can't show is not saved");
+    }
+
     public static void AddressAndTyping()
     {
         int[] f;

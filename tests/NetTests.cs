@@ -121,6 +121,7 @@ internal static class NetTests
         Add("In-game Mirage Link: pages, lists, leaving and the character", LinkPanelTests.SteeringAndPages);
         Add("In-game Mirage Link: a session that can't be joined asks first, No selected", LinkPanelTests.IncompatibleSessionsAskFirst);
         Add("In-game Mirage Link: the window closes when a match starts", LinkPanelTests.WindowClosesWhenAMatchStarts);
+        Add("In-game Mirage Link: a join saves its address only with a port from 1 to 65535", LinkPanelTests.OnlyReadableAddressesAreSaved);
         Add("In-game Mirage Link: the address editor and keyboard typing", LinkPanelTests.AddressAndTyping);
         Add("In-game Mirage Link: every page fits the game's window", LinkPanelTests.FitsTheGameWindow);
         Add("In-game Mirage Link: lines and pages fit in game text bytes, whatever characters other players send", LinkPanelTests.FitsTheGameTextBuffers);

@@ -303,7 +303,8 @@ namespace MirageNet.Game
                     string host = a.Host;
                     int port = a.Port;
                     NetService.Enqueue(() => NetService.JoinUdp(host, port));
-                    Mod.SaveSetting("Network.LastAddress", host + ":" + port);
+                    string saved = AddressToSave(host, port);
+                    if (saved != null) Mod.SaveSetting("Network.LastAddress", saved);
                     Said("join by address");
                     _panel = Home();
                     break;
@@ -357,6 +358,17 @@ namespace MirageNet.Game
                     Said("PSP movement sync " + (PlayerSync.Enabled ? "on" : "off"));
                     break;
             }
+        }
+
+        /// <summary>
+        /// The address a join saves as [Network] LastAddress, or null when the address page could not read it back (a
+        /// LAN reply can name port 0): the last good address is kept then.
+        /// </summary>
+        public static string AddressToSave(string host, int port)
+        {
+            string text = host + ":" + port;
+            int[] fields;
+            return LinkPanel.TryParseAddress(text, port, out fields) ? text : null;
         }
 
         /// <summary>After a host or join the main page shows how it goes.</summary>
