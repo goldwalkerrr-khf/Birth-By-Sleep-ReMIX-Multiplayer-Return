@@ -676,8 +676,13 @@ internal static class NetTests
         Check(received.Count > 0, "nothing received on the unreliable channel");
         for (int i = 1; i < received.Count; i++) Check(received[i] > received[i - 1], "unreliable delivery went backwards");
 
-        // Older sequence numbers, sent straight from the socket: the last one again and one 10 behind. Neither may
-        // reach the game; the next newer one still does.
+        // The sequence numbers below are counted from the guest's last one, so the host must have got that packet.
+        Check(received[received.Count - 1] == 199,
+            "the host's last unreliable packet is #" + received[received.Count - 1] + ", not the last one sent (#199)");
+
+        // Older sequence numbers, sent straight from the socket: the last one again and one 10 behind, then the next
+        // newer one. The newer one reaches the game and the older ones don't. It is sent after them, so once it has
+        // arrived they have been read too (and had they come after it, they would be older still).
         ushort[] seqs = UnreliableSendSeqs(guest, guestConn);
         ushort last = seqs[Channels.State];
         int before = received.Count;
@@ -685,13 +690,13 @@ internal static class NetTests
         SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(-1));
         seqs[Channels.State] = (ushort)(last - 11);
         SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(-2));
-        PumpFor(200, host.Poll, guest.Poll);
-        Check(!received.Contains(-1), "a packet with the last sequence number again was delivered");
-        Check(!received.Contains(-2), "a stale packet (10 sequence numbers behind) was delivered");
-        Check(received.Count == before, (received.Count - before) + " stale packet(s) delivered");
         seqs[Channels.State] = last;
         SendRawUnreliable(guest, guestConn, Channels.State, BitConverter.GetBytes(1000));
         PumpUntil(() => received.Contains(1000), 2000, host.Poll, guest.Poll);
+        Check(!received.Contains(-1), "a packet with the last sequence number again was delivered");
+        Check(!received.Contains(-2), "a stale packet (10 sequence numbers behind) was delivered");
+        Check(received.Count == before + 1,
+            (received.Count - before) + " packets delivered after the stale ones and the newer one, not 1");
         host.Dispose();
         guest.Dispose();
     }
