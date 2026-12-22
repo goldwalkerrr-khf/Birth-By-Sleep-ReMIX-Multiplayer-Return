@@ -55,6 +55,8 @@ namespace MirageNet.Game
         private static long _lobbyVtable;
         private static string _lastLogged = "";
         private static readonly Dictionary<int, int> NetSlotOfSession = new Dictionary<int, int>();
+        /// <summary>The other members of the running match (session slots), set by <see cref="PlaceMatchMembers"/>.</summary>
+        private static readonly HashSet<int> MatchMembers = new HashSet<int>();
         private static readonly bool[] SlotInUse = new bool[NetLib.MaxSlots];
         private static long _frames;
 
@@ -554,10 +556,9 @@ namespace MirageNet.Game
         private static void ApplyRemoteSlots(bool match)
         {
             Dictionary<int, RemoteSlots> remotes = NetService.SnapshotRemoteSlots();
-            // release slots of players that left
-            foreach (int session in new List<int>(NetSlotOfSession.Keys))
+            // release slots of players that left; match members keep theirs through a pause in their packets
+            foreach (int session in MatchRoster.Released(NetSlotOfSession.Keys, remotes.Keys, match ? MatchMembers : null))
             {
-                if (remotes.ContainsKey(session)) continue;
                 ClearSlot(NetSlotOfSession[session]);
                 NetSlotOfSession.Remove(session);
             }
@@ -698,6 +699,8 @@ namespace MirageNet.Game
         /// </summary>
         public static void PlaceMatchMembers(IList<int> membersInOrder)
         {
+            MatchMembers.Clear();
+            foreach (int session in membersInOrder) MatchMembers.Add(session);
             Dictionary<int, int> placed = MatchRoster.PlaceMembers(NetSlotOfSession, membersInOrder, NetLib.MaxSlots);
             bool changed = placed.Count != NetSlotOfSession.Count;
             foreach (KeyValuePair<int, int> kv in placed)
@@ -837,6 +840,7 @@ namespace MirageNet.Game
 
         private static void ResetRemote()
         {
+            MatchMembers.Clear();
             if (NetSlotOfSession.Count == 0 && !SlotInUse[GhostSlot]) return;
             foreach (int net in NetSlotOfSession.Values) SlotInUse[net] = false;
             NetSlotOfSession.Clear();

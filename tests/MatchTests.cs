@@ -111,6 +111,24 @@ internal static class MatchTests
         Check(fresh[3] == 1, "a member without lobby data still gets its slot");
     }
 
+    public static void MembersKeepTheirSlotsThroughAGap()
+    {
+        var mapped = new List<int> { 2, 4, 5 };   // sessions with a net slot
+        var members = new HashSet<int> { 2, 4 };  // the match's other members
+        var sending = new HashSet<int>();         // nobody sent anything for a while
+        List<int> released = MatchRoster.Released(mapped, sending, members);
+        Check(!released.Contains(2) && !released.Contains(4), "a member keeps its net slot while its packets pause");
+        Check(released.Count == 1 && released[0] == 5, "a session outside the match is released");
+
+        sending.Add(4);
+        released = MatchRoster.Released(mapped, sending, members);
+        Check(released.Count == 1 && released[0] == 5, "a returning member is still mapped");
+
+        released = MatchRoster.Released(mapped, new HashSet<int> { 2 }, null);
+        Check(released.Count == 2 && released.Contains(4) && released.Contains(5), "in the lobby everyone who stopped sending is released");
+        Check(MatchRoster.Released(mapped, new HashSet<int> { 2, 4, 5 }, members).Count == 0, "nobody is released while all send");
+    }
+
     public static void MatchBuffersReachGameMemoryOnlyWhenSafe()
     {
         var setup = new byte[0x400];

@@ -1587,6 +1587,24 @@ namespace MirageNet.Game
         }
 
         /// <summary>
+        /// The sessions whose net slots are released: those in <paramref name="mapped"/> that are no longer in
+        /// <paramref name="sending"/>. The match's <paramref name="members"/> (null in the lobby) keep their slots
+        /// through a pause in their packets until the match ends: the arena's own packet clocks decide when a player
+        /// is gone, and a member's slot is placed only at the start.
+        /// </summary>
+        public static List<int> Released(ICollection<int> mapped, ICollection<int> sending, ICollection<int> members)
+        {
+            var r = new List<int>();
+            foreach (int session in mapped)
+            {
+                if (sending.Contains(session)) continue;
+                if (members != null && members.Contains(session)) continue;
+                r.Add(session);
+            }
+            return r;
+        }
+
+        /// <summary>
         /// Net slots for a match: the other members take 1..n in the order given; everyone else keeps their slot if it
         /// is free, else the next free one (presence ends with the lobby, so nothing still points at the old slots).
         /// <paramref name="current"/> maps session slot -> net slot; the result is a new map.

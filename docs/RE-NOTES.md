@@ -445,7 +445,8 @@ on acceptance MirageNet does what state 3 did. At the start both sides set the l
 flag and library 0x18; at 0x13 they write the numbers and count and request mode 3 (0x1B), so the game's launcher
 runs, and the recruiter takes the host flag (`IsNowGameMaster` answers it). The arena room builds its match object
 with the network on (the PSP's rule, restored), and prizes are created locally. Channel A then keeps flowing (every
-arena packet stamps the slot's clock) through the map change until a lobby is back, the members sit in net slots 1–2,
+arena packet stamps the slot's clock) through the map change until a lobby is back, the members sit in net slots 1–2
+(and keep them through a pause in their packets: the arena's clocks decide when a member is gone),
 the player setup is completed for players the arena creates, and the prize sync is skipped. A joiner's circle entry
 does not keep the input lock. At the end the numbers, host flag and my match number are reset and A[0] is emptied.
 Recruiting anything but an arena match, or nobody having joined at the start, falls back to the solo start.
