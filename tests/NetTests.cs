@@ -154,6 +154,7 @@ internal static class NetTests
         Add("Settings: keys new in this release are added with their comments", SettingsTests.NewKeysAreMerged);
         Add("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
         Add("Settings: version compare", SettingsTests.VersionCompare);
+        Add("Test instance: an interrupted save copy is copied again, a complete one is kept", SandboxTests.InterruptedSeedIsCopiedAgain);
         Add("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
         Add("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
         Add("Dependencies: BouncyCastle is the pinned file, next to MirageNet.dll", DependencyTests.BouncyCastleIsPinnedAndNextToMirageNet);

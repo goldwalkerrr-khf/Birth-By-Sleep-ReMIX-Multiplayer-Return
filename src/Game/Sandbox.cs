@@ -87,8 +87,23 @@ namespace MirageNet.Game
                 Directory.CreateDirectory(target);
                 return;
             }
-            int copied = CopyTree(source, target);
+            int copied = SeedSaves(source, target);
             Log.Info("Test instance: copied " + copied + " save/config files into the sandbox (originals untouched)");
+        }
+
+        /// <summary>
+        /// Copies the save folder <paramref name="source"/> to <paramref name="target"/> and returns the number of
+        /// files, or -1 if the target is already there. The files go into the sibling folder "&lt;target&gt;.partial"
+        /// first, which becomes the target only once every file is copied, so a copy that stops part-way (a file held
+        /// open, a full disk) is never used as the sandbox; the next start copies into it again, replacing its files.
+        /// </summary>
+        public static int SeedSaves(string source, string target)
+        {
+            if (Directory.Exists(target)) return -1;
+            string partial = target + ".partial";
+            int copied = CopyTree(source, partial);
+            Directory.Move(partial, target);
+            return copied;
         }
 
         private static int CopyTree(string source, string target)
@@ -99,7 +114,7 @@ namespace MirageNet.Game
             {
                 string name = Path.GetFileName(file);
                 if (name.Equals("steam_autocloud.vdf", StringComparison.OrdinalIgnoreCase)) continue; // Steam Cloud marker
-                File.Copy(file, Path.Combine(target, name), false);
+                File.Copy(file, Path.Combine(target, name), true); // a stopped earlier copy may have left it
                 n++;
             }
             foreach (string dir in Directory.GetDirectories(source))
