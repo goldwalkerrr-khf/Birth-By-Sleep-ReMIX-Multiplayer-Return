@@ -37,8 +37,10 @@ must update.
   stops with a named error on a failed download or any mismatch. A package placed in `deps\` by hand allows offline
   builds. The pins are part of the build id.
 - The installers copy `BouncyCastle.Cryptography.dll` after checking its pinned SHA-256, record its hash in
-  `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file). The
-  release ZIP carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
+  `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file). A
+  different `BouncyCastle.Cryptography.dll` already in the game folder stops the install before any change; the
+  pinned file already there is kept, recorded as there before MirageNet (also across reinstalls), and left by
+  uninstall. The release ZIP carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
 - At start, MirageNet logs whether BouncyCastle loaded and is the pinned file; if not, LAN and direct-IP play will
   be off while Steam play still works.
 - The Mirage Link window's session line shows how a LAN or direct-IP session is protected: "encrypted,

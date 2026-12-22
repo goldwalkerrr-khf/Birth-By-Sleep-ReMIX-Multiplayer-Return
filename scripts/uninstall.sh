@@ -82,13 +82,14 @@ fi
 
 # BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
 # install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
-# that did not install it, so the file there is someone else's and stays.
+# that did not install it, and an entry marked preExisting means the file was there before MirageNet: both stay.
 if [[ -e $BC_DLL ]]; then
     mine=0
     why=''
     have=$(sha256_of "$BC_DLL")
     if ((MANIFEST_OK)); then
-        if [[ -n $MANIFEST_BC_SHA && $MANIFEST_BC_SHA == "$have" ]]; then mine=1
+        if ((MANIFEST_BC_PRE)); then why='it was there before MirageNet was installed'
+        elif [[ -n $MANIFEST_BC_SHA && $MANIFEST_BC_SHA == "$have" ]]; then mine=1
         elif [[ -n $MANIFEST_BC_SHA ]]; then why="it is not the $BC_DLL_NAME recorded at install (different SHA-256)"
         else why='the install record does not list it'; fi
     else

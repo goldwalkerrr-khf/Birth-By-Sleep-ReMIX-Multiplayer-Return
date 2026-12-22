@@ -28,7 +28,10 @@ ZIP. Double-clicked, it starts the guided mode (below); with any option it runs 
 2. checks the exe build (see above) and refuses while the game is running;
 3. in a clone, builds MirageNet from the sources first (`scripts\build.ps1`), and stops before touching the game
    folder if the build fails; from a release ZIP it uses the ZIP's files as they are. Either way it checks that
-   `BouncyCastle.Cryptography.dll` has the pinned SHA-256 (below) and changes nothing if it doesn't;
+   `BouncyCastle.Cryptography.dll` has the pinned SHA-256 (below) and changes nothing if it doesn't. A
+   `BouncyCastle.Cryptography.dll` already in the game folder that an earlier MirageNet install didn't put there
+   stops the install if it is a different file (another mod's, perhaps; nothing is changed or overwritten), and is
+   kept as it is, and recorded as there before MirageNet, if it is the pinned file;
 4. backs up an existing `...exe.config` that isn't MirageNet's (for example another mod's) to
    `...exe.config.bak-<date>-<time>`;
 5. copies the three files through temporary files, so a failed copy never leaves a half-written file;
@@ -90,8 +93,8 @@ questions. It refuses while the game is running, then:
 * removes `MirageNet.dll` only if it matches the SHA-256 in the install record, or, without a record (a manual
   install), if it is a MirageNet assembly; otherwise it keeps the file and warns;
 * removes `BouncyCastle.Cryptography.dll` only if it matches the SHA-256 in the install record, or, without a record,
-  if it is the exact file MirageNet ships (the pinned SHA-256). A record from a version that didn't install it means
-  the file is someone else's, so it stays;
+  if it is the exact file MirageNet ships (the pinned SHA-256). A record from a version that didn't install it, or
+  a record that marks it as there before MirageNet, means the file is someone else's, so it stays;
 * removes the config only if it is MirageNet's (it names `MirageNet.Loader`);
 * puts back the config backup recorded at install. Without a record it doesn't guess: it names the newest
   `...exe.config.bak-*` file, and `-RestoreBackup` restores it;

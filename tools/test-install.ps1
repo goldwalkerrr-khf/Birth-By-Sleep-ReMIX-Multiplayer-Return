@@ -338,6 +338,30 @@ Case 'a BouncyCastle DLL that an older install did not record is kept' {
     Check 'summary names it' ($u.Output -match ('Kept:\s+' + [regex]::Escape($bcName))) $u.Output
 }
 
+Case 'an existing BouncyCastle DLL: a different one stops the install; the pinned one is kept and left by uninstall' {
+    $g = New-Game
+    [System.IO.File]::WriteAllText((Join-Path $g $bcName), 'another mod''s copy')
+    $before = Snapshot $g
+    $r = Run $install @{ GameDir = $g }
+    Check 'a different existing DLL stops the install' ($r.Error -match 'already there' -and $r.Error -match 'Nothing was changed') $r.Error
+    Check 'nothing changed, the other DLL not overwritten' ((Snapshot $g) -eq $before) ''
+    $g2 = New-Game
+    Copy-Item -LiteralPath (Join-Path $package $bcName) (Join-Path $g2 $bcName)
+    $r2 = Run $install @{ GameDir = $g2 }
+    Check 'install over the pinned DLL succeeds' (-not $r2.Error) $r2.Error
+    $entry = @((Read-Manifest $g2).files) | Where-Object { $_.path -eq $bcName } | Select-Object -First 1
+    Check 'the record marks it pre-existing' ($entry -and $entry.preExisting -eq $true) ''
+    $r3 = Run $install @{ GameDir = $g2 }
+    Check 'reinstall succeeds' (-not $r3.Error) $r3.Error
+    $entry = @((Read-Manifest $g2).files) | Where-Object { $_.path -eq $bcName } | Select-Object -First 1
+    Check 'the mark survives the reinstall' ($entry -and $entry.preExisting -eq $true) ''
+    $u = Run $uninstall @{ GameDir = $g2 }
+    Check 'uninstall succeeds' (-not $u.Error) $u.Error
+    Check 'the pre-existing DLL is left' ((Test-Path -LiteralPath (Join-Path $g2 $bcName)) -and (Get-Sha256 (Join-Path $g2 $bcName)) -eq $bcPin) ''
+    Check 'MirageNet.dll removed' (-not (Test-Path -LiteralPath (Join-Path $g2 'MirageNet.dll'))) ''
+    Check 'summary names the kept DLL' ($u.Output -match ('Kept:\s+' + [regex]::Escape($bcName))) $u.Output
+}
+
 Case 'a release package without the pinned BouncyCastle DLL is refused before any change' {
     $broken = Join-Path $WorkDir 'package-no-bc'
     New-Item -ItemType Directory $broken | Out-Null

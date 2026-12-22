@@ -223,11 +223,12 @@ json_get() {
 
 # Reads an install record (written by install.sh or install.ps1, either JSON layout). Sets MANIFEST_OK (1 or 0),
 # MANIFEST_BACKUP, MANIFEST_DLL_SHA, MANIFEST_BC_SHA, MANIFEST_CONFIG_SHA, MANIFEST_VERSION and MANIFEST_BUILD (empty
-# when absent).
+# when absent), and MANIFEST_BC_PRE (1 when the BouncyCastle entry is marked preExisting, else 0).
 # An unreadable record is reported and ignored, as Read-InstallManifest does.
 read_manifest() {
-    local f=$1 text files obj path sha re_files re_obj
+    local f=$1 text files obj path sha re_files re_obj re_pre
     MANIFEST_OK=0 MANIFEST_BACKUP='' MANIFEST_DLL_SHA='' MANIFEST_BC_SHA='' MANIFEST_CONFIG_SHA='' MANIFEST_VERSION='' MANIFEST_BUILD=''
+    MANIFEST_BC_PRE=0
     [[ -f $f ]] || return 0
     if ! text=$(< "$f"); then warn "Ignoring an unreadable install record: $f"; return 0; fi
     text=${text#$'\xef\xbb\xbf'}
@@ -249,7 +250,11 @@ read_manifest() {
         json_get "$obj" sha256 || continue
         sha=${JSON_VALUE,,}
         if [[ $path == MirageNet.dll ]]; then MANIFEST_DLL_SHA=$sha; fi
-        if [[ $path == "$BC_DLL_NAME" ]]; then MANIFEST_BC_SHA=$sha; fi
+        if [[ $path == "$BC_DLL_NAME" ]]; then
+            MANIFEST_BC_SHA=$sha
+            re_pre='"preExisting"[[:space:]]*:[[:space:]]*true'
+            if [[ $obj =~ $re_pre ]]; then MANIFEST_BC_PRE=1; fi
+        fi
         if [[ $path == "$CONFIG_NAME" ]]; then MANIFEST_CONFIG_SHA=$sha; fi
     done
     return 0

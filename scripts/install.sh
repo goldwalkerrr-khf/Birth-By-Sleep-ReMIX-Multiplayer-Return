@@ -105,6 +105,21 @@ MANIFEST="$DATA_DIR/install.json"
 # A config backup recorded by an earlier install stays recorded, so a reinstall doesn't lose track of it.
 BACKUP=''
 read_manifest "$MANIFEST"
+
+# An existing BouncyCastle.Cryptography.dll that an earlier MirageNet install did not put there belongs to someone
+# else (another mod, or a manual copy). The exact pinned file is kept as it is and recorded as pre-existing, so
+# uninstall leaves it; any other file stops the install before anything is changed. Same rule as install.ps1.
+BC_TARGET="$GAME_DIR/$BC_DLL_NAME"
+BC_PRE=0
+if [[ -e $BC_TARGET ]]; then
+    bc_there=$(sha256_of "$BC_TARGET")
+    bc_ours=0
+    if ((MANIFEST_OK)) && [[ -n $MANIFEST_BC_SHA && $MANIFEST_BC_PRE == 0 && $MANIFEST_BC_SHA == "$bc_there" ]]; then bc_ours=1; fi
+    if ((!bc_ours)); then
+        [[ $bc_there == "$BOUNCYCASTLE_SHA256" ]] || die "$BC_TARGET is already there and is not the $BC_DLL_NAME this MirageNet needs (SHA-256 $bc_there, expected $BOUNCYCASTLE_SHA256). It may belong to another mod. Nothing was changed; move it away (or remove that mod) and install again."
+        BC_PRE=1
+    fi
+fi
 if ((MANIFEST_OK)) && valid_backup_name "$MANIFEST_BACKUP" && [[ -e $GAME_DIR/$MANIFEST_BACKUP ]]; then BACKUP=$MANIFEST_BACKUP; fi
 if [[ -f $CONFIG ]] && ! is_mirage_config "$CONFIG"; then
     if [[ -n $BACKUP ]]; then warn "An earlier config backup stays on disk but is no longer recorded: $BACKUP"; fi
@@ -123,6 +138,10 @@ fi
 for pair in "$DLL_SRC|MirageNet.dll" "$BC_SRC|$BC_DLL_NAME" "$CONFIG_SRC|$CONFIG_NAME"; do
     src=${pair%|*}
     name=${pair##*|}
+    if ((BC_PRE)) && [[ $name == "$BC_DLL_NAME" ]]; then
+        step "keep the existing $BC_DLL_NAME (the pinned file, there before MirageNet; uninstall leaves it)"
+        continue
+    fi
     verb=add
     if [[ -e $GAME_DIR/$name ]]; then verb=replace; fi
     step "$verb $name"
@@ -157,7 +176,11 @@ tmp="$MANIFEST.miragenet-tmp"
     printf '  "gameExe": %s,\n' "$exe_json"
     printf '  "files": [\n'
     printf '    {\n      "path": "MirageNet.dll",\n      "sha256": "%s"\n    },\n' "$(sha256_of "$GAME_DIR/MirageNet.dll")"
-    printf '    {\n      "path": "%s",\n      "sha256": "%s"\n    },\n' "$BC_DLL_NAME" "$(sha256_of "$GAME_DIR/$BC_DLL_NAME")"
+    if ((BC_PRE)); then
+        printf '    {\n      "path": "%s",\n      "sha256": "%s",\n      "preExisting": true\n    },\n' "$BC_DLL_NAME" "$(sha256_of "$BC_TARGET")"
+    else
+        printf '    {\n      "path": "%s",\n      "sha256": "%s"\n    },\n' "$BC_DLL_NAME" "$(sha256_of "$BC_TARGET")"
+    fi
     printf '    {\n      "path": %s,\n      "sha256": "%s"\n    }\n' "$(json_str "$CONFIG_NAME")" "$(sha256_of "$CONFIG")"
     printf '  ],\n'
     printf '  "configBackup": %s\n' "$(json_str "$BACKUP")"

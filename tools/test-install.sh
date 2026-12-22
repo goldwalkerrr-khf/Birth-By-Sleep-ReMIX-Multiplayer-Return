@@ -417,6 +417,33 @@ case_changed_bc() {
     ((RC == 0)) && [[ -f $G/$BC_NAME && $OUT =~ Kept:\ +BouncyCastle.Cryptography.dll ]]; check 'an unrecorded BouncyCastle DLL is kept' $? "$OUT"
 }
 
+case_existing_bc() {
+    local before rec
+    # A different BouncyCastle DLL already in the game folder (another mod's): the install stops, nothing changes.
+    new_game
+    printf 'another mod copy' > "$G/$BC_NAME"
+    before=$(snapshot "$G")
+    run "$INSTALL" --game-dir "$G"
+    ((RC != 0)) && [[ $OUT == *'already there'* && $OUT == *'Nothing was changed'* ]]; check 'a different existing DLL stops the install' $? "$OUT"
+    [[ $(snapshot "$G") == "$before" ]]; check 'nothing changed, the other DLL not overwritten' $?
+    # The pinned DLL already there: kept, recorded as pre-existing, through a reinstall, and left by uninstall.
+    new_game
+    cp -- "$PKG/$BC_NAME" "$G/$BC_NAME"
+    run "$INSTALL" --game-dir "$G"
+    check 'install over the pinned DLL succeeds' "$RC" "$OUT"
+    rec=$(manifest_of "$G")
+    [[ $rec =~ \"preExisting\"[[:space:]]*:[[:space:]]*true ]]; check 'the record marks it pre-existing' $? "$rec"
+    run "$INSTALL" --game-dir "$G"
+    check 'reinstall succeeds' "$RC" "$OUT"
+    rec=$(manifest_of "$G")
+    [[ $rec =~ \"preExisting\"[[:space:]]*:[[:space:]]*true ]]; check 'the mark survives the reinstall' $? "$rec"
+    run "$UNINSTALL" --game-dir "$G"
+    check 'uninstall succeeds' "$RC" "$OUT"
+    [[ -f $G/$BC_NAME && $(sha256_of "$G/$BC_NAME") == "$BC_HASH" ]]; check 'the pre-existing DLL is left' $?
+    [[ ! -e $G/MirageNet.dll ]]; check 'MirageNet.dll removed' $?
+    [[ $OUT =~ Kept:\ +BouncyCastle.Cryptography.dll ]]; check 'summary names the kept DLL' $? "$OUT"
+}
+
 case_package_without_bc() {
     local broken="$WORK/package-no-bc" before
     mkdir -- "$broken"
@@ -682,6 +709,7 @@ run_case 'a wrong exe build is refused; --force installs anyway' case_wrong_buil
 run_case 'uninstall keeps a MirageNet.dll that does not match the record' case_changed_dll
 run_case 'uninstall keeps a BouncyCastle DLL that does not match the record' case_changed_bc
 run_case 'a release package without the pinned BouncyCastle DLL is refused before any change' case_package_without_bc
+run_case 'an existing BouncyCastle DLL: a different one stops the install; the pinned one is kept and left by uninstall' case_existing_bc
 run_case 'uninstall without an install record (manual install)' case_no_record
 run_case 'settings and logs are kept unless --purge' case_purge
 run_case 'install and uninstall refuse while the game runs' case_game_running

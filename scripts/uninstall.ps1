@@ -55,7 +55,7 @@ if (Test-Path -LiteralPath $dll) {
 
 # BouncyCastle.Cryptography.dll: the one recorded at install (same SHA-256), or, without any record (a manual
 # install), the exact file MirageNet ships (the pinned SHA-256). A record without an entry for it comes from a version
-# that did not install it, so the file there is someone else's and stays.
+# that did not install it, and an entry marked preExisting means the file was there before MirageNet: both stay.
 $bcName = $script:BouncyCastleFile
 $bcDll = Join-Path $GameDir $bcName
 if (Test-Path -LiteralPath $bcDll) {
@@ -64,7 +64,8 @@ if (Test-Path -LiteralPath $bcDll) {
     $have = Get-Sha256 $bcDll
     if ($manifest) {
         $entry = @($manifest.files) | Where-Object { $_.path -eq $bcName } | Select-Object -First 1
-        if ($entry -and $entry.sha256 -eq $have) { $mine = $true }
+        if ($entry -and $entry.preExisting) { $why = 'it was there before MirageNet was installed' }
+        elseif ($entry -and $entry.sha256 -eq $have) { $mine = $true }
         elseif ($entry) { $why = "it is not the $bcName recorded at install (different SHA-256)" }
         else { $why = 'the install record does not list it' }
     } else {

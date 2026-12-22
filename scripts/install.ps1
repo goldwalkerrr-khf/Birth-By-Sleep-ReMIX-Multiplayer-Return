@@ -92,6 +92,25 @@ $manifestPath = Join-Path $dataDir 'install.json'
 # A config backup recorded by an earlier install stays recorded, so a reinstall doesn't lose track of it.
 $backupName = $null
 $old = Read-InstallManifest $manifestPath
+
+# An existing BouncyCastle.Cryptography.dll that an earlier MirageNet install did not put there belongs to someone
+# else (another mod, or a manual copy). The exact pinned file is kept as it is and recorded as pre-existing, so
+# uninstall leaves it; any other file stops the install before anything is changed.
+$bcTarget = Join-Path $GameDir $script:BouncyCastleFile
+$bcPreExisting = $false
+$bcOldEntry = $null
+if ($old) { $bcOldEntry = @($old.files) | Where-Object { $_.path -eq $script:BouncyCastleFile } | Select-Object -First 1 }
+if (Test-Path -LiteralPath $bcTarget) {
+    $bcThere = Get-Sha256 $bcTarget
+    $bcRecordedPre = [bool]($bcOldEntry -and $bcOldEntry.preExisting)
+    $bcOurs = [bool]($bcOldEntry -and -not $bcRecordedPre -and $bcOldEntry.sha256 -eq $bcThere)
+    if (-not $bcOurs) {
+        if ($bcThere -ne $script:BouncyCastleSha256) {
+            throw "$bcTarget is already there and is not the $($script:BouncyCastleFile) this MirageNet needs (SHA-256 $bcThere, expected $($script:BouncyCastleSha256)). It may belong to another mod. Nothing was changed; move it away (or remove that mod) and install again."
+        }
+        $bcPreExisting = $true
+    }
+}
 if ($old -and (Test-BackupName $old.configBackup) -and (Test-Path -LiteralPath (Join-Path $GameDir $old.configBackup))) { $backupName = $old.configBackup }
 if ((Test-Path -LiteralPath $config) -and -not (Select-String -LiteralPath $config -SimpleMatch 'MirageNet.Loader' -Quiet)) {
     if ($backupName) { Write-Warning "An earlier config backup stays on disk but is no longer recorded: $backupName" }
@@ -108,6 +127,10 @@ if (-not (Test-Path -LiteralPath $dataDir)) {
     if (-not $WhatIf) { New-Item -ItemType Directory $dataDir | Out-Null }
 }
 foreach ($pair in @(@($dll, 'MirageNet.dll'), @($bcSource, $script:BouncyCastleFile), @($configSource, $configName))) {
+    if ($bcPreExisting -and $pair[1] -eq $script:BouncyCastleFile) {
+        Step "keep the existing $($script:BouncyCastleFile) (the pinned file, there before MirageNet; uninstall leaves it)"
+        continue
+    }
     $target = Join-Path $GameDir $pair[1]
     $verb = 'add'
     if (Test-Path -LiteralPath $target) { $verb = 'replace' }
@@ -132,6 +155,8 @@ if ($exeBuild) {
         supported = $exeBuild.Supported
     }
 }
+$bcEntry = [ordered]@{ path = $script:BouncyCastleFile; sha256 = (Get-Sha256 $bcTarget) }
+if ($bcPreExisting) { $bcEntry.preExisting = $true }
 $installedFrom = 'release package'
 if ($fromSources) { $installedFrom = 'sources' }
 $manifest = [ordered]@{
@@ -143,7 +168,7 @@ $manifest = [ordered]@{
     gameExe = $exeInfo
     files = @(
         [ordered]@{ path = 'MirageNet.dll'; sha256 = (Get-Sha256 (Join-Path $GameDir 'MirageNet.dll')) },
-        [ordered]@{ path = $script:BouncyCastleFile; sha256 = (Get-Sha256 (Join-Path $GameDir $script:BouncyCastleFile)) },
+        $bcEntry,
         [ordered]@{ path = $configName; sha256 = (Get-Sha256 $config) }
     )
     configBackup = $backupName
