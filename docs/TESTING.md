@@ -257,7 +257,8 @@ synthetic PE files it writes to a temporary folder: the supported build, a diffe
 non-PE file, a truncated file, a PE without a CLR header and a 32-bit one; `--deep` with every code check matching,
 one byte changed, and the code missing from the file; JSON output, exit codes, no full path without `--show-path`,
 and nothing written. It also checks that the constants are parsed from `src/Game/Addresses.cs` correctly, and that the
-installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. CI doesn't run it yet.
+installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. CI runs it on ubuntu-latest
+(`build.yml`).
 
 ## The ISO reader test (no game needed)
 
