@@ -212,9 +212,18 @@ internal static class MatchChecksTests
         }
     }
 
-    private static bool Banner(IDictionary<byte, long> shown, byte slot, long now)
+    private static object Kind(string name)
     {
-        return (bool)Call(typeof(MatchRules), "BannerAllowed", shown, slot, now);
+        Type t = typeof(MatchRules).GetNestedType("BannerKind", BindingFlags.Public | BindingFlags.NonPublic);
+        Check(t != null, "MatchRules.BannerKind is missing");
+        return Enum.Parse(t, name);
+    }
+
+    /// <summary>A paced banner about <paramref name="slot"/>; <paramref name="works"/> is whether the game shows it.</summary>
+    private static bool Banner(IDictionary<int, long> shown, byte slot, string kind, long now, bool works, List<string> seen)
+    {
+        Func<bool> show = () => { if (works) seen.Add(slot + " " + kind + " " + now); return works; };
+        return (bool)Call(typeof(MatchRules), "ShowPaced", shown, slot, Kind(kind), now, show);
     }
 
     private static bool RecruitTaken(IDictionary<byte, long> ended, byte slot, long now)
@@ -225,12 +234,47 @@ internal static class MatchChecksTests
     public static void BannersAndRecruitsArePaced()
     {
         // a scripted clock in milliseconds
-        IDictionary<byte, long> shown = new Dictionary<byte, long>();
+        IDictionary<int, long> shown = new Dictionary<int, long>();
+        var seen = new List<string>();
         int banners = 0;
-        for (long now = 0; now < 30000; now += 100) // a Ready flip every 100 ms for 30 s
-            if (Banner(shown, 2, now)) banners++;
-        Check(banners >= 6 && banners <= 11, banners + " banners for one sender in 30 s (one every 3 s at most)");
-        Check(Banner(shown, 3, 29950), "another sender has its own pace");
+        for (long now = 0; now < 30000; now += 100) // stepping in every 100 ms for 30 s
+            if (Banner(shown, 2, "InCircle", now, true, seen)) banners++;
+        Check(banners >= 6 && banners <= 11, banners + " banners of one kind for one sender in 30 s (one every 3 s at most)");
+        Check(Banner(shown, 3, "InCircle", 29950, true, seen), "another sender has its own pace");
+
+        // a joiner's Join, Ready and Leave follow each other within milliseconds: each is shown once
+        shown = new Dictionary<int, long>();
+        seen.Clear();
+        Check(Banner(shown, 4, "Joined", 0, true, seen), "joined");
+        Check(Banner(shown, 4, "InCircle", 5, true, seen), "in the circle right after joining");
+        Check(Banner(shown, 4, "OutOfCircle", 20, true, seen), "out of the circle right after");
+        Check(Banner(shown, 4, "Left", 30, true, seen), "left right after");
+        Check(!Banner(shown, 4, "InCircle", 40, true, seen), "a second one of the same kind within 3 s");
+        Check(seen.Count == 4, seen.Count + " banners shown, expected 4");
+
+        // a banner the game could not show does not count towards the pace
+        shown = new Dictionary<int, long>();
+        seen.Clear();
+        Check(!Banner(shown, 5, "Joined", 0, false, seen), "not shown");
+        Check(Banner(shown, 5, "Joined", 16, true, seen), "shown on the next try after a failed one");
+
+        // the recruiting banner: said once per recruitment, but only once it was really shown
+        MethodInfo announce = typeof(MatchRules).GetMethod("Announce", Any);
+        Check(announce != null, "MatchRules.Announce is missing");
+        int calls = 0;
+        bool ok = false;
+        Func<bool> say = () => { calls++; return ok; };
+        var a = new object[] { 2, -1, say };
+        announce.Invoke(null, a);
+        Check((int)a[1] == -1 && calls == 1, "a banner not shown counted as said (announced " + a[1] + ")");
+        ok = true;
+        announce.Invoke(null, a);
+        Check((int)a[1] == 2 && calls == 2, "the banner was not said on the next try");
+        announce.Invoke(null, a);
+        Check(calls == 2, "said again for the same recruitment");
+        a[0] = -1;
+        announce.Invoke(null, a);
+        Check(calls == 2, "said with nobody recruiting");
 
         IDictionary<byte, long> ended = new Dictionary<byte, long>();
         Check(RecruitTaken(ended, 2, 0), "a first recruitment");

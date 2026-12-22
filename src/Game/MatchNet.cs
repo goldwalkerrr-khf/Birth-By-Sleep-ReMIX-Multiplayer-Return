@@ -487,17 +487,21 @@ namespace MirageNet.Game
                     if (pick < 0 || slot < pick) pick = slot;
                 }
             }
-            if (pick == _offered) return;
-            if (_offered >= 0 && _litForOffer && lobby != IntPtr.Zero && Match(lobby) == 0) DarkenCentre(lobby);
-            _litForOffer = false;
-            _offered = pick;
-            if (pick < 0) return;
-            LightCentre(lobby);
-            _litForOffer = true;
-            if (_announced == pick) return; // said once per recruitment, not again after a "No" or a failed join
-            _announced = pick;
-            InfoFrom((byte)pick, NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle or use the terminal to join.");
-            Log.Info("MatchNet: offering session slot " + pick + "'s match at the centre circle");
+            if (pick != _offered)
+            {
+                if (_offered >= 0 && _litForOffer && lobby != IntPtr.Zero && Match(lobby) == 0) DarkenCentre(lobby);
+                _litForOffer = false;
+                _offered = pick;
+                if (pick >= 0)
+                {
+                    LightCentre(lobby);
+                    _litForOffer = true;
+                    Log.Info("MatchNet: offering session slot " + pick + "'s match at the centre circle");
+                }
+            }
+            // said once per recruitment, not again after a "No" or a failed join; tried again until it is shown
+            MatchRules.Announce(pick, ref _announced, () => InfoFrom((byte)pick, MatchRules.BannerKind.Recruiting,
+                NameOf(view, (byte)pick) + " is recruiting for an arena match.\nStep into the centre circle or use the terminal to join."));
         }
 
         private static int _announced = -1;  // recruiter whose match the banner announced
@@ -1227,7 +1231,7 @@ namespace MirageNet.Game
             Members.Add(new MatchRoster.Member { Slot = from });
             Send(from, MatchWire.AcceptMessage(_settings));
             Log.Info("MatchNet: session slot " + from + " joined (" + Members.Count + " joined)");
-            InfoFrom(from, NameOf(NetService.View, from) + " joined your match.");
+            InfoFrom(from, MatchRules.BannerKind.Joined, NameOf(NetService.View, from) + " joined your match.");
         }
 
         private static void OnMemberReady(byte from, bool ready)
@@ -1238,7 +1242,8 @@ namespace MirageNet.Game
             if (m.Ready == ready) return;
             m.Ready = ready;
             Log.Info("MatchNet: session slot " + from + (ready ? " stepped into" : " left") + " the circle");
-            InfoFrom(from, NameOf(NetService.View, from) + (ready ? " is in the circle, ready to start." : " stepped out of the circle."));
+            InfoFrom(from, ready ? MatchRules.BannerKind.InCircle : MatchRules.BannerKind.OutOfCircle,
+                     NameOf(NetService.View, from) + (ready ? " is in the circle, ready to start." : " stepped out of the circle."));
         }
 
         private static void OnMemberLeave(byte from)
@@ -1246,16 +1251,19 @@ namespace MirageNet.Game
             if (_phase != Phase.Recruiting) return;
             if (Members.RemoveAll(x => x.Slot == from) == 0) return;
             Log.Info("MatchNet: session slot " + from + " left the match");
-            InfoFrom(from, NameOf(NetService.View, from) + " left your match.");
+            InfoFrom(from, MatchRules.BannerKind.Left, NameOf(NetService.View, from) + " left your match.");
         }
 
-        private static readonly Dictionary<byte, long> BannerShownMs = new Dictionary<byte, long>();  // session slot: its last banner
+        private static readonly Dictionary<int, long> BannerShownMs = new Dictionary<int, long>();   // player and kind: its last banner
         private static readonly Dictionary<byte, long> RecruitEndedMs = new Dictionary<byte, long>(); // session slot: its last RecruitEnd
 
-        /// <summary>An info banner about another player, at most one per player every <see cref="MatchRules.BannerGapMs"/>.</summary>
-        private static void InfoFrom(byte from, string text)
+        /// <summary>
+        /// An info banner about another player, at most one of each kind per player every
+        /// <see cref="MatchRules.BannerGapMs"/>. True if the game showed it.
+        /// </summary>
+        private static bool InfoFrom(byte from, MatchRules.BannerKind kind, string text)
         {
-            if (MatchRules.BannerAllowed(BannerShownMs, from, Clock.ElapsedMilliseconds)) GameUi.Info(text);
+            return MatchRules.ShowPaced(BannerShownMs, from, kind, Clock.ElapsedMilliseconds, () => GameUi.Info(text));
         }
 
         // ---------------------------------------------------------------- helpers
@@ -1430,8 +1438,11 @@ namespace MirageNet.Game
             return !(inLobby && inCircle && (matchState == 1 || matchState == 2));
         }
 
-        /// <summary>The shortest time between two info banners about the same player.</summary>
+        /// <summary>The shortest time between two info banners of the same kind about the same player.</summary>
         public const long BannerGapMs = 3000;
+
+        /// <summary>What an info banner about another player says.</summary>
+        public enum BannerKind { Recruiting, Joined, InCircle, OutOfCircle, Left }
 
         /// <summary>How long a joiner waits without any message from its recruiter (which repeats every 3 s).</summary>
         public const long RecruiterQuietMs = 10000;
@@ -1446,15 +1457,28 @@ namespace MirageNet.Game
         public const long RecruitHoldMs = 2000;
 
         /// <summary>
-        /// Whether a banner about <paramref name="slot"/> may show at <paramref name="nowMs"/>: none shown for it in the
-        /// last <see cref="BannerGapMs"/>. Records the time in <paramref name="shownMs"/> when it may.
+        /// Shows a banner of <paramref name="kind"/> about <paramref name="slot"/> through <paramref name="show"/> unless
+        /// one of the same kind about them was shown in the last <see cref="BannerGapMs"/>. Only a banner the game
+        /// showed (<paramref name="show"/> returned true) is recorded in <paramref name="shownMs"/>. True if shown.
         /// </summary>
-        public static bool BannerAllowed(IDictionary<byte, long> shownMs, byte slot, long nowMs)
+        public static bool ShowPaced(IDictionary<int, long> shownMs, byte slot, BannerKind kind, long nowMs, Func<bool> show)
         {
+            int key = slot * 8 + (int)kind;
             long last;
-            if (shownMs.TryGetValue(slot, out last) && nowMs - last < BannerGapMs) return false;
-            shownMs[slot] = nowMs;
+            if (shownMs.TryGetValue(key, out last) && nowMs - last < BannerGapMs) return false;
+            if (!show()) return false;
+            shownMs[key] = nowMs;
             return true;
+        }
+
+        /// <summary>
+        /// The recruiting banner for <paramref name="pick"/> (-1 nobody), once per recruitment: <paramref name="say"/>
+        /// is called until it shows the banner, and only then is <paramref name="announced"/> set.
+        /// </summary>
+        public static void Announce(int pick, ref int announced, Func<bool> say)
+        {
+            if (pick < 0 || announced == pick) return;
+            if (say()) announced = pick;
         }
 
         /// <summary>
