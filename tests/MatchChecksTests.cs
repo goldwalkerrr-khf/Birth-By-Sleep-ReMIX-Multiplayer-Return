@@ -128,11 +128,25 @@ internal static class MatchChecksTests
         return n;
     }
 
+    private static int QueuedFrom(byte slot)
+    {
+        int n = 0;
+        foreach (KeyValuePair<byte, byte[]> e in Inbox()) if (e.Key == slot) n++;
+        return n;
+    }
+
+    /// <summary>Empties the queue the way the game thread does (TakeQueued), or directly on code without it.</summary>
     private static void Drain()
     {
+        MethodInfo own = typeof(MatchNet).GetMethod("TakeQueued", Any);
+        var args = new object[1];
+        if (own != null)
+        {
+            while ((bool)own.Invoke(null, args)) { }
+            return;
+        }
         object q = Inbox();
         MethodInfo take = q.GetType().GetMethod("TryDequeue");
-        var args = new object[1];
         while ((bool)take.Invoke(q, args)) { }
     }
 
@@ -154,8 +168,43 @@ internal static class MatchChecksTests
             MatchNet.OnEvent(1, huge);
             Check(Queued() == 1, "longer messages are not queued (" + Queued() + " queued)");
             for (int i = 0; i < 200; i++) MatchNet.OnEvent(1, MatchWire.ReadyMessage(i % 2 == 0));
-            int n = Queued();
-            Check(n == 64, n + " messages queued, expected the cap of 64");
+            int n = QueuedFrom(1);
+            Check(n == 16, n + " messages queued from one player, expected the cap of 16");
+        }
+        finally
+        {
+            Drain();
+        }
+    }
+
+    public static void MatchMessageQueueKeepsRoomForEachPlayer()
+    {
+        Drain();
+        try
+        {
+            // messages that start like match messages but are not ones (wrong length, unknown kind, bad member list)
+            byte[][] unreadable =
+            {
+                new byte[] { MatchWire.Tag, MatchWire.Recruit, 1, 1, 1 },
+                new byte[] { MatchWire.Tag, 99 },
+                new byte[] { MatchWire.Tag, MatchWire.Ready, 7 },
+                new byte[] { MatchWire.Tag, MatchWire.Start, 1, 1, 1, 0, 3, 7, 0, 0, 2, 0, 0, 0, 0 },
+            };
+            for (int i = 0; i < 200; i++) MatchNet.OnEvent(1, unreadable[i % unreadable.Length]);
+            Check(Queued() == 0, Queued() + " unreadable messages were queued");
+            byte[] start = MatchWire.StartMessage(Settings, new byte[] { 2, 0 }, new byte[] { 0, 1 });
+            MatchNet.OnEvent(2, start);
+            Check(QueuedFrom(2) == 1, "a valid Start after 200 unreadable messages from another player was not queued");
+
+            for (int i = 0; i < 200; i++) MatchNet.OnEvent(1, MatchWire.ReadyMessage(i % 2 == 0));
+            MatchNet.OnEvent(2, MatchWire.Simple(MatchWire.Cancel));
+            Check(QueuedFrom(2) == 2, "a Cancel after 200 messages from another player was not queued");
+            MatchNet.OnEvent((byte)MatchWire.MaxSessionSlots, MatchWire.Simple(MatchWire.Cancel));
+            Check(QueuedFrom((byte)MatchWire.MaxSessionSlots) == 0, "a message from outside the session slots was queued");
+
+            Drain();
+            MatchNet.OnEvent(1, MatchWire.Simple(MatchWire.Leave));
+            Check(QueuedFrom(1) == 1, "a player's room in the queue is not given back once its messages are read");
         }
         finally
         {

@@ -353,17 +353,34 @@ namespace MirageNet.Game
 
         // =============================================================== network thread
 
-        /// <summary>Match messages waiting for the game thread; newer ones beyond this are dropped.</summary>
-        internal const int MaxQueued = 64;
+        /// <summary>Match messages from one player waiting for the game thread; newer ones beyond this are dropped.</summary>
+        internal const int MaxQueuedPerPlayer = 16;
+
+        private static readonly int[] QueuedBySlot = new int[MatchWire.MaxSessionSlots];
 
         /// <summary>
-        /// Session event (network thread). Only match messages are queued, none longer than the longest one
-        /// (<see cref="MatchWire.MaxMessageBytes"/>), and at most <see cref="MaxQueued"/> at a time.
+        /// Session event (network thread). Only readable match messages (<see cref="MatchWire.TryRead"/>) from session
+        /// slots are queued, at most <see cref="MaxQueuedPerPlayer"/> per player at a time, so each player keeps room.
         /// </summary>
         public static void OnEvent(byte fromSlot, byte[] payload)
         {
-            if (!MatchWire.IsMatch(payload) || payload.Length > MatchWire.MaxMessageBytes || Inbox.Count >= MaxQueued) return;
+            MatchWire.Message m;
+            if (fromSlot >= MatchWire.MaxSessionSlots || payload == null || payload.Length > MatchWire.MaxMessageBytes ||
+                !MatchWire.TryRead(payload, out m)) return;
+            if (System.Threading.Interlocked.Increment(ref QueuedBySlot[fromSlot]) > MaxQueuedPerPlayer)
+            {
+                System.Threading.Interlocked.Decrement(ref QueuedBySlot[fromSlot]);
+                return;
+            }
             Inbox.Enqueue(new KeyValuePair<byte, byte[]>(fromSlot, payload));
+        }
+
+        /// <summary>The next queued match message (game thread), giving its sender's place in the queue back.</summary>
+        private static bool TakeQueued(out KeyValuePair<byte, byte[]> e)
+        {
+            if (!Inbox.TryDequeue(out e)) return false;
+            System.Threading.Interlocked.Decrement(ref QueuedBySlot[e.Key]);
+            return true;
         }
 
         // =============================================================== UI thread
@@ -1117,7 +1134,7 @@ namespace MirageNet.Game
         private static void ProcessInbox(NetView view, IntPtr lobby)
         {
             KeyValuePair<byte, byte[]> e;
-            while (Inbox.TryDequeue(out e))
+            while (TakeQueued(out e))
             {
                 MatchWire.Message m;
                 if (!MatchWire.TryRead(e.Value, out m))

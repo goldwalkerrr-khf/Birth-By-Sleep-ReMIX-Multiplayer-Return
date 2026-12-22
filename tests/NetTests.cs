@@ -116,7 +116,8 @@ internal static class NetTests
         Add("Lobby: another character waits for its model", MatchTests.OtherCharactersWaitForTheirModel);
         Add("Arena match settings are checked against the values a recruiter can send", MatchChecksTests.SettingsAreThoseARecruiterSends);
         Add("Arena match buffers: enemy counts and the host block's phase are in range", MatchChecksTests.MatchBuffersHaveValidEnemyCountsAndHostBlock);
-        Add("Arena match messages: longer than a Start is dropped, and the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
+        Add("Arena match messages: longer than a Start is dropped, and each player's share of the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
+        Add("Arena match messages: only readable ones are queued, and each player keeps room in the queue", MatchChecksTests.MatchMessageQueueKeepsRoomForEachPlayer);
         Add("Arena match banners: one per player every few seconds; a new recruitment waits 2 s after one ended", MatchChecksTests.BannersAndRecruitsArePaced);
         Add("In-game windows: no format characters reach the game", MatchChecksTests.GameWindowTextHasNoFormatCharacters);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
