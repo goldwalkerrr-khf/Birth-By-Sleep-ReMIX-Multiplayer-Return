@@ -172,7 +172,7 @@ must update.
 - Arena match settings are checked against the values a recruiter can send (an arena match for 2 or 3 players)
   before they reach game memory; a joiner starts only with the settings it was accepted with.
 - Arena match buffers are taken only with 0 to 12 enemy records, and the host's buffer only with an arena phase of
-  0 to 5, before they reach game memory.
+  0 to 7 (7: the arena stopped with a message), before they reach game memory.
 - Only readable arena match messages from session slots are queued, none longer than the longest one (17 bytes),
   and at most 16 per player at a time, so each player keeps room in the queue.
 - A guest passes session events and state on only once it has joined, and only from session slots.
