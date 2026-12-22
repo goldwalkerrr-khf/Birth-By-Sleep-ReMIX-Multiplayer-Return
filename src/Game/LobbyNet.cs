@@ -511,7 +511,7 @@ namespace MirageNet.Game
 
         /// <summary>
         /// Writes the latest remote buffers into their net slots. In a <paramref name="match"/> channel A carries the
-        /// arena's payloads (<see cref="PlayerSync.AcceptMatchBuffer"/>) and every A packet counts as received for the
+        /// arena's payloads (<see cref="PlayerSync.AcceptMatchBuffer(byte[], bool)"/>) and every A packet counts as received for the
         /// arena's per-player clocks, as on PSP; in the lobby a packet counts when the sender's sequence moved.
         /// </summary>
         private static void ApplyRemoteSlots(bool match)
@@ -599,7 +599,7 @@ namespace MirageNet.Game
             }
         }
 
-        /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer"/> takes it, else null (logged once per slot).</summary>
+        /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer(byte[], bool)"/> takes it, else null (logged once per slot).</summary>
         private static byte[] AcceptMatch(int net, byte[] buffer, bool fromHost)
         {
             if (buffer == null || PlayerSync.AcceptMatchBuffer(buffer, fromHost)) return buffer;

@@ -102,10 +102,10 @@ internal static class MatchChecksTests
                 Check(!PlayerSync.AcceptMatchBuffer(b), "payload " + payload + " with " + n + " enemy records is dropped");
             }
             // the host's buffer also refreshes the host block in A[0]: its phase must be one the arena has
-            for (byte phase = 0; phase <= 5; phase++)
+            for (byte phase = 0; phase <= 7; phase++)
                 Check((bool)Call(typeof(PlayerSync), "AcceptMatchBuffer", With(MatchBuffer(payload), 0x44, phase), true),
                       "host buffer with phase " + phase + " is taken");
-            foreach (byte phase in new byte[] { 6, 0x7F, 0xFF })
+            foreach (byte phase in new byte[] { 8, 0x7F, 0xFF })
             {
                 byte[] b = With(MatchBuffer(payload), 0x44, phase);
                 Check(!(bool)Call(typeof(PlayerSync), "AcceptMatchBuffer", b, true), "host buffer with phase " + phase + " is dropped");

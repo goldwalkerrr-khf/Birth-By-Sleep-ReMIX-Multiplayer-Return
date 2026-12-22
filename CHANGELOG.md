@@ -70,6 +70,15 @@ must update.
   (phase, timer, settings), and channel A starts empty when the match mode begins. Without it the setup step would
   stall and the players would not appear to each other.
 - The other player's name in a match no longer falls back to a placeholder (the buffer's name flag is set).
+- Two-player matches could not load into the arena: both games showed the arena's sky, but no player, HUD or
+  match ever appeared. The PC port builds the arena room's match object only when the network is off (it kept only
+  the solo arena), and in a match only that object spawns the players. MirageNet restores the PSP's rule: with the
+  network on, the match object is built too.
+- No prizes (HP orbs, munny, command prizes) would have dropped in a network match: online the game queues them for
+  a network sync the PC port broke (MirageNet skips it). Each player's game now creates its own prizes, as in single
+  player.
+- A host's packets were refused once its arena stopped with a message (phase 7), so the partner only noticed after a
+  timeout; phase 7 is now accepted.
 - Both players ended up in separate arena matches: when the game loaded the arena map, its match object was briefly
   gone (the arena room builds a new one) and MirageNet took that for the end of the match. It stopped the connection
   on both sides, and each game ran a match of its own. The match now runs through the map change and ends when the

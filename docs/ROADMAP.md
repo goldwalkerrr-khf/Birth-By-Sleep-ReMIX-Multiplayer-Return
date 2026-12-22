@@ -74,7 +74,9 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * 🧪 Milestone 2b — the match itself (built 2026-12-22, not yet run): the match runs through the map change; the
   recruiter hosts it (the PSP's host flag and `IsNowGameMaster`), so the game's own enemy sync, still in the PC game,
   shares the host's enemies; the arena's own preload loads every player's character, and the lobby loads another
-  player's character on demand. Next, from what the test shows: the other player spawning and moving in the arena,
+  player's character on demand. Fourth test: both games loaded the arena room but nothing spawned, because the PC
+  builds the arena room's match object only with the network off; MirageNet restores the PSP's rule (RE-NOTES §12),
+  and prizes are created locally. Next, from what the test shows: the other player spawning and moving in the arena,
   damage, rounds and results.
 
 ## Phase 3b: co-op Arena details

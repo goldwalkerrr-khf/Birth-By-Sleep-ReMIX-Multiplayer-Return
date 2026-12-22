@@ -411,6 +411,27 @@ How the PSP took players from the online lobby into one arena match, what the PC
   IsGameMaster for the recruiter), so every player ran their own enemies. MirageNet sets the host flag for player 0
   at the match-mode entry and patches `IsNowGameMaster` (`0x1402CB004`) to answer the host flag during a network
   match and 1 otherwise.
+* *(runtime, 2026-12-22, fourth test)* With the network kept on through the map change, both games loaded the
+  arena room (its sky was drawn, the pause menu worked) but no match object and no player ever appeared; Mirage Link
+  showed "no player object" for 47 s on both sides.
+* **The arena room's match object, PC vs PSP.** The player manager's constructor (`sub_14026A260`) builds it in world
+  15 outside the lobby: mode 8, `sub_140350E60`, `sub_140354D90` (mode 7 and `CNetGameVSMode` for type 0). The PC
+  does that only when the library's "network on" flag is clear (`0x14026A40B`: `sub_1401AD710` = flags & 0x80, then
+  `jne` past it) and the match-load flag `0x20000000` is set; the PSP (`0x08987C40`, `0x088C601C`) built it when the
+  network was on, or else when that flag was set. The HD port kept only the solo arena. In match mode the scene
+  set-up's player spawn (`sub_14026AD90`) returns at once (it needs the match-load flag clear); the match object's
+  phase 3 (`sub_140352660`) clears that flag, spawns the local player in the waiting pose (state 0x1C), creates each
+  remote player and starts phase 4 once everyone present is in the waiting pose (`A[i]+0xC4`). So without the match
+  object nobody spawns. MirageNet points the `jne` at the match branch (`0x14026A412`), which restores the PSP's
+  condition; with the network off the solo check that follows is unchanged.
+* **Prizes online.** With the network on, `sub_1401CF250` and `sub_1401D0290` don't create an enemy's prize (HP orbs,
+  munny, command prizes) but queue a `CMD_PRIZE_CREATE_ENTRY` for the prize manager's network sync, the only code
+  that empties that queue. With the sync skipped (the crash trap above) no prize would appear online and the queue
+  would grow, so MirageNet makes both create the prize locally (`0x1401CF27F`, `0x1401D02BD`): each player gets
+  their own, as in single player.
+* **Arena phases:** `+0x80` is 1 (handshake), 2 (set-up and sync), 3 (arena room: spawn), 4 (rounds), 5 (results), 7
+  (stopped with a message, `sub_1403540F0`, e.g. `0x1C008001` communication error); the dispatcher has an empty case
+  6 that nothing sets. The host writes its phase into the host block (`+0x44`).
 * **Other match payloads:** channel A's `+0x01` is 4/5 for the arena, 1/2 for the race (`0x14035FBE5…`), 6 for the
   Command Board (`0x140396F90`) and 7 for versus (`0x140359337`). In an arena match MirageNet now takes only 4 and 5,
   so a member who left (an empty buffer) stops being stamped and their arena notices it as on PSP.
@@ -422,7 +443,8 @@ At the library's match-mode entry it clears channel A and the stamps, and every 
 in a joiner's A[0]. Mirage Link's *Join* calls `sub_14034DD90`;
 on acceptance MirageNet does what state 3 did. At the start both sides set the lobby's online bit, the network-game
 flag and library 0x18; at 0x13 they write the numbers and count and request mode 3 (0x1B), so the game's launcher
-runs, and the recruiter takes the host flag (`IsNowGameMaster` answers it). Channel A then keeps flowing (every
+runs, and the recruiter takes the host flag (`IsNowGameMaster` answers it). The arena room builds its match object
+with the network on (the PSP's rule, restored), and prizes are created locally. Channel A then keeps flowing (every
 arena packet stamps the slot's clock) through the map change until a lobby is back, the members sit in net slots 1–2,
 the player setup is completed for players the arena creates, and the prize sync is skipped. A joiner's circle entry
 does not keep the input lock. At the end the numbers, host flag and my match number are reset and A[0] is emptied.

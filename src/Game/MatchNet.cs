@@ -60,6 +60,8 @@ namespace MirageNet.Game
         private const int ArenaGoneTimeoutMs = 90000;  // no arena object and no lobby for this long: the match is over
         private const int LeftWorldMs = 15000;         // outside world 15 this long without an arena (quit to the title...)
         private const int SameLobbyMs = 10000;         // the start's own lobby without an arena this long: the start failed
+        private const int StallReportMs = 10000;       // no arena this long after a map change: log the game's state once
+        private static bool _stallLogged;
         private const int StuckLockMs = 2000;
 
         // ---- the arena object across the match (it is rebuilt in the arena room, see ArenaGone)
@@ -164,6 +166,22 @@ namespace MirageNet.Game
             // first match frame would crash. Skip it: each player keeps their own prizes. In single player the flag
             // is never set, so nothing changes there.
             CodePatch.Replace("prize network sync (arena matches)", 0x1D0819, Hex("E8 A2 CE FD FF"), Hex("31 C0 90 90 90"));
+            // With the network on, a prize an enemy drops (sub_1401CF250, sub_1401D0290) is not created but queued for
+            // that sync, which alone empties the queue: online no HP orb, munny or command prize would ever appear, and
+            // the queue would only grow. Create prizes locally there too, as in single player (each player their own).
+            CodePatch.Replace("prize creation (arena matches, 1 of 2)", 0x1CF27F, Hex("E8 3C E4 FD FF"), Hex("31 C0 90 90 90"));
+            CodePatch.Replace("prize creation (arena matches, 2 of 2)", 0x1D02BD, Hex("E8 FE D3 FD FF"), Hex("31 C0 90 90 90"));
+
+            // The arena room's player manager (sub_14026A260) builds the match object (mode 8, sub_140350E60 and the
+            // in-arena setup sub_140354D90, which has a full online branch) only when the library's "network on" flag
+            // is CLEAR (0x14026A40B: sub_1401AD710, then "jne skip"); the PC port kept only the solo arena. The PSP
+            // (0x08987C40) built it when the network was on, or else when a solo match was pending. With the flag on
+            // through a network match the arena room never got its match object, and in match mode nobody spawns the
+            // players but that object's phase 3 (sub_14026AD90 returns early): the 2026-12-22 13:13 test loaded the
+            // arena's sky and nothing else. Send "network on" to the match branch, as the PSP did; with the network off
+            // the solo check that follows is unchanged.
+            Verify(0x26A40B, "E8 00 33 F4 FF 85 C0 0F 85 D1 00 00 00 F7 05 26 4A D3 10 00 00 00 20 0F 84 C1 00 00 00");
+            CodePatch.Replace("arena room: build the network match object (PSP)", 0x26A412, Hex("0F 85 D1 00 00 00"), Hex("0F 85 10 00 00 00"));
 
             // The centre circle's reaction (player reaction dispatch, 0x140251E0F) calls sub_14034F8F0, which refuses
             // anyone not in a match. Route it through CircleReaction: unchanged in a match, and an offer to join when
@@ -933,6 +951,18 @@ namespace MirageNet.Game
                     *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0;
                 }
                 _arenaSeen = IntPtr.Zero;
+                _stallLogged = false;
+            }
+            if (!_stallLogged && lobby == IntPtr.Zero && now - _arenaGoneSinceMs > StallReportMs)
+            {
+                // A map change takes a second or two. Say what the game decides the arena room's set-up from, once.
+                _stallLogged = true;
+                byte* manager = NetPlayers.Manager;
+                Log.Warn(string.Format("MatchNet: still no arena object {0} s after the map change: world {1} room {2}, player manager {3}, " +
+                    "manager flags 0x{4:X8} (match load 0x20000000), network-game flag {5}, local player {6}, input mask 0x{7:X} -> {8}",
+                    StallReportMs / 1000, g.World, g.Room, manager == null ? "none" : "mode " + *(int*)(manager + 0x154),
+                    NetPlayers.ManagerFlags, *(int*)Native.Rva(NetPlayers.RvaNetGameFlag), NetPlayers.ManagerLocalPlayer != IntPtr.Zero ? "yes" : "no",
+                    GameUi.InputMask, NetLib.Describe()));
             }
             var limits = new MatchRules.GapLimits { ArenaWorld = WorldMirageArena, SameLobbyMs = SameLobbyMs, LeftWorldMs = LeftWorldMs, TimeoutMs = ArenaGoneTimeoutMs };
             switch (MatchRules.Gap(lobby != IntPtr.Zero, lobby == _startLobby, _reachedArenaRoom, g.World, now - _arenaGoneSinceMs, limits))

@@ -125,8 +125,12 @@ namespace MirageNet.Game
         /// <summary>The host block (+0x44..+0x93) that a host's buffer refreshes in A[0]: its phase is at +0x44.</summary>
         public const int HostPhase = 0x44;
 
-        /// <summary>The arena's phases: 1 handshake, 2 setup and sync, 3..5 in the arena room (docs/RE-NOTES.md §12).</summary>
-        public const int MaxHostPhase = 5;
+        /// <summary>
+        /// The arena's phases (+0x80, written into the host block): 1 handshake, 2 setup and sync, 3..5 in the arena room,
+        /// 7 stopped with a message (sub_1403540F0, e.g. a communication error); 6 has a case in the dispatcher but nothing
+        /// sets it (docs/RE-NOTES.md §12). A host that stops sends 7, so its partners see why.
+        /// </summary>
+        public const int MaxHostPhase = 7;
 
         /// <summary>
         /// Channel A buffers of a network match carry the arena's own payload kind at +0x01 (written by
