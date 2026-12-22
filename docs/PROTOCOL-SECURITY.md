@@ -183,6 +183,11 @@ HKDF outputs take their place, and each side proves it holds K for this exact tr
      is counted (there is no lockout without a password).
    - Right, but the connection cap is reached: REFUSE "the host is full".
    - Right: the connection is up on the host, which sends ACCEPT with M2 and keeps its bytes for repeats of PROOF.
+
+   On every refusal at this step the host forgets the attempt but keeps the refusal (section 8: the recent-refusals
+   table). A repeated PROOF of that attempt (same address, port, nonce and connection id), which the guest sends when
+   the REFUSE was lost, gets the same REFUSE again, within the refusal budget of section 8; it is not checked and
+   counts toward nothing. So the guest still shows the reason within a few resends instead of timing out.
 5. The guest compares M2 in constant time. Wrong: it closes with "the host could not prove the session password".
    Right: the connection is up.
 
@@ -284,6 +289,11 @@ control.
 - **Lockout table:** only a wrong (or, with a password, malformed) proof adds an entry; a lookup never does. It holds
   at most 4096 addresses (the least recently failed one makes room) and is swept for quiet entries every 10 s, not on
   every insert.
+- **Recent-refusals table** (`RecentRefusals`): only a refusal at PROOF (section 4, step 4) adds an entry: address,
+  port, nonce, connection id and reason. That handshake started after a valid cookie, so the address is proven; a
+  lookup never adds one. It holds at most 64 entries (the oldest makes room), each answered for 5 s; with new
+  handshakes at 8 a second after a burst of 8, at most 48 refusals fall within 5 s. A repeat is answered only if all
+  four fields match, and takes a token from the refusal budget below.
 - **Cost per handshake:** a password handshake costs the host three 256-bit exponentiations in the 2048-bit group
   (B at HELLO; v^u and S at PROOF): about 12-13 ms on Mono (section 3). A no-password one costs two X25519
   operations, under 0.1 ms.
@@ -316,11 +326,14 @@ control.
 - **Amplification:** a HELLO shorter than 320 bytes gets no answer, the COOKIE (44 bytes) and the CHALLENGE (305
   bytes) are smaller than the HELLO they answer, and a CHALLENGE goes only to a sender that returned a valid cookie.
   Two replies are larger than their request: the version-1 refusal to older builds (12 bytes in, about 100 out) and
-  LAN discovery replies (a 13-byte query, about 100-200 bytes out). While hosting, each has its own budget: a burst of
+  LAN discovery replies (a 13-byte query, about 100-200 bytes out). A REFUSE sent again for a repeated PROOF (at most
+  75 bytes) is smaller than that PROOF (80 bytes without a password, 304 with one), goes only to the address and port
+  of a refused attempt, and shares the refusal budget. While hosting, each has its own budget: a burst of
   40, then 20 a second for all sources, and per source address a burst of 4, then 2 a second for refusals, and a
   burst of 8, then 4 a second for discovery replies (a LAN scan sends 4 queries, so two scans in a row get every
   answer, and a source's share refills faster than a slow spoofer of its address drains it). Only a valid request
-  takes a token: a datagram that is exactly a version-1 CONNECT (section 7) for a refusal, and a well-formed query for
+  takes a token: a datagram that is exactly a version-1 CONNECT (section 7), or a PROOF that repeats a recently refused
+  attempt, for a refusal, and a well-formed query for
   a discovery reply (the token is taken when the reply is sent, after `NetService` has parsed the query). Junk takes
   nothing, so it can't use up either budget, and one source can't use up the shared one. A spoofer can still make the
   host send at most 20 replies of each kind a second (a few KB/s) to victims, and to any one address at most 2
@@ -456,7 +469,9 @@ In `tests/` (`MirageNet.Tests.exe`; see [TESTING.md](TESTING.md)):
 - fuzzing of the challenge, proof and record decoders (`FuzzTests.cs`);
 - over real sockets (`NetTests.cs`, "UDP security" tests): no payload, name, build id or password (UTF-8 and
   UTF-16) appears in any datagram, and every connection datagram is version 2; a wrong password is refused in under
-  2.5 s without reaching the session; changed and replayed records are dropped by the record layer and the
+  2.5 s without reaching the session, and within 1 s of a lost REFUSE (wrong password or lockout, scripted clock;
+  `LostRefuseTests.cs`, which also checks that repeats stay within the refusal budget and the bounds of the
+  recent-refusals table); changed and replayed records are dropped by the record layer and the
   connection stays up; an old build's CONNECT gets the version-1 different-build refusal; a no-password session is
   shown as "not verified"; a guest with a password refuses a host without one; a short HELLO gets no answer, and a
   padded one without a cookie only a smaller COOKIE;

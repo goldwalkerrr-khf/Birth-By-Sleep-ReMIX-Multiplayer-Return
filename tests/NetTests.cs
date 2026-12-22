@@ -83,6 +83,9 @@ internal static class NetTests
         Add("Hardening 3: two back-to-back scans are answered while a 2/s spoofer uses the same address", Hardening3Tests.ScanSurvivesSpoofer);
         Add("Hardening 3: a closed connection's keys are zeroed and its channel refuses to seal", Hardening3Tests.ChannelWipedOnClose);
         Add("Hardening 3: only the 256-bit SRP classes are constructed", Hardening3Tests.OnlyShortExponentSrp);
+        Add("UDP: a lost REFUSE of a wrong password is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseWrongPassword);
+        Add("UDP: a lost REFUSE of a lockout at PROOF is sent again, and the guest shows it within 1 s", LostRefuseTests.LostRefuseLockout);
+        Add("UDP: the recent-refusals table matches the exact attempt, expires and stays bounded", LostRefuseTests.RecentRefusalsBounded);
         Add("UDP: a rejected guest that keeps answering is disconnected and forgotten", SessionRejectDisconnects);
         Add("UDP: repeated wrong passwords from one address lock it out", SessionPasswordLockout);
         Add("UDP: connections beyond the host's cap are refused", UdpConnectionCap);
