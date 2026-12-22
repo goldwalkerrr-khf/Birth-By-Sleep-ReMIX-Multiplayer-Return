@@ -29,9 +29,10 @@ ZIP. Double-clicked, it starts the guided mode (below); with any option it runs 
 3. in a clone, builds MirageNet from the sources first (`scripts\build.ps1`), and stops before touching the game
    folder if the build fails; from a release ZIP it uses the ZIP's files as they are. Either way it checks that
    `BouncyCastle.Cryptography.dll` has the pinned SHA-256 (below) and changes nothing if it doesn't. A
-   `BouncyCastle.Cryptography.dll` already in the game folder that an earlier MirageNet install didn't put there
-   stops the install if it is a different file (another mod's, perhaps; nothing is changed or overwritten), and is
-   kept as it is, and recorded as there before MirageNet, if it is the pinned file;
+   `BouncyCastle.Cryptography.dll` already in a game folder without MirageNet (no `MirageNet.dll` and no install
+   record) stops the install if it is a different file (another mod's, perhaps; nothing is changed or overwritten),
+   and is kept as it is, and recorded as there before MirageNet, if it is the pinned file. Next to an earlier
+   MirageNet install, also one copied by hand, it is MirageNet's own and is replaced;
 4. backs up an existing `...exe.config` that isn't MirageNet's (for example another mod's) to
    `...exe.config.bak-<date>-<time>`;
 5. copies the three files through temporary files, so a failed copy never leaves a half-written file;

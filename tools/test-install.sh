@@ -444,6 +444,42 @@ case_existing_bc() {
     [[ $OUT =~ Kept:\ +BouncyCastle.Cryptography.dll ]]; check 'summary names the kept DLL' $? "$OUT"
 }
 
+case_hand_install_bc() {
+    local rec
+    # A hand install (INSTALL.txt step b: MirageNet.dll and the pinned BouncyCastle DLL copied, no record), then the
+    # install script: the DLL is MirageNet's own, recorded without preExisting, and uninstall removes it.
+    new_game
+    cp -- "$PKG/MirageNet.dll" "$PKG/$BC_NAME" "$G/"
+    run "$INSTALL" --game-dir "$G"
+    check 'install over a hand install succeeds' "$RC" "$OUT"
+    rec=$(manifest_of "$G")
+    [[ ! $rec =~ preExisting ]]; check 'the hand-installed DLL is recorded as MirageNet'"'"'s own' $? "$rec"
+    run "$UNINSTALL" --game-dir "$G"
+    [[ ! -e $G/$BC_NAME && ! -e $G/MirageNet.dll ]]; check 'uninstall removes both DLLs' $? "$OUT"
+    # A hand install of an older release (another pin): the install script replaces its BouncyCastle DLL.
+    new_game
+    cp -- "$PKG/MirageNet.dll" "$G/"
+    printf 'an older release pin' > "$G/$BC_NAME"
+    run "$INSTALL" --game-dir "$G"
+    check 'install over an older hand install succeeds' "$RC" "$OUT"
+    [[ $(sha256_of "$G/$BC_NAME") == "$BC_HASH" ]]; check 'the old pin is replaced by the new one' $?
+    rec=$(manifest_of "$G")
+    [[ ! $rec =~ preExisting ]]; check 'and recorded as MirageNet'"'"'s own' $? "$rec"
+    # An upgrade from a scripted install of an older release (its record has the old pin): replaced as well.
+    new_game
+    run "$INSTALL" --game-dir "$G"
+    printf 'an older release pin' > "$G/$BC_NAME"
+    sed -i "s/$BC_HASH/$(sha256_of "$G/$BC_NAME")/" "$G/MirageNet/install.json"
+    run "$INSTALL" --game-dir "$G"
+    check 'upgrade over an older pin succeeds' "$RC" "$OUT"
+    [[ $(sha256_of "$G/$BC_NAME") == "$BC_HASH" ]]; check 'the upgrade replaces the old pin' $?
+    # Without MirageNet.dll and without a record the rule is unchanged: another mod's file stops the install.
+    new_game
+    printf 'an older release pin' > "$G/$BC_NAME"
+    run "$INSTALL" --game-dir "$G"
+    ((RC != 0)) && [[ $OUT == *'already there'* ]]; check 'a foreign DLL without MirageNet still stops the install' $? "$OUT"
+}
+
 case_package_without_bc() {
     local broken="$WORK/package-no-bc" before
     mkdir -- "$broken"
@@ -710,6 +746,7 @@ run_case 'uninstall keeps a MirageNet.dll that does not match the record' case_c
 run_case 'uninstall keeps a BouncyCastle DLL that does not match the record' case_changed_bc
 run_case 'a release package without the pinned BouncyCastle DLL is refused before any change' case_package_without_bc
 run_case 'an existing BouncyCastle DLL: a different one stops the install; the pinned one is kept and left by uninstall' case_existing_bc
+run_case 'a hand install or an older pin: the BouncyCastle DLL is MirageNet'"'"'s own and is replaced' case_hand_install_bc
 run_case 'uninstall without an install record (manual install)' case_no_record
 run_case 'settings and logs are kept unless --purge' case_purge
 run_case 'install and uninstall refuse while the game runs' case_game_running

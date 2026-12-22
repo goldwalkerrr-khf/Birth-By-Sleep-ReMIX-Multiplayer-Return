@@ -106,15 +106,18 @@ MANIFEST="$DATA_DIR/install.json"
 BACKUP=''
 read_manifest "$MANIFEST"
 
-# An existing BouncyCastle.Cryptography.dll that an earlier MirageNet install did not put there belongs to someone
-# else (another mod, or a manual copy). The exact pinned file is kept as it is and recorded as pre-existing, so
-# uninstall leaves it; any other file stops the install before anything is changed. Same rule as install.ps1.
+# An existing BouncyCastle.Cryptography.dll belongs to someone else (another mod) only when MirageNet was not here
+# before: no MirageNet.dll and no install record, or a record that already marks it pre-existing. Then the exact
+# pinned file is kept as it is and recorded as pre-existing, so uninstall leaves it; any other file stops the install
+# before anything is changed. Otherwise it is MirageNet's own (from an earlier install, also a hand install) and is
+# replaced like MirageNet.dll, so a release with a new pin updates it. Same rule as install.ps1.
 BC_TARGET="$GAME_DIR/$BC_DLL_NAME"
 BC_PRE=0
 if [[ -e $BC_TARGET ]]; then
     bc_there=$(sha256_of "$BC_TARGET")
     bc_ours=0
-    if ((MANIFEST_OK)) && [[ -n $MANIFEST_BC_SHA && $MANIFEST_BC_PRE == 0 && $MANIFEST_BC_SHA == "$bc_there" ]]; then bc_ours=1; fi
+    if ((MANIFEST_OK)) && ((MANIFEST_BC_PRE)); then bc_ours=0
+    elif ((MANIFEST_OK)) || [[ -e $GAME_DIR/MirageNet.dll ]]; then bc_ours=1; fi
     if ((!bc_ours)); then
         [[ $bc_there == "$BOUNCYCASTLE_SHA256" ]] || die "$BC_TARGET is already there and is not the $BC_DLL_NAME this MirageNet needs (SHA-256 $bc_there, expected $BOUNCYCASTLE_SHA256). It may belong to another mod. Nothing was changed; move it away (or remove that mod) and install again."
         BC_PRE=1

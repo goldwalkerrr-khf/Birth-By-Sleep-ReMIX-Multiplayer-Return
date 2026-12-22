@@ -38,9 +38,11 @@ must update.
   builds. The pins are part of the build id.
 - The installers copy `BouncyCastle.Cryptography.dll` after checking its pinned SHA-256, record its hash in
   `install.json`, and the uninstallers remove it only when it matches (without a record: only the pinned file). A
-  different `BouncyCastle.Cryptography.dll` already in the game folder stops the install before any change; the
-  pinned file already there is kept, recorded as there before MirageNet (also across reinstalls), and left by
-  uninstall. The release ZIP carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
+  `BouncyCastle.Cryptography.dll` already in a game folder without MirageNet (no `MirageNet.dll`, no install record)
+  belongs to someone else: a different file stops the install before any change, and the pinned file is kept,
+  recorded as there before MirageNet (also across reinstalls), and left by uninstall. Next to a MirageNet install,
+  also a hand install, it is MirageNet's own and is replaced, so a release with a new pin updates it. The release ZIP
+  carries it with `THIRD-PARTY-NOTICES.txt`; a manual install now copies three files.
 - At start, MirageNet checks that BouncyCastle loaded and is the pinned file; if not, it says so, and LAN and
   direct-IP hosting and joining are refused while Steam play still works.
 - The Mirage Link window's session line shows how a LAN or direct-IP session is protected: "encrypted,
