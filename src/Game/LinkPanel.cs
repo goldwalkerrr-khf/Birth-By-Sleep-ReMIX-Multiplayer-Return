@@ -432,7 +432,12 @@ namespace MirageNet.Game
             List<Item> items = Items(s);
             if (_cursor >= items.Count) _cursor = Math.Max(0, items.Count - 1);
             int room = Math.Max(3, MaxLines - head.Count);
-            if (items.Count > room) head[head.Count - 1] += " (" + (_cursor + 1) + "/" + items.Count + ")";
+            if (items.Count > room)
+            {
+                // the head line is cut first, so a long chat or status line keeps the position visible
+                string position = " (" + (_cursor + 1) + "/" + items.Count + ")";
+                head[head.Count - 1] = Cut(head[head.Count - 1], LineChars - position.Length) + position;
+            }
             int first = Math.Max(0, Math.Min(_cursor - room / 2, items.Count - room));
             int last = Math.Min(items.Count, first + room);
             var lines = new List<string>(head);
@@ -450,9 +455,17 @@ namespace MirageNet.Game
         private static void Line(StringBuilder sb, string text)
         {
             if (sb.Length > 0) sb.Append('\n');
-            // cut on the game text: other players' names can hold characters that grow there (an ellipsis is three dots)
+            sb.Append(Cut(text, LineChars));
+        }
+
+        /// <summary>
+        /// The text as one line of game text of at most <paramref name="chars"/> characters. It is cut on the game
+        /// text: other players' names can hold characters that grow there (an ellipsis is three dots).
+        /// </summary>
+        private static string Cut(string text, int chars)
+        {
             string t = Encoding.ASCII.GetString(GameUi.ToGameText((text ?? "").Replace('\n', ' '), int.MaxValue));
-            sb.Append(t.Length > LineChars ? t.Substring(0, LineChars - 3) + "..." : t);
+            return t.Length > chars ? t.Substring(0, chars - 3) + "..." : t;
         }
     }
 }

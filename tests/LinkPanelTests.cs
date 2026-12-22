@@ -197,6 +197,23 @@ internal static class LinkPanelTests
         Check(InGameLink.AddressToSave("fe80::1", 7777) == null && InGameLink.AddressToSave("", 7777) == null, "an address the page can't show is not saved");
     }
 
+    /// <summary>A long list's position stays visible when the line it is added to is long (chat, status).</summary>
+    public static void ListPositionShowsBehindLongLines()
+    {
+        LinkState s = InSteamSession();
+        s.Status = "Connected via Steam - " + new string('S', 60);
+        s.Recent = new[] { "Terra joined", "Aqua: " + new string('x', 60) };
+        var p = new LinkPanel();
+        string[] lines = p.Render(s).Split('\n');
+        Check(lines[0].EndsWith(" (1/9)") && lines[0].Length <= LinkPanel.LineChars, "main page: " + lines[0]);
+        Select(p, s, "Chat");
+        p.Confirm(s);
+        p.Down(s);
+        lines = p.Render(s).Split('\n');
+        Check(lines[0].StartsWith("Terra joined"), "the older chat line first: " + lines[0]);
+        Check(lines[1].EndsWith("... (2/8)") && lines[1].Length <= LinkPanel.LineChars, "chat page: " + lines[1]);
+    }
+
     public static void AddressAndTyping()
     {
         int[] f;

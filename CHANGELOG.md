@@ -83,6 +83,8 @@ must update.
   keeps the player stopped over the arena's load.
 - A join from the in-game Mirage Link saves its address (`[Network] LastAddress`) only when it is an IPv4 address with
   a port from 1 to 65535, so a LAN reply naming port 0 no longer replaces the last good address.
+- The in-game Mirage Link's list position (such as *(2/8)*) stays visible behind a long chat or status line: the
+  line is cut before the position is added.
 - The other players are visible in the lobby again (only their keyblades showed after the previous change), and in
   matches a remote player's body is kept opaque; the log now records how both players are drawn.
 - Arena matches: the invited player's game crashed two seconds after the host's first Command Style change, while
