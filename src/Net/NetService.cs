@@ -140,6 +140,9 @@ namespace MirageNet.Net
         private static long _scanEndsMs;
         private static uint _scanNonce;
         private static readonly List<LanHostInfo> ScanResults = new List<LanHostInfo>();
+        private static readonly HashSet<IPEndPoint> ScanSeen = new HashSet<IPEndPoint>();
+        /// <summary>Sessions one LAN scan lists at most; further replies are dropped, so the list stays small.</summary>
+        internal const int MaxScanResults = 64;
         private static long _nextSteamInitMs;
         private static long _nextMemberPollMs;
         private static long _nextStateMs;
@@ -393,6 +396,7 @@ namespace MirageNet.Net
             }
             _scanNonce = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0); // matches replies to this scan; not guessable
             ScanResults.Clear();
+            ScanSeen.Clear();
             _scanner.UnconnectedReceived += OnScanReply;
             byte[] query = LanDiscovery.Query(_scanNonce);
             foreach (IPAddress target in BroadcastTargets())
@@ -525,7 +529,8 @@ namespace MirageNet.Net
                     _scanner.Dispose();
                     _scanner = null;
                     LanHosts = new List<LanHostInfo>(ScanResults);
-                    Ui("LAN scan finished: " + ScanResults.Count + " session(s) found.");
+                    Ui("LAN scan finished: " + ScanResults.Count + " session(s) found" +
+                       (ScanResults.Count >= MaxScanResults ? " (the list is full; the first " + MaxScanResults + " are shown)." : "."));
                 }
             }
 
@@ -689,18 +694,19 @@ namespace MirageNet.Net
             _udpHost.SendUnconnected(from, reply, 0, reply.Length);
         }
 
+        /// <summary>
+        /// One reply to the running scan: listed once per endpoint (a set, so each reply costs one lookup), and only
+        /// while the list has room (MaxScanResults); names are filtered only for replies that are kept.
+        /// </summary>
         private static void OnScanReply(IPEndPoint from, byte[] data, int offset, int count)
         {
+            if (ScanResults.Count >= MaxScanResults) return;
             LanHostInfo info = LanDiscovery.ReadReply(from, data, offset, count, _scanNonce);
-            if (info == null) return;
+            if (info == null || !ScanSeen.Add(info.EndPoint)) return;
             // Names other players typed go through the word filter; the build id and the join reason are left alone.
             info.Name = Shown(info.Name);
             info.HostName = Shown(info.HostName);
             info.Mode = Shown(info.Mode);
-            foreach (LanHostInfo existing in ScanResults)
-            {
-                if (existing.EndPoint.Equals(info.EndPoint)) return;
-            }
             ScanResults.Add(info);
         }
 

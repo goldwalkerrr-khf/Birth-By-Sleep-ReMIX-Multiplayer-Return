@@ -79,7 +79,8 @@ the messages MirageNet shows.
   answering".
 * **IPv4 only**, and internet play over direct IP needs the host to forward its UDP port (default 47821). Steam
   hosting needs no forwarding.
-* **LAN scans** reach only the local network segment, and only hosts using the same `LanPort` as you.
+* **LAN scans** reach only the local network segment, and only hosts using the same `LanPort` as you. A scan
+  lists at most 64 sessions (the first that answer).
 * **The public Steam lobby list** shows at most 50 lobbies.
 * **The test copy** (`launch-instance2.cmd`) has no Steam features; connect the two copies over LAN.
 
