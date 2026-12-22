@@ -46,7 +46,10 @@ namespace MirageNet.Core
         /// <summary>How long SaveSoon waits for more changes before writing the file.</summary>
         public static int SaveDelayMs = 1500;
 
-        /// <summary>How many times in a row a failed write is tried again, SaveDelayMs apart, before it waits for the next save.</summary>
+        /// <summary>
+        /// How many times in a row a failed write is tried again, SaveDelayMs apart, before it waits for the next save.
+        /// Each change made with Set starts the count again, so every change gets its own retries.
+        /// </summary>
         internal const int MaxSaveRetries = 3;
 
         private readonly Dictionary<string, string> _values =
@@ -57,7 +60,7 @@ namespace MirageNet.Core
         private readonly string _path;
         private ISaveTimer _saveTimer;
         private int _saveWrites;
-        private int _saveFailures; // failed writes in a row, under _saveSync
+        private int _saveFailures; // failed writes in a row since the last change, under _values
 
         /// <summary>
         /// Makes the timer behind SaveSoon from the save it runs. Null (the default) means a thread-pool timer; tests
@@ -154,6 +157,7 @@ namespace MirageNet.Core
                 if (_values.TryGetValue(key, out old) && old == value) return;
                 _values[key] = value;
                 if (!_dirty.Contains(key)) _dirty.Add(key);
+                _saveFailures = 0; // a new change gets its own retries
             }
         }
 
@@ -174,8 +178,8 @@ namespace MirageNet.Core
         /// <summary>
         /// Writes the changed values into the file as it is on disk now, so edits made to other keys in the meantime
         /// are kept. Does nothing when nothing changed. When the write fails the changes stay pending, and SaveSoon
-        /// tries again, up to MaxSaveRetries times in a row; after that they wait for the next save (the next change,
-        /// or the one at exit).
+        /// tries again, up to MaxSaveRetries times in a row since the last change; after that they wait for the next
+        /// save (the next change, or the one at exit).
         /// </summary>
         public void Save()
         {
@@ -202,11 +206,12 @@ namespace MirageNet.Core
                         WriteFile(_path, updated);
                         Interlocked.Increment(ref _saveWrites);
                     }
-                    _saveFailures = 0;
+                    lock (_values) _saveFailures = 0;
                 }
                 catch (Exception ex)
                 {
                     // Marks the keys changed again, ahead of any changed since and in their order, unless they already are.
+                    bool retry;
                     lock (_values)
                     {
                         int at = 0;
@@ -214,9 +219,9 @@ namespace MirageNet.Core
                         {
                             if (!_dirty.Contains(key)) _dirty.Insert(at++, key);
                         }
+                        _saveFailures++;
+                        retry = _saveFailures <= MaxSaveRetries;
                     }
-                    _saveFailures++;
-                    bool retry = _saveFailures <= MaxSaveRetries;
                     Log.Warn("Could not save settings: " + ex.Message +
                              (retry ? "; trying again shortly" : "; trying again at the next change or at exit"));
                     if (retry) SaveSoon();

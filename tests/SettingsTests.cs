@@ -264,6 +264,56 @@ internal static class SettingsTests
         }
     }
 
+    // After a run of failed writes has used up its retries, a later change gets its own: a change to another key,
+    // and a change to a key whose earlier value is still waiting.
+    public static void NewChangeAfterFailedRetriesIsTriedAgain()
+    {
+        string path = TempFile("failed-again");
+        string blocker = path + ".tmp";
+        int oldDelay = Settings.SaveDelayMs;
+        try
+        {
+            Settings s = Settings.Load(path, Defaults, "1", null);
+            var clock = new FakeClock();
+            s.TimerFactory = clock.Make;
+            Settings.SaveDelayMs = 1000;
+
+            Directory.CreateDirectory(blocker);
+            s.Set("General.PlayerName", "First");
+            s.Save();
+            for (int i = 0; i < Settings.MaxSaveRetries; i++) clock.Advance(1000);
+            Check(!clock.AnyArmed, "the first change was still being tried again after its retries");
+
+            string[] keys = { "General.Character", "General.Character" };
+            string[] values = { "Aqua", "Terra" };
+            for (int c = 0; c < keys.Length; c++)
+            {
+                s.Set(keys[c], values[c]);
+                s.SaveSoon(); // as the Mirage Link window does after each change
+                // The SaveSoon write, then MaxSaveRetries more.
+                for (int i = 0; i <= Settings.MaxSaveRetries; i++)
+                {
+                    Check(clock.AnyArmed, "change " + (c + 1) + ": try " + (i + 1) + " was not scheduled");
+                    clock.Advance(1000);
+                }
+                Check(!clock.AnyArmed, "change " + (c + 1) + ": still trying again after its retries");
+            }
+            Check(s.SaveWrites == 0, "a write went through while it was blocked");
+
+            Directory.Delete(blocker);
+            s.Save(); // as at exit
+            string text = Read(path);
+            Check(s.SaveWrites == 1 && text.Contains("PlayerName=First") && text.Contains("Character=Terra"),
+                  "the save at exit lost a change:\n" + text);
+        }
+        finally
+        {
+            Settings.SaveDelayMs = oldDelay;
+            if (Directory.Exists(blocker)) Directory.Delete(blocker);
+            Remove(path);
+        }
+    }
+
     public static void NewKeysAreMerged()
     {
         string path = TempFile("merge");

@@ -7,9 +7,9 @@ their own lines and start with `;`.
 The Mirage Link window saves your **name** and **character** to the file as you change them, a moment after the
 change and away from the game thread. Only the changed lines are rewritten; your comments, other keys and their order
 stay as they are. If the file can't be written at that moment (another program has it open, for example), the change
-is kept and MirageNet tries again a moment later, up to three times, and once more when the game exits; the log says
-`Could not save settings` each time. A test copy started with `launch-instance2.cmd` shares the file and never saves
-to it.
+is kept and MirageNet tries again a moment later, up to three times after each change, and once more when the game
+exits; the log says `Could not save settings` each time. A test copy started with `launch-instance2.cmd` shares the
+file and never saves to it.
 
 When a new MirageNet version adds settings, they are added to your file with their comments, at the end of their
 section, and nothing you set is changed. When a version changes a default, a setting still at the old default (one you
