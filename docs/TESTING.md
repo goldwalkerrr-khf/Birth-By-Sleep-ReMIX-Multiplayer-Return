@@ -259,6 +259,17 @@ one byte changed, and the code missing from the file; JSON output, exit codes, n
 and nothing written. It also checks that the constants are parsed from `src/Game/Addresses.cs` correctly, and that the
 installer constants in `scripts/common.ps1` and `scripts/common.sh` equal them. CI doesn't run it yet.
 
+## The ISO reader test (no game needed)
+
+```
+python tools/re/psp/test_iso9660.py
+```
+
+Tests `tools/re/psp/iso9660.py` with Python 3's standard library only, on tiny ISO9660 images it writes to a temporary
+folder: listing and extracting a normal image, and extracting only the named files; record names that are empty, `.`
+or `..`, or hold `/`, `\` or `:`, are refused with an error and nothing is written outside the output folder; a
+directory record pointing back at a directory being read is refused as a loop. CI doesn't run it.
+
 ## CI
 
 `.github/workflows/build.yml` runs on every push and pull request. On windows-latest: `tools/check-repo.ps1` (no game

@@ -1,6 +1,19 @@
-"""Minimal ISO9660 reader: list files / extract one or all (PSP UMD images)."""
+"""Minimal ISO9660 reader: list files / extract one or all (PSP UMD images).
+
+Record names are checked before use: a name that is empty, '.' or '..', or holds '/', '\\' or ':', is refused, and so
+is a directory that points back at one already being read. Every extracted path must stay inside the output folder."""
 import struct, sys, os
 SECTOR = 2048
+def check_name(name):
+    if name in ('', '.', '..') or any(c in name for c in '/\\:\x00'):
+        raise ValueError('unsafe name in the image: %r' % name)
+    return name
+def target_path(dest, p):
+    root = os.path.realpath(dest)
+    target = os.path.realpath(os.path.join(root, *[check_name(n) for n in p.lstrip('/').split('/')]))
+    if not target.startswith(root + os.sep):
+        raise ValueError('path leaves the output folder: %r' % p)
+    return target
 class Iso:
     def __init__(self, path):
         self.f = open(path, 'rb')
@@ -29,11 +42,14 @@ class Iso:
             if r['name'] in ('\x00', '\x01'): continue
             out.append(r)
         return out
-    def walk(self, rec=None, prefix=''):
+    def walk(self, rec=None, prefix='', open_dirs=()):
         rec = rec or self.root
+        open_dirs = open_dirs + (rec['lba'],)
         for r in self.listdir(rec):
-            p = prefix + '/' + r['name']
-            if r['dir']: yield from self.walk(r, p)
+            p = prefix + '/' + check_name(r['name'])
+            if r['dir']:
+                if r['lba'] in open_dirs: raise ValueError('directory loop in the image at %s' % p)
+                yield from self.walk(r, p, open_dirs)
             else: yield p, r
     def extract(self, rec, dest):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -42,12 +58,16 @@ class Iso:
             while remaining > 0:
                 n = min(remaining, 64 * SECTOR)
                 o.write(self.read(lba, n)); lba += n // SECTOR; remaining -= n
-if __name__ == '__main__':
-    iso = Iso(sys.argv[1])
-    if len(sys.argv) == 2:
+def main(argv):
+    iso = Iso(argv[0])
+    if len(argv) == 1:
         for p, r in iso.walk(): print('%10d  lba=%7d  %s' % (r['size'], r['lba'], p))
     else:
-        dest = sys.argv[2]; wanted = sys.argv[3:] or None
+        dest = argv[1]; wanted = argv[2:] or None
         for p, r in iso.walk():
             if wanted is None or any(p.upper().endswith(w.upper()) for w in wanted):
-                iso.extract(r, os.path.join(dest, p.lstrip('/'))); print('extracted', p)
+                iso.extract(r, target_path(dest, p)); print('extracted', p)
+if __name__ == '__main__':
+    try: main(sys.argv[1:])
+    except ValueError as e:
+        print('iso9660: %s' % e, file=sys.stderr); sys.exit(1)

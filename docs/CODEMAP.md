@@ -68,7 +68,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `tools/release/` | `make-package.ps1` builds the release ZIP (sorted entries dated from the tag commit); `check-version.ps1` checks `Mod.Version` against `CHANGELOG.md` and the tag and writes the release notes section; `INSTALL.txt` and `THIRD-PARTY-NOTICES.txt` (BouncyCastle's licence, with the pinned hash filled in) go into the ZIP |
 | `tools/re/` | Python static-analysis scripts for the PC exe (see its README) |
 | `tools/re/check-game.py` | Read-only check of an exe against the supported build parsed from `Addresses.cs` (`--deep`: the code bytes the mod checks); tests in `test_check_game.py`, which also compare the installer constants with `Addresses.cs` |
-| `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README) |
+| `tools/re/psp/` | The same for the PSP original, plus Ghidra scripts (see its README); `iso9660.py` lists and extracts an ISO image and refuses names and directory loops that would leave its output folder (tests in `test_iso9660.py`) |
 | `scripts/build.ps1` | Fetches BouncyCastle into `deps\` (ignored) and checks the package and DLL SHA-256 pins from `src/Core/Dependencies.cs`, copies the DLL to `bin\`, then builds `bin\MirageNet.dll` and `bin\MirageNet.Tests.exe` with Windows' `csc.exe`; stamps the build id |
 | `scripts/common.ps1` | Shared installer helpers, the supported-build constants, the BouncyCastle DLL pin, Steam library discovery (`Get-SteamLibraryPaths`, `Get-GameCandidates`) and the guided mode (`Invoke-Guided`) |
 | `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder; with no options in an interactive console, the guided mode (see diagram e) |
