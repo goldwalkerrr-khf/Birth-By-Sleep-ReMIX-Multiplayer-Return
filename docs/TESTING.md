@@ -233,9 +233,28 @@ game memory, so they are never committed or attached to public reports. See `src
 In the Mirage Arena lobby, *Online Mirage Arena lobby* starts the original game's lobby presence mode. *Ghost
 self-test* mirrors your character into a spare lobby slot, three steps to the side, which tests the game side with a
 single copy: with *PSP movement sync* on, the ghost copies your movements. Using a transporter takes the lobby
-offline for a moment, as in the original game; MirageNet brings it back online where you arrive. Untick the first two
-before starting a match. If something misbehaves, untick *PSP movement sync* and include the log in your report.
+offline for a moment, as in the original game; MirageNet brings it back online where you arrive. For a match on your
+own, untick the first two first. If something misbehaves, untick *PSP movement sync* and include the log in your
+report.
 
 **Two players (or two copies on one PC):** connect the two games first (see above), go to the Mirage Arena lobby in
 both, then tick *Online Mirage Arena lobby* in both, with *Ghost self-test* off. Each game should show the other
 player moving around the lobby. Both must run the same MirageNet build; a mismatch is refused when connecting.
+
+### Experimental: an arena match together
+
+Built from the reverse-engineered PSP flow (RE-NOTES §12) and not yet run in-game, so the first tests are about what
+happens, not about playing:
+
+1. Bring both games online in the Mirage Arena lobby as above, *Ghost self-test* off.
+2. **Recruiter:** at the lobby terminal, create an arena match as usual. Mirage Link shows *Recruiting* and the
+   centre circle lights up.
+3. **Other player:** in Mirage Link, click *Join <name>'s arena match* (it is enabled while you stand in the online
+   lobby with no menu open). Your character waits until the recruiter's game accepts, then your centre circle lights
+   up too.
+4. Both step into the centre circle. The recruiter answers *Yes* to the start question.
+5. Both games should then run the match start together and move to the arena.
+
+If nobody is in the circle when the recruiter confirms, or the match is not an arena match, it starts solo. To call
+it off, use the terminal as usual. Please send both logs (the lines start with `MatchNet:`) and a clip from each side,
+and say how far it got: the start, the move to the arena, whether the other player appears there and moves.

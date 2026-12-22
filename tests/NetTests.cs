@@ -59,6 +59,11 @@ internal static class NetTests
         Add("Restored PSP player sync: local pack -> buffer -> remote unpack", PlayerSyncTests.RoundTrip);
         Add("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
         Add("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
+        Add("Arena match messages: round trips", MatchTests.WireRoundTrips);
+        Add("Arena match messages: malformed and out-of-range input is rejected", MatchTests.WireRejectsBadInput);
+        Add("Arena match roster: ready joiners in join order, recruiter is player 0", MatchTests.RosterNumbersReadyJoinersInOrder);
+        Add("Arena match: members take net slots 1..n, nobody shares a slot", MatchTests.MembersTakeTheSlotsTheArenaReads);
+        Add("Arena match buffers: deck data passes, bad numbers don't, leftover targets are cleared", MatchTests.MatchBuffersReachGameMemoryOnlyWhenSafe);
         Add("Lobby rejoin after a transporter (frame-by-frame replay of the clip)", RejoinTests.Transporter);
         Add("Lobby rejoin waits for the menu to stay idle", RejoinTests.MenuActivityRestartsTheWait);
         Add("No rejoin when the user leaves", RejoinTests.NoRejoinWhenTheUserLeaves);

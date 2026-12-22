@@ -293,3 +293,75 @@ controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0
 4. Whether `CNetGameVSMode` can be constructed and run with the existing VS maps (are the `vs` arena files still in
    `bbs_*.pkg`?).
 5. Where per-player resources are chosen (`0x140279A30` callers), and what breaks with more than one player object.
+
+## 12. Arena matches between players (milestone 2)
+
+How the PSP took players from the online lobby into one arena match, what the PC kept, and what MirageNet restores
+(`MatchNet`, `MatchWire`). Mapped statically on 2026-12-22; nothing in this section has run in-game yet.
+
+* **The lobby's match state** is `+0x74` (PSP `+0x50`), dispatched each frame from the lobby update through the jump
+  table at `0x14034E36E`:
+
+  | State | PSP | PC |
+  |---|---|---|
+  | 1 chosen (solo) | `0x08A3A4B8`: on `+0x58` bit `0x200` start | same (`0x14034E37B` → `sub_14034EF90`) |
+  | 2 recruiting | `0x08A3A4F4`: accept joiners; on `0x200` mark the members standing in the circle, send the list (`0x088C5F24`: library 0x1A → 0x16), start | **empty** |
+  | 3 joining | `0x08A3A670`: on library 0x15 take the recruiter's settings, light the circle, state 4; time out after 600 frames | **empty** |
+  | 4 joined | `0x08A3A8B4`: wait while 0x15; on 0x18 with flag 0x40 start, else cancel | `sub_14034CB20`, same check (flags 0x20 and 0x40) |
+  | 5 network on | library 0x18 → 0x13 (`0x088C5F68`), then 6 | same (`sub_1401ADAF0`: flag 0x80, conn 0x13) |
+  | 6 launch | `0x08A3FCDC` | `sub_14034C7A0` (below) |
+
+* **Creating and joining.** The terminal's menu machine (`+0x72`, `sub_14034BE20`; PSP `+0x4E`, `0x08A3F5B8`) offered
+  "create" (2) and "join" (3). "Create" runs `sub_14034B9A0` (PSP `0x08A3A09C`): while the library is in the lobby
+  (conn 0x0C) it sets `+0x58` bit `0x40` (recruiter) and state 2, else it writes the match info and state 1. PC dropped
+  the "join" entry; its target `sub_14034DD90` (PSP `0x08A3ABD0`: conn 0x0C → state 3, 600-frame timer, waiting pose)
+  is intact but has no caller. The library calls behind both (`0x1401AD9C0`, `0x1401ADA60`) are stubs returning 1.
+* **The centre circle** is the lobby gimmick `+0x7C`; lighting it is `+0x190` |= `0x20000`, `+0x1C4` = `0x14C` and
+  the script message `NotifyLobbyLightingOfCenter` (`sub_1402C4300`, text at `0x140665F80`). Its reactions: enter
+  `sub_14034F8F0` (states 1/2/4: player `+0x31C` bit 31, library flag 0x20, `+0x58` |= `0x80`, and `0x800` for the
+  recruiter), leave `sub_14034F7D0`, terminal `sub_14034F790`. The recruiter's start question is `sub_14034CD40`
+  (needs `0x800`; *Yes* sets `0x200`).
+* **Library matching states** (PSP `FUN_088C30AC` sets them, with flag side effects): 0x19 → 0x1A recruiting (flags
+  |= 8 \| 0x10, &= ~0x20), 0x0E joining, 0x15 joined (flag 0x10, &= ~0x20), 0x16 send the member list, 0x17 wait for
+  every member, 0x18 members set (flag 0x40; a joiner goes there when the list arrives, matching event 11), 0x13
+  network on (flag 0x80). The PSP then left the lobby's ad-hoc group (`BBS00`), created or joined the match group
+  (`BBS%02d`), requested mode 3 and reached 0x1B. PC keeps only request 3 → 0x1B (`0x1401AC7C0`) and the orphaned
+  0x1A → 0x16 (`0x1401ADA80`).
+* **Launcher** `sub_14034C7A0`: online (`+0x58` bit 0) it waits for conn 0x1B; the recruiter (`0x40`) then waits until
+  the player count equals `+0x96` with a 20-frame grace, a joiner until the count is ≥ 2 and its own number ≠ 0. It
+  copies the settings `+0xB8..+0xBF` and the number into the match info `0x150FA0550` (`sub_14034DC00`: `+4` players
+  per match, `+8` my number, `+9` players, `+0xA` team, 1 for an arena match) and creates `NetGame::CNetGameArena`
+  (`sub_140350E60`, `sub_140354E60`).
+* **Player numbers:** `0x148F88068` int[6] (`sub_1401AD4C0`; PSP `0x09F3A0E8`) is the number of the player in each
+  slot, [0] = me; `0x148F88054` (`sub_1401AD4E0`; PSP `0x09F3A0BC`) the player count. The PSP's `NetPdpA_Create`
+  (`0x088C48F8`) took them from the match group's peer list (recruiter first) and set `IsGameMaster` for the recruiter.
+* **The match object's network code is intact.** `sub_140354E60` takes the online branch when the network-game flag
+  `0x150FA0548` is set (`sub_14034DD50`). Channel A buffers carry the arena's payload kind at `+0x01`
+  (`sub_140355090`): 4 while handshaking in the lobby (number `+0x9A`, class `+0x9B`, the recruiter's settings
+  `+0x44..+0x4F`, sync nibbles `+0xB3..+0xB7`, the command decks `+0xBA..+0x162`), 5 in the arena (phase, scores,
+  the player state of §10 from `+0x94`). `sub_140350B60` tracks each of slots 1–2 by its packet age
+  (`sub_1401AD570`: 300/600/3600 frames) and finds the recruiter's slot from `+0x9A` = 0; `sub_1403507A0` runs the
+  sync counters; phase 2 step 5 changes the map (world 15, the match's room, spawn point = my number + 1). Phase 3
+  creates each remote player (`sub_14026AB60`) once its buffer has a handle (`+0x94` > 0), a class and
+  `+0x9A` = the slot's player number.
+* **Gutted: the match branch of the player setup.** `sub_140270EB0` in manager modes 7/8 only calls
+  `sub_140270C80`. PSP `0x08989878` also set the local player to kind 3 (name into A[0] `+0x10`, `+0x9A/+0x9D/+0x9E`
+  from the match info) and each remote player to kind 4 (remote flag, the sender's name and gauge id, and ally flags
+  when its payload is 5 or its team matches, opponent flags otherwise).
+* **Crash trap: the prize sync.** `Prize::CCommandPrizeManager` vfunc 1 (`0x1401D0810`, vtable `0x140643F30`) runs
+  `0x1401CEF10`, `0x1401CF720` and `0x1401CFFC0` whenever library flag 0x80 is set. The port folded their buffer to
+  address 0: they read `[player number + 0xCC]` (the number is used as a pointer) and write `[0xC4]`/`[0xC8]`, so the
+  first network-match frame with a prize manager would crash. A scan for player numbers used as pointers found only
+  these three. The other code gated by flag 0x80 is safe (`0x1401ED380` builds the network-id table `0x150FA0788` at
+  map load, `0x1402EBB60` registers ids in it).
+* **The terminal writes 1 player** (`+0xBC`) when the lobby's online bit is clear, 3 when it is set; the arena uses
+  that value (match info `+4`) as its number of player slots.
+
+**What MirageNet does:** the recruiter's state 2 announces the match (session events, `MatchWire`), accepts joiners
+and, when the recruiter confirms in the circle, sends the member list with player numbers (recruiter 0, joiners in
+join order) to those in the circle and starts through `sub_14034EF90`. Mirage Link's *Join* calls `sub_14034DD90`;
+on acceptance MirageNet does what state 3 did. At the start both sides set the lobby's online bit, the network-game
+flag and library 0x18; at 0x13 they write the numbers and count and request mode 3 (0x1B), so the game's launcher
+runs. Channel A then keeps flowing (every packet stamps the slot's clock), the members sit in net slots 1–2, the
+player setup is completed for players the arena creates, and the prize sync is skipped. Recruiting anything but an
+arena match, or nobody standing in the circle at the start, falls back to the solo start.

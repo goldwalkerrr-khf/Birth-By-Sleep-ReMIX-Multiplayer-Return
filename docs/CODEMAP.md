@@ -27,7 +27,8 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/Addresses.cs` | RVAs, build fingerprint values, code signatures and research vtables for the supported exe |
 | `src/Game/FrameHook.cs` | Per-frame callback on the game thread, by wrapping the import of `SteamAPI_RunCallbacks` |
 | `src/Game/GameState.cs` | `GameSnapshot` captured each frame (world, room, local player), `WorldNames` |
-| `src/Game/LobbyNet.cs` | Starts and drives the Mirage Arena lobby's network flow; exchanges slot buffers with `NetService` |
+| `src/Game/LobbyNet.cs` | Starts and drives the Mirage Arena lobby's network flow; exchanges slot buffers with `NetService`; keeps the library and channel A running through a match |
+| `src/Game/MatchNet.cs` | Arena matches: recruit, join and start from the online lobby, the library's match states, player numbers, the match player setup, the prize-sync patch; `MatchRoster` (pure, unit-tested) |
 | `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |
 | `src/Game/NetPlayers.cs` | Lobby player manager: profile-name and remote-player despawn repairs |
 | `src/Game/PlayerSync.cs` | Restored per-frame pack and unpack of player state into the network buffers |
@@ -44,6 +45,7 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
 | `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
 | `src/Net/SlotCodec.cs` | Zero-run packing of the 0x400-byte network-library buffers |
+| `src/Net/MatchWire.cs` | The arena-match session events (recruit, join, accept, ready, start, ...) |
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
 | `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input) |

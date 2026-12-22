@@ -12,12 +12,13 @@ the messages MirageNet shows.
 
 ## Multiplayer gameplay isn't there yet
 
-* **Matches don't work.** Co-op Arena, Versus, Command Board and Rumble Racing matches are not started
-  ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
-* **The online Mirage Arena lobby is experimental.** The lobby goes online and remote players spawn and move, but
-  this has been confirmed only with the single-PC ghost self-test. A test with two game copies (or two PCs) is still
-  to come, and staying online through transporters needs another in-game test. Untick the lobby boxes before you start
-  a match ([TESTING.md](TESTING.md#experimental-online-mirage-arena-lobby)).
+* **Matches don't work yet.** Starting a co-op arena match together is built but has not run in-game yet
+  ([TESTING.md](TESTING.md#experimental-an-arena-match-together)); what happens inside the match is the next step.
+  Versus, Command Board and Rumble Racing are not started ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
+* **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
+  lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or
+  over Steam yet. For a match on your own, untick the lobby boxes first
+  ([TESTING.md](TESTING.md#experimental-online-mirage-arena-lobby)).
 * **No PSP Mirage Arena content.** The PSP's match tuning, Taunt, Group Esuna and MVP ranking need data from a dump of
   your own PSP copy and are not started (Phase 6).
 * **Command Board and Rumble Racing haven't been studied in the game yet**, and hosting and joining haven't been

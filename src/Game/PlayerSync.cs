@@ -4,7 +4,7 @@ using MirageNet.Core;
 namespace MirageNet.Game
 {
     /// <summary>
-    /// Restores the PSP's per-frame player synchronisation (docs/RE-NOTES.md §11).
+    /// Restores the PSP's per-frame player synchronisation (docs/RE-NOTES.md §10).
     ///
     /// On PSP every player object ran two small routines each frame:
     ///   * the local player packed its state into its own network buffer (B[0] in the Mirage Arena lobby, A[0] in a
@@ -117,6 +117,30 @@ namespace MirageNet.Game
         {
             if (buffer == null || buffer.Length < NetLib.SlotBytes) return false;
             fixed (byte* p = buffer) return IsValidRemote(p);
+        }
+
+        /// <summary>
+        /// Channel A buffers of a network match carry the arena's own payload kind at +0x01 (written by
+        /// sub_140355090): 4 while the players handshake in the lobby (+0xBA..+0x162 then hold the sender's command
+        /// decks, so +0x13E is a deck byte, not a target number) and 5 in the arena (the player state of
+        /// <see cref="Pack"/> from +0x94). For 4 only the number and class are checked. For 5 a target number that is
+        /// out of range (deck data left over from 4 before the sender's first state) is cleared to 0xFF, "no target",
+        /// in <paramref name="buffer"/> before the full check. Anything else gets <see cref="IsValidRemote(byte[])"/>.
+        /// </summary>
+        public static bool AcceptMatchBuffer(byte[] buffer)
+        {
+            if (buffer == null || buffer.Length < NetLib.SlotBytes) return false;
+            if (buffer[0x01] == 4)
+            {
+                byte number = buffer[0x9A], cls = buffer[0x9B];
+                return (number < NetLib.MaxSlots || number == 0xFF) && cls <= 6;
+            }
+            if (buffer[0x01] == 5)
+            {
+                byte target = buffer[0x13E];
+                if (target >= NetLib.MaxSlots && target != 0xFF) buffer[0x13E] = 0xFF;
+            }
+            return IsValidRemote(buffer);
         }
 
         /// <summary>Forces a NUL into the last byte of a copied 0x26-byte profile, so the nickname always ends.</summary>

@@ -72,6 +72,16 @@ namespace MirageNet.Game
             {
                 Log.Warn("NetPlayers: not available (" + ex.Message + "); remote players are not removed and rejoins teleport you to the spawn point");
             }
+            try
+            {
+                if (!NetPlayers.Available) throw new InvalidOperationException("needs the player-manager functions");
+                MatchNet.Install();
+                NetService.GameEventReceived += MatchNet.OnEvent;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("MatchNet: not available (" + ex.Message + "); arena matches stay single-player");
+            }
             Installed = true;
         }
 
@@ -131,6 +141,19 @@ namespace MirageNet.Game
                 _lastLogged = summary;
             }
             Status = state < 0 ? "not in the Mirage Arena lobby" : "lobby state " + state + ", " + NetLib.Describe();
+
+            // Arena matches (milestone 2): recruiting and joining run in the online lobby; from the start until the
+            // arena is gone the library and channel A keep running wherever the player is (lobby object or not).
+            if (MatchNet.Installed)
+            {
+                MatchNet.Tick(g, lobby, state);
+                if (MatchNet.Active)
+                {
+                    Status = "arena match: " + MatchNet.CurrentPhase + ", " + NetLib.Describe();
+                    TickMatch(g);
+                    return;
+                }
+            }
 
             if (lobby == IntPtr.Zero || g.World != WorldMirageArena)
             {
@@ -253,7 +276,7 @@ namespace MirageNet.Game
             byte[] localB = NetLib.Copy(NetLib.SlotB(0), NetLib.SlotBytes);
             NetService.PublishLocalSlots(localA, localB);
 
-            ApplyRemoteSlots();
+            ApplyRemoteSlots(false);
 
             // 4. ghost self-test: mirrors what the writer packed. Without it (PSP movement sync off) B[0] holds no state
             //    and the ghost would be a nameless copy at the map origin, so keep it away until there is state.
@@ -408,7 +431,12 @@ namespace MirageNet.Game
             return candidate;
         }
 
-        private static void ApplyRemoteSlots()
+        /// <summary>
+        /// Writes the latest remote buffers into their net slots. In a <paramref name="match"/> channel A carries the
+        /// arena's payloads (<see cref="PlayerSync.AcceptMatchBuffer"/>) and every A packet counts as received for the
+        /// arena's per-player clocks, as on PSP; in the lobby a packet counts when the sender's sequence moved.
+        /// </summary>
+        private static void ApplyRemoteSlots(bool match)
         {
             Dictionary<int, RemoteSlots> remotes = NetService.SnapshotRemoteSlots();
             // release slots of players that left
@@ -423,6 +451,9 @@ namespace MirageNet.Game
                 int net;
                 if (!NetSlotOfSession.TryGetValue(kv.Key, out net))
                 {
+                    // In a match the members got their slots at the start (PlaceMatchMembers); a player who connects
+                    // meanwhile waits for the lobby, so the arena never reads someone who is not playing.
+                    if (match) continue;
                     net = FreeSlot();
                     if (net < 0) continue;
                     NetSlotOfSession[kv.Key] = net;
@@ -431,7 +462,8 @@ namespace MirageNet.Game
                 RemoteSlots r = kv.Value;
                 // A buffer whose numbers or codes are out of range never reaches game memory; the slot keeps the
                 // last good one. Nicknames are NUL-terminated wherever they are copied.
-                byte[] b = Accept(net, r.B, "B"), a = Accept(net, r.A, "A");
+                byte[] b = match ? null : Accept(net, r.B, "B");
+                byte[] a = match ? AcceptMatch(net, r.A) : Accept(net, r.A, "A");
                 if (b != null)
                 {
                     NetLib.Write(NetLib.SlotB(net), b, NetLib.SlotBytes);
@@ -448,20 +480,119 @@ namespace MirageNet.Game
                     byte* profile = NetLib.Profile(net);
                     for (int i = 0; i < NetLib.ProfileBytes; i++) profile[i] = source[0x10 + i];
                     PlayerSync.TerminateNickname(profile);
-                    // A new packet is one whose sequence (+8, bumped by the sender's writer every frame) changed;
-                    // only then does the per-player packet interval move, as on PSP.
-                    int seq = BitConverter.ToInt32(source, 0x08);
-                    if (!SlotInUse[net] || seq != LastSequence[net])
+                    if (match)
                     {
-                        LastSequence[net] = seq;
-                        NetLib.MarkReceived(net);
+                        // The PSP library stamped every received match packet (NetPdpA_Recv); the arena's presence
+                        // and disconnect checks (sub_140350B60, 300/600/3600 frames) read those stamps.
+                        if (!SlotInUse[net] || r.ACount != LastACount[net])
+                        {
+                            LastACount[net] = r.ACount;
+                            NetLib.MarkReceived(net);
+                        }
+                    }
+                    else
+                    {
+                        // A new packet is one whose sequence (+8, bumped by the sender's writer every frame) changed;
+                        // only then does the per-player packet interval move, as on PSP.
+                        int seq = BitConverter.ToInt32(source, 0x08);
+                        if (!SlotInUse[net] || seq != LastSequence[net])
+                        {
+                            LastSequence[net] = seq;
+                            NetLib.MarkReceived(net);
+                        }
                     }
                 }
                 SlotInUse[net] = true;
             }
         }
 
+        /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer"/> takes it, else null (logged once per slot).</summary>
+        private static byte[] AcceptMatch(int net, byte[] buffer)
+        {
+            if (buffer == null || PlayerSync.AcceptMatchBuffer(buffer)) return buffer;
+            if (!RejectLogged[net])
+            {
+                RejectLogged[net] = true;
+                Log.Info("LobbyNet: dropped a match buffer for net slot " + net + " (payload " + buffer[1] + ") with out-of-range fields (further ones are not logged)");
+            }
+            return null;
+        }
+
+        // ---------------------------------------------------------------- arena matches (MatchNet)
+
+        /// <summary>
+        /// One frame of a network match (from the start in the lobby until the arena is gone): the library request
+        /// and clocks, the local player's state into A[0], A[0] out, the other members' A buffers in, and the
+        /// restored reader for the remote match players. Channel B (presence) stays quiet.
+        /// </summary>
+        private static void TickMatch(GameSnapshot g)
+        {
+            NetPlayers.LobbyOnline = false;
+            if (!_libraryStarted) return; // a match only starts from the online lobby, so the library is running
+            if (NetLib.RequestedMode >= 0)
+            {
+                NetLib.GameUpdate();
+                Log.Info("LobbyNet: processed library request -> " + NetLib.Describe());
+            }
+            NetLib.AdvanceClocks();
+
+            bool sync = PlayerSync.Enabled;
+            if (sync && g.HasLocalPlayer && *((byte*)g.LocalPlayer.Address + PlayerSync.Kind) == 3)
+                PlayerSync.WriteLocal(g.LocalPlayer.Address);
+            NetService.PublishLocalSlots(NetLib.Copy(NetLib.SlotA(0), NetLib.SlotBytes), null);
+            ApplyRemoteSlots(true);
+            if (!sync) return;
+            int localState = g.HasLocalPlayer ? *(int*)((byte*)g.LocalPlayer.Address + 0x304) : -1;
+            GameState.ForEachPlayer(p =>
+            {
+                if (p.IsRemote && !p.Dying && p.NetId >= 1 && p.NetId < NetLib.MaxSlots && SlotInUse[p.NetId])
+                    PlayerSync.ReadRemote(p.Address, localState);
+            });
+        }
+
+        /// <summary>The net slot of a session slot's player in the lobby, or -1.</summary>
+        public static int NetSlotOf(int sessionSlot)
+        {
+            int net;
+            return NetSlotOfSession.TryGetValue(sessionSlot, out net) ? net : -1;
+        }
+
+        /// <summary>
+        /// At a match start: the other members (session slots, in player-number order) move to net slots 1..n,
+        /// which the arena reads. Slots that change are cleared and refilled from the next buffers.
+        /// </summary>
+        public static void PlaceMatchMembers(IList<int> membersInOrder)
+        {
+            Dictionary<int, int> placed = MatchRoster.PlaceMembers(NetSlotOfSession, membersInOrder, NetLib.MaxSlots);
+            bool changed = placed.Count != NetSlotOfSession.Count;
+            foreach (KeyValuePair<int, int> kv in placed)
+            {
+                int old;
+                if (!NetSlotOfSession.TryGetValue(kv.Key, out old) || old != kv.Value) changed = true;
+            }
+            if (!changed) return;
+            for (int i = 1; i < NetLib.MaxSlots; i++) if (SlotInUse[i]) ClearSlot(i);
+            NetSlotOfSession.Clear();
+            foreach (KeyValuePair<int, int> kv in placed)
+            {
+                NetSlotOfSession[kv.Key] = kv.Value;
+                Log.Info("LobbyNet: session player " + kv.Key + " -> net slot " + kv.Value + " (match)");
+            }
+        }
+
+        /// <summary>The match is over (or never launched): back to the lobby flow, which rejoins if "online" is ticked.</summary>
+        public static void MatchEnded(string why)
+        {
+            IntPtr lobby = CurrentLobby();
+            if (lobby != IntPtr.Zero) *(uint*)((byte*)lobby + 0x58) &= ~1u; // the online bit MatchNet set at the start
+            _loggedOnline = false;
+            StopLibrary("match ended: " + why);
+            ResetRemote();
+            Rejoin.Reset();
+        }
+
         private static readonly int[] LastSequence = new int[NetLib.MaxSlots];
+        private static readonly int[] LastACount = new int[NetLib.MaxSlots];
         private static readonly bool[] RejectLogged = new bool[NetLib.MaxSlots];
 
         /// <summary>The buffer if its checked fields are in range (<see cref="PlayerSync.IsValidRemote(byte[])"/>), else null.</summary>

@@ -1,0 +1,166 @@
+using System;
+using System.Collections.Generic;
+using MirageNet.Game;
+using MirageNet.Net;
+
+/// <summary>
+/// Arena matches (milestone 2): the recruit/join/start messages, who plays with which number, where the members
+/// go in the net slots, and which match buffers may reach game memory.
+/// </summary>
+internal static class MatchTests
+{
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static readonly byte[] Settings = { 1, 1, 1, 0, 3, 7, 0, 0 };
+
+    public static void WireRoundTrips()
+    {
+        MatchWire.Message m;
+        Check(MatchWire.TryRead(MatchWire.RecruitMessage(Settings), out m) && m.Kind == MatchWire.Recruit, "recruit");
+        Check(BitConverter.ToString(m.Settings) == BitConverter.ToString(Settings), "recruit settings");
+        Check(MatchWire.TryRead(MatchWire.AcceptMessage(Settings), out m) && m.Kind == MatchWire.Accept && m.Settings[5] == 7, "accept");
+        foreach (byte k in new[] { MatchWire.RecruitEnd, MatchWire.Join, MatchWire.Leave, MatchWire.Cancel })
+            Check(MatchWire.TryRead(MatchWire.Simple(k), out m) && m.Kind == k, "simple " + MatchWire.KindName(k));
+        Check(MatchWire.TryRead(MatchWire.DenyMessage(MatchWire.DenyFull), out m) && m.Kind == MatchWire.Deny && m.Value == MatchWire.DenyFull, "deny");
+        Check(MatchWire.TryRead(MatchWire.ReadyMessage(true), out m) && m.Value == 1, "ready on");
+        Check(MatchWire.TryRead(MatchWire.ReadyMessage(false), out m) && m.Value == 0, "ready off");
+
+        byte[] start = MatchWire.StartMessage(Settings, new byte[] { 2, 0, 4 }, new byte[] { 0, 1, 2 });
+        Check(MatchWire.TryRead(start, out m) && m.Kind == MatchWire.Start, "start");
+        Check(m.MemberSlots.Length == 3 && m.MemberSlots[0] == 2 && m.MemberSlots[2] == 4, "start slots");
+        Check(m.MemberNumbers[0] == 0 && m.MemberNumbers[1] == 1 && m.MemberNumbers[2] == 2, "start numbers");
+        Check(MatchWire.TryRead(MatchWire.StartMessage(Settings, new byte[] { 1 }, new byte[] { 0 }), out m) && m.MemberSlots.Length == 1, "solo start");
+    }
+
+    public static void WireRejectsBadInput()
+    {
+        MatchWire.Message m;
+        Check(!MatchWire.TryRead(null, out m), "null");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag }, out m), "tag only");
+        Check(!MatchWire.TryRead(new byte[] { 0x4E, MatchWire.Join }, out m), "other tag");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag, 0 }, out m), "kind 0");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag, 42 }, out m), "unknown kind");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag, MatchWire.Join, 0 }, out m), "join with a tail");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag, MatchWire.Recruit, 1, 2, 3 }, out m), "short settings");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag, MatchWire.Ready, 2 }, out m), "ready 2");
+        Check(!MatchWire.TryRead(new byte[] { MatchWire.Tag, MatchWire.Deny }, out m), "deny without reason");
+
+        byte[] good = MatchWire.StartMessage(Settings, new byte[] { 0, 3 }, new byte[] { 0, 1 });
+        Check(MatchWire.TryRead(good, out m), "good start");
+        Check(!MatchWire.TryRead(Cut(good, 1), out m), "start cut short");
+        Check(!MatchWire.TryRead(Grow(good), out m), "start with a tail");
+        Check(!MatchWire.TryRead(WithMembers(0, new byte[0]), out m), "no members");
+        Check(!MatchWire.TryRead(WithMembers(4, new byte[] { 0, 0, 1, 1, 2, 2, 3, 3 }), out m), "four members");
+        Check(!MatchWire.TryRead(WithMembers(2, new byte[] { 0, 0, 0, 1 }), out m), "duplicate slot");
+        Check(!MatchWire.TryRead(WithMembers(2, new byte[] { 0, 0, 1, 0 }), out m), "duplicate number");
+        Check(!MatchWire.TryRead(WithMembers(2, new byte[] { 0, 0, 6, 1 }), out m), "slot 6");
+        Check(!MatchWire.TryRead(WithMembers(2, new byte[] { 0, 0, 1, 3 }), out m), "number 3");
+        Check(!MatchWire.TryRead(WithMembers(2, new byte[] { 0, 1, 1, 0 }), out m), "recruiter not first");
+
+        bool threw = false;
+        try { MatchWire.StartMessage(Settings, new byte[] { 0, 1, 2, 3 }, new byte[] { 0, 1, 2, 3 }); } catch (ArgumentException) { threw = true; }
+        Check(threw, "a four-player start must not be built");
+    }
+
+    public static void RosterNumbersReadyJoinersInOrder()
+    {
+        var joined = new List<MatchRoster.Member>
+        {
+            new MatchRoster.Member { Slot = 3, Ready = true },
+            new MatchRoster.Member { Slot = 1, Ready = false },
+            new MatchRoster.Member { Slot = 5, Ready = true },
+            new MatchRoster.Member { Slot = 2, Ready = true },
+        };
+        List<MatchRoster.Member> playing = MatchRoster.Playing(joined, 2);
+        Check(playing.Count == 2 && playing[0].Slot == 3 && playing[1].Slot == 5, "ready joiners in join order, at most 2");
+        byte[] slots, numbers;
+        MatchRoster.Number(4, playing, out slots, out numbers);
+        Check(slots.Length == 3 && slots[0] == 4 && slots[1] == 3 && slots[2] == 5, "recruiter first");
+        Check(numbers[0] == 0 && numbers[1] == 1 && numbers[2] == 2, "numbers 0..2");
+        MatchWire.Message m;
+        Check(MatchWire.TryRead(MatchWire.StartMessage(Settings, slots, numbers), out m), "the roster makes a valid start");
+        Check(MatchRoster.Playing(new List<MatchRoster.Member>(), 2).Count == 0, "nobody joined");
+    }
+
+    public static void MembersTakeTheSlotsTheArenaReads()
+    {
+        // lobby: session 1 -> net 1, session 2 -> net 2, session 4 -> net 3, session 5 -> net 4
+        var lobby = new Dictionary<int, int> { { 1, 1 }, { 2, 2 }, { 4, 3 }, { 5, 4 } };
+        Dictionary<int, int> placed = MatchRoster.PlaceMembers(lobby, new List<int> { 5, 2 }, 6);
+        Check(placed[5] == 1 && placed[2] == 2, "members in net slots 1 and 2, in number order");
+        Check(placed.Count == 4, "everyone keeps a slot");
+        var used = new HashSet<int>();
+        foreach (int net in placed.Values)
+        {
+            Check(net >= 1 && net < 6, "net slot in range: " + net);
+            Check(used.Add(net), "net slot used twice: " + net);
+        }
+        Check(placed[4] == 3, "a non-member keeps its free slot");
+
+        Dictionary<int, int> same = MatchRoster.PlaceMembers(new Dictionary<int, int> { { 0, 1 } }, new List<int> { 0 }, 6);
+        Check(same.Count == 1 && same[0] == 1, "two players: nothing moves");
+        Dictionary<int, int> fresh = MatchRoster.PlaceMembers(new Dictionary<int, int>(), new List<int> { 3 }, 6);
+        Check(fresh[3] == 1, "a member without lobby data still gets its slot");
+    }
+
+    public static void MatchBuffersReachGameMemoryOnlyWhenSafe()
+    {
+        var setup = new byte[0x400];
+        setup[0x01] = 4;      // arena payload 4: decks from +0xBA
+        setup[0x9A] = 1;      // sender's player number
+        setup[0x9B] = 5;      // class
+        setup[0x13E] = 0x37;  // a deck byte where the player state keeps its target number
+        Check(PlayerSync.AcceptMatchBuffer(setup), "setup buffer with deck data is taken");
+        Check(setup[0x13E] == 0x37, "deck data is not changed");
+        Check(!PlayerSync.IsValidRemote(setup), "the lobby check would have dropped it");
+
+        var badNumber = (byte[])setup.Clone();
+        badNumber[0x9A] = 9;
+        Check(!PlayerSync.AcceptMatchBuffer(badNumber), "setup buffer with player number 9 is dropped");
+        var badClass = (byte[])setup.Clone();
+        badClass[0x9B] = 7;
+        Check(!PlayerSync.AcceptMatchBuffer(badClass), "setup buffer with class 7 is dropped");
+
+        var inMatch = (byte[])setup.Clone();
+        inMatch[0x01] = 5;    // in the arena, before the sender's first player state
+        Check(PlayerSync.AcceptMatchBuffer(inMatch), "match buffer is taken");
+        Check(inMatch[0x13E] == 0xFF, "leftover target number becomes 'no target'");
+        Check(PlayerSync.IsValidRemote(inMatch), "and then passes the full check");
+        inMatch[0x9A] = 8;
+        Check(!PlayerSync.AcceptMatchBuffer(inMatch), "match buffer with player number 8 is dropped");
+
+        var lobby = (byte[])setup.Clone();
+        lobby[0x01] = 2;
+        Check(!PlayerSync.AcceptMatchBuffer(lobby), "other payloads keep the full check");
+        Check(!PlayerSync.AcceptMatchBuffer(new byte[0x10]), "short buffer");
+        Check(!PlayerSync.AcceptMatchBuffer(null), "no buffer");
+    }
+
+    private static byte[] WithMembers(int n, byte[] pairs)
+    {
+        var p = new byte[3 + MatchWire.SettingsBytes + pairs.Length];
+        p[0] = MatchWire.Tag;
+        p[1] = MatchWire.Start;
+        Buffer.BlockCopy(Settings, 0, p, 2, MatchWire.SettingsBytes);
+        p[2 + MatchWire.SettingsBytes] = (byte)n;
+        Buffer.BlockCopy(pairs, 0, p, 3 + MatchWire.SettingsBytes, pairs.Length);
+        return p;
+    }
+
+    private static byte[] Cut(byte[] b, int by)
+    {
+        var r = new byte[b.Length - by];
+        Buffer.BlockCopy(b, 0, r, 0, r.Length);
+        return r;
+    }
+
+    private static byte[] Grow(byte[] b)
+    {
+        var r = new byte[b.Length + 1];
+        Buffer.BlockCopy(b, 0, r, 0, b.Length);
+        return r;
+    }
+}

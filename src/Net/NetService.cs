@@ -93,6 +93,8 @@ namespace MirageNet.Net
         public byte[] A;
         public byte[] B;
         public DateTime LastUtc;
+        /// <summary>Channel A packets received so far: in a match every packet counts for the arena's clocks.</summary>
+        public int ACount;
     }
 
     /// <summary>Immutable picture of the network state for the UI thread.</summary>
@@ -200,7 +202,7 @@ namespace MirageNet.Net
             {
                 RemoteSlots r;
                 if (!Remote.TryGetValue(slot, out r)) { r = new RemoteSlots(); Remote[slot] = r; }
-                if (isA) r.A = data; else r.B = data;
+                if (isA) { r.A = data; r.ACount++; } else r.B = data;
                 r.LastUtc = DateTime.UtcNow;
             }
         }
@@ -250,6 +252,27 @@ namespace MirageNet.Net
         }
 
         public static bool TryDequeueUiLine(out string line) { return UiLines.TryDequeue(out line); }
+
+        /// <summary>Reliable game events from other players (network thread): session slot, payload.</summary>
+        public static event Action<byte, byte[]> GameEventReceived;
+
+        /// <summary>Any thread: sends a reliable game event to one session slot or to everyone (<see cref="Session.ToAll"/>).</summary>
+        public static void SendEvent(byte toSlot, byte[] payload)
+        {
+            Enqueue(() =>
+            {
+                Session s = _session;
+                if (s != null && s.State == SessionState.Joined) s.SendEvent(toSlot, payload);
+            });
+        }
+
+        private static void OnEventReceived(byte slot, byte[] payload)
+        {
+            var h = GameEventReceived;
+            if (h == null) return;
+            try { h(slot, payload); }
+            catch (Exception ex) { Log.Error("Game event handler failed", ex); }
+        }
 
         public static void Start()
         {
@@ -592,6 +615,7 @@ namespace MirageNet.Net
             _session = s;
             lock (SlotLock) Remote.Clear();
             s.StateReceived += OnStateReceived;
+            s.EventReceived += OnEventReceived;
             s.SystemMessage += Show; // the session logs its own name-free version
             s.ChatReceived += (slot, name, text) => Show(name + ": " + text); // chat is never logged
             s.ModeChanged += (mode, p) => Ui("Host selected mode " + mode + " " + (s.Role == SessionRole.Host ? p : Shown(p)));

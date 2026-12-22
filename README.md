@@ -9,8 +9,9 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 
 > **Status: early development (v0.1.0). Multiplayer gameplay does not work yet.**
 > The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
-> restored per-frame player sync moves them (confirmed with the single-PC ghost test). Next is a test with two game
-> copies, then matches, Versus and the rest. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> restored per-frame player sync moves them: two copies of the game see each other in the lobby. Starting an arena
+> match together is built and waiting for its first in-game test; Versus and the rest come after. See
+> [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
 
@@ -33,8 +34,9 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Networking: reliable/unreliable UDP (LAN, direct IP), LAN discovery, Steam lobbies + relay P2P | Done, unit-tested (Steam needs a two-account test) |
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
 | Mirage Link companion window; sandboxed second game copy for testing on one PC | Done |
-| Online Mirage Arena lobby (the PSP's lobby presence mode) | Lobby goes online; remote players spawn and move (ghost test). Two-copy test pending |
-| Co-op Arena, Versus, Command Board, Rumble Racing matches | Not started |
+| Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
+| Co-op Arena matches | Starting a match together is built (recruit, join, start); first in-game test pending |
+| Versus, Command Board, Rumble Racing matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
 ## Requirements

@@ -9,6 +9,20 @@ must update.
 
 ## [Unreleased]
 
+### Added
+
+- Arena matches together (experimental, not yet tested in-game): while the Mirage Arena lobby is online, a match
+  created at the lobby terminal can be joined by others from Mirage Link (*Join ...'s arena match*). Everyone standing
+  in the centre circle when the recruiter confirms starts the match together; with nobody in the circle, or for other
+  match types, it starts solo as before. See [docs/TESTING.md](docs/TESTING.md).
+- In network matches the prize manager's network sync is skipped: the PC port left it reading from address 0, which
+  would crash the game on the first match frame.
+
+### Protocol
+
+- New reliable session events for arena matches (recruit, join, accept, deny, ready, leave, start, cancel). Every
+  player must update; different builds are refused at the handshake anyway.
+
 ## [0.1.0]
 
 The first release. MirageNet is in early development: the online Mirage Arena lobby starts and shows remote players,

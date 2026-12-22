@@ -25,6 +25,8 @@ namespace MirageNet.Game
         public const long RvaClockB = 0x8F89A30;        // float: network clock of channel B (slot B0 + 0x40)
         public const long RvaFrameDelta = 0x86A400;     // float: game frame delta in frames (1.0 per frame at full speed)
         public const long RvaStatus = 0x10F9EEB0;       // save status (sub_140285550; PSP 0x09F19AE0): +0x35 keyblade id
+        public const long RvaPlayerCount = 0x8F88054;   // int: players in the match (sub_1401AD4E0; PSP 0x09F3A0BC)
+        public const long RvaPlayerWords = 0x8F88068;   // int[6]: player number of the player in each slot, [0] = me (sub_1401AD4C0; PSP 0x09F3A0E8)
 
         public const int SlotStride = 0x404;
         public const int SlotBytes = 0x400;
@@ -32,7 +34,7 @@ namespace MirageNet.Game
         public const int MaxSlots = 6;
 
         public static int Mode { get { return *(int*)Native.Rva(RvaMode); } }
-        public static int RequestedMode { get { return *(int*)Native.Rva(RvaRequestedMode); } }
+        public static int RequestedMode { get { return *(int*)Native.Rva(RvaRequestedMode); } set { *(int*)Native.Rva(RvaRequestedMode) = value; } }
         public static uint Flags { get { return *(uint*)Native.Rva(RvaFlags); } set { *(uint*)Native.Rva(RvaFlags) = value; } }
         public static int ConnState { get { return *(int*)Native.Rva(RvaConnState); } set { *(int*)Native.Rva(RvaConnState) = value; } }
 

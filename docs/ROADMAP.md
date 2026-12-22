@@ -57,8 +57,14 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * ✅ Milestone 1d — **two players in the online lobby.** Two copies of the game on one PC, connected over LAN
   (host + direct IP 127.0.0.1), each see the other player move around the Mirage Arena lobby (2026-12-21, clips and
   both logs).
-* ⏳ Milestone 2 — arena match together: how the PSP entered a network match from the lobby, channel A, the host
-  block, player numbers (library flag 0x80), the network-game flag, and the `[0xC4]/[0xC8]` match code.
+* 🧪 Milestone 2a — **enter an arena match together** (built 2026-12-22, waiting for its first in-game test). The PC
+  kept the PSP's whole match start except the recruit and join steps and the library's match states (RE-NOTES §12).
+  `MatchNet` restores them: the recruiter creates a match at the lobby terminal, others join from Mirage Link,
+  everyone steps into the centre circle, and the recruiter's confirmation runs the game's own launcher on every side.
+  It also completes the player setup the PC cut from matches, and skips the prize sync, which the port left pointing
+  at address 0 (a crash on the first match frame).
+* ⏳ Milestone 2b — the match itself, guided by what the first test shows: the handshake and map change, the other
+  player spawning and moving in the arena, then shared enemies, damage and results.
 
 ## Phase 3b: co-op Arena details
 Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player

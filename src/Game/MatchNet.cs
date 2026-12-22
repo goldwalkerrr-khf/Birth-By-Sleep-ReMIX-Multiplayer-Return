@@ -1,0 +1,891 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using MirageNet.Core;
+using MirageNet.Net;
+
+namespace MirageNet.Game
+{
+    /// <summary>
+    /// Phase 3, milestone 2 (EXPERIMENTAL): Mirage Arena matches between players of the online lobby
+    /// (docs/RE-NOTES.md §12).
+    ///
+    /// The PC lobby still runs the PSP's match start once the network library reports the right states: match state
+    /// (lobby +0x74) 4 waits in the centre circle, 5 switches the library to "network on", 6 waits for match mode and
+    /// creates the NetGame::CNetGameArena, which handshakes over channel A, moves everyone into the arena and spawns
+    /// the other players from their buffers. What the port cut is the middle of it: recruiting (state 2) and joining
+    /// (state 3) are empty, the terminal has no "join" entry, and nothing produces library states 0x15/0x18/0x1B.
+    /// This class restores that middle:
+    ///   * recruiter: the game sets state 2 when a match is created at the terminal while online; MirageNet announces
+    ///     it, accepts joiners, and when the recruiter confirms in the circle sends the member list and starts;
+    ///   * joiner: Mirage Link's "Join" calls the game's own join routine (sub_14034DD90) and, once accepted, does
+    ///     what the PSP's state 3 did (state 4, the match settings, the lit circle);
+    ///   * both: library 0x18 -> (game) 0x13 -> player numbers, player count, match mode -> 0x1B;
+    ///   * in the arena: the player setup the PC gutted (local kind 3, remote kind 4 with the remote/ally flags).
+    /// Game thread only, except <see cref="OnEvent"/> (network thread) and the UI members.
+    /// </summary>
+    public static unsafe class MatchNet
+    {
+        public enum Phase { Idle, Recruiting, Joining, Joined, Starting, Launched }
+
+        // ---- lobby (NetGame::CMirageArena; PSP offsets in docs/RE-NOTES.md §12)
+        private const int LobbyFlags = 0x58;        // bit 0 online, 0x40 recruiter, 0x80 in the centre circle, 0x200 start confirmed
+        private const int LobbyTimer = 0x5C;
+        private const int LobbyMenu = 0x6E;
+        private const int LobbyMatch = 0x74;        // 0 idle, 1 chosen (solo), 2 recruiting, 3 joining, 4 joined, 5..7 starting
+        private const int LobbyCentre = 0x7C;       // centre circle gimmick id
+        private const int LobbyExpected = 0x96;     // players the recruiter waits for (launcher, netinfo +9)
+        private const int LobbyExpectedPrev = 0x97;
+        private const int LobbySettings = 0xB8;     // 8 bytes: type, options, max players (+4), match index (+5)...
+
+        // ---- globals
+        private const long RvaArena = 0x10FA0758;   // NetGame::CNetGameArena singleton (0 when there is no match)
+        private const long RvaNetInfo = 0x10FA0550; // sub_14034DC00: settings, +8 my number, +9 players, +0xA team, +0xB
+        private const long RvaLightingText = 0x665F80; // "NotifyLobbyLightingOfCenter"
+
+        // ---- library (see NetLib)
+        private const int ConnLobby = 0x0C, ConnJoining = 0x0E, ConnNetGame = 0x13, ConnJoined = 0x15,
+            ConnMembersSet = 0x18, ConnRecruiting = 0x1A, ConnMatch = 0x1B;
+        private const uint FlagRecruiter = 0x08, FlagInGroup = 0x10, FlagInCircle = 0x20, FlagMembersSet = 0x40;
+
+        private const int ArenaType = 1;            // settings[0] of an arena match (terminal state 0xB)
+        private const int ArenaPlayers = 3;         // settings[4] online (the terminal writes 1 while the lobby's online bit is clear)
+
+        private const int JoinTimeoutMs = 10000;
+        private const int RecruitRepeatMs = 3000;
+        private const int LaunchTimeoutMs = 120000;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void LobbyFn(IntPtr lobby);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int JoinFn(IntPtr lobby, int index);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PlayerFn(IntPtr player);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr GimmickFn(int id);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ScriptMessageFn(long id, IntPtr text, byte value);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ShowMessageFn(IntPtr lobby, byte one, uint message, int zero, float delay);
+
+        private static LobbyFn _startMatch;        // sub_14034EF90 (PSP 0x08A3ACA0): start from the lobby (state 5 online)
+        private static JoinFn _joinMatch;          // sub_14034DD90 (PSP 0x08A3ABD0): join a recruiter (state 3)
+        private static PlayerFn _unfreeze;         // sub_1402527A0: release the player from the waiting pose (state 0x1C)
+        private static GimmickFn _gimmick;         // sub_1401D45C0: gimmick object by id
+        private static ScriptMessageFn _scriptMessage; // sub_1402C4300: send a script message to a gimmick
+        private static ShowMessageFn _showMessage; // sub_14034EAF0: lobby system message
+
+        public static bool Installed { get; private set; }
+
+        // ---- network thread -> game thread
+        private static readonly ConcurrentQueue<KeyValuePair<byte, byte[]>> Inbox = new ConcurrentQueue<KeyValuePair<byte, byte[]>>();
+
+        // ---- UI
+        public sealed class Recruitment
+        {
+            public byte Slot;
+            public byte[] Settings;
+        }
+
+        /// <summary>Matches other players are recruiting for (session slot and settings). Replaced, never mutated.</summary>
+        public static volatile Recruitment[] Recruitments = new Recruitment[0];
+        /// <summary>True while this player could join one (online lobby, nothing else going on).</summary>
+        public static volatile bool CanJoin;
+        public static volatile string Status = "";
+        private static int _joinRequest = -1; // session slot chosen in Mirage Link (-1 none)
+
+        // ---- state (game thread)
+        private static Phase _phase = Phase.Idle;
+        private static byte[] _settings;
+        private static readonly Dictionary<byte, byte[]> Recruiting = new Dictionary<byte, byte[]>();
+        private static readonly List<MatchRoster.Member> Members = new List<MatchRoster.Member>(); // recruiter: joiners in join order
+        private static byte _recruiter;               // joiner: session slot of the recruiter
+        private static long _phaseSinceMs, _nextRecruitMs, _noticeUntilMs;
+        private const int NoticeMs = 8000;
+        private static bool _reportedCircle;
+        private static bool _rosterApplied;
+        private static byte[] _rosterSlots, _rosterNumbers; // session slots and player numbers, recruiter first
+        private static int _myNumber;
+        private static string _lastArenaState = "";
+        private static readonly bool[] Repaired = new bool[NetLib.MaxSlots];
+        private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+
+        public static Phase CurrentPhase { get { return _phase; } }
+
+        /// <summary>From the match start until the arena is gone: LobbyNet keeps the library and channel A running.</summary>
+        public static bool Active { get { return _phase == Phase.Starting || _phase == Phase.Launched; } }
+
+        public static void Install()
+        {
+            _startMatch = Bind<LobbyFn>(0x34EF90, "40 53 48 83 EC 50 B8 08 00 00 00 48 8B D9 66 89");
+            _joinMatch = Bind<JoinFn>(0x34DD90, "48 89 5C 24 08 57 48 83 EC 30 8B FA 48 8B D9 E8");
+            _unfreeze = Bind<PlayerFn>(0x2527A0, "40 53 48 83 EC 20 81 A1 1C 03 00 00 FF DF FF FF");
+            _gimmick = Bind<GimmickFn>(0x1D45C0, "40 53 48 83 EC 20 8B D9 E8 E3 42 18 00 85 C0 74");
+            _scriptMessage = Bind<ScriptMessageFn>(0x2C4300, "4C 8B C9 48 8B 0D 06 AE CD 10 C7 41 08 01 00 00");
+            _showMessage = Bind<ShowMessageFn>(0x34EAF0, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48");
+            byte[] text = System.Text.Encoding.ASCII.GetBytes("NotifyLobbyLightingOfCenter\0");
+            byte* t = (byte*)Native.Rva(RvaLightingText);
+            for (int i = 0; i < text.Length; i++)
+                if (t[i] != text[i]) throw new InvalidOperationException("lobby lighting message not found at RVA 0x665F80");
+
+            // The prize manager's update (Prize::CCommandPrizeManager vfunc 1, 0x1401D0810) runs a network prize sync
+            // whenever the library's "network on" flag is set. The port folded that sync's buffer to address 0 and
+            // uses a player number as a pointer (0x1401CEF10, 0x1401CF720, 0x1401CFFC0 read [number + 0xCC]), so the
+            // first match frame would crash. Skip it: each player keeps their own prizes. In single player the flag
+            // is never set, so nothing changes there.
+            CodePatch.Replace("prize network sync (arena matches)", 0x1D0819, Hex("E8 A2 CE FD FF"), Hex("31 C0 90 90 90"));
+            Installed = true;
+        }
+
+        // =============================================================== network thread
+
+        /// <summary>Session event (network thread). Only match messages are queued.</summary>
+        public static void OnEvent(byte fromSlot, byte[] payload)
+        {
+            if (MatchWire.IsMatch(payload)) Inbox.Enqueue(new KeyValuePair<byte, byte[]>(fromSlot, payload));
+        }
+
+        // =============================================================== UI thread
+
+        /// <summary>Mirage Link: join the match the player in <paramref name="sessionSlot"/> recruits for.</summary>
+        public static void RequestJoin(int sessionSlot)
+        {
+            System.Threading.Interlocked.Exchange(ref _joinRequest, sessionSlot);
+        }
+
+        // =============================================================== game thread
+
+        /// <summary>
+        /// Every frame (LobbyNet). <paramref name="lobby"/> is the lobby object or zero; <paramref name="onlineState"/>
+        /// its online state (+0x70, -1 without a lobby).
+        /// </summary>
+        public static void Tick(GameSnapshot g, IntPtr lobby, int onlineState)
+        {
+            if (!Installed) return;
+            NetView view = NetService.View;
+            DropGoneRecruiters(view);
+            ProcessInbox(view, lobby);
+
+            switch (_phase)
+            {
+                case Phase.Idle: TickIdle(lobby, onlineState, view); break;
+                case Phase.Recruiting: TickRecruiting(lobby, onlineState, view); break;
+                case Phase.Joining: TickJoining(lobby, onlineState, view); break;
+                case Phase.Joined: TickJoined(lobby, onlineState, view); break;
+                case Phase.Starting:
+                case Phase.Launched: TickMatch(g, view); break;
+            }
+            int join = System.Threading.Interlocked.Exchange(ref _joinRequest, -1);
+            if (join >= 0) TryJoin(lobby, onlineState, view, (byte)join);
+            CanJoin = _phase == Phase.Idle && lobby != IntPtr.Zero && onlineState == 7 && Match(lobby) == 0 && Menu(lobby) == 0 &&
+                      NetLib.ConnState == ConnLobby && view.InSession;
+            PublishRecruitments(view);
+        }
+
+        // ---------------------------------------------------------------- idle / recruiter
+
+        private static void TickIdle(IntPtr lobby, int onlineState, NetView view)
+        {
+            if (Clock.ElapsedMilliseconds >= _noticeUntilMs) Status = "";
+            if (lobby == IntPtr.Zero || onlineState != 7) return;
+            // sub_14034B9A0 (terminal "create a match") sets state 2 only while the library is in the lobby (0x0C).
+            if (Match(lobby) == 2 && (Flags(lobby) & 0x40) != 0) BeginRecruiting(lobby, view);
+        }
+
+        private static void BeginRecruiting(IntPtr lobby, NetView view)
+        {
+            byte[] settings = ReadSettings(lobby);
+            Members.Clear();
+            _reportedCircle = false;
+            SetPhase(Phase.Recruiting);
+            if (settings[0] != ArenaType || !view.InSession)
+            {
+                _settings = settings;
+                Status = settings[0] != ArenaType
+                    ? "Only arena matches can be played together so far; this one starts solo."
+                    : "Not in a session: this match starts solo.";
+                Log.Info("MatchNet: match type " + settings[0] + " created at the terminal; it will start solo");
+                return;
+            }
+            // The terminal wrote 1 player because the lobby's online bit is clear in MirageNet's flow (PSP: 3).
+            if (settings[4] < 2) settings[4] = ArenaPlayers;
+            WriteSettings(lobby, settings);
+            _settings = settings;
+            NetLib.ConnState = ConnRecruiting;  // PSP 0x19 -> 0x1A: recruiting as host
+            NetLib.Flags = (NetLib.Flags & ~FlagInCircle) | FlagRecruiter | FlagInGroup;
+            Broadcast(MatchWire.RecruitMessage(settings));
+            _nextRecruitMs = Clock.ElapsedMilliseconds + RecruitRepeatMs;
+            Status = "Recruiting: others can join from Mirage Link. Step into the circle and confirm to start.";
+            Log.Info("MatchNet: recruiting for arena match index " + settings[5] + " (" + Hexes(settings) + ") -> " + NetLib.Describe());
+        }
+
+        private static void TickRecruiting(IntPtr lobby, int onlineState, NetView view)
+        {
+            if (lobby == IntPtr.Zero || onlineState != 7 || Match(lobby) != 2)
+            {
+                // cancelled at the terminal (sub_14034BB50 -> 0), a transporter, or the lobby went away
+                StopRecruiting(lobby, "the recruiter cancelled or left the lobby");
+                return;
+            }
+            bool online = _settings[0] == ArenaType && view.InSession;
+            if (online)
+            {
+                for (int i = Members.Count - 1; i >= 0; i--)
+                {
+                    if (FindMember(view, Members[i].Slot) != null) continue;
+                    Log.Info("MatchNet: joiner in session slot " + Members[i].Slot + " left the session");
+                    Members.RemoveAt(i);
+                }
+                if (Clock.ElapsedMilliseconds >= _nextRecruitMs)
+                {
+                    Broadcast(MatchWire.RecruitMessage(_settings)); // for players who connected since
+                    _nextRecruitMs = Clock.ElapsedMilliseconds + RecruitRepeatMs;
+                }
+                int ready = 0;
+                foreach (MatchRoster.Member m in Members) if (m.Ready) ready++;
+                Status = string.Format("Recruiting: {0} joined, {1} in the circle. Step into the circle and confirm to start.", Members.Count, ready);
+            }
+            // The recruiter confirmed in the circle (sub_14034CD40 sets 0x200); PSP state 2 then sent the member list.
+            if ((Flags(lobby) & 0x200) == 0) return;
+            if (online) StartAsRecruiter(lobby, view);
+            else StartSolo(lobby, "not an arena match or no session");
+        }
+
+        private static void StartAsRecruiter(IntPtr lobby, NetView view)
+        {
+            List<MatchRoster.Member> playing = MatchRoster.Playing(Members, MatchWire.MaxMembers - 1);
+            foreach (MatchRoster.Member m in Members)
+            {
+                if (!playing.Contains(m)) Send(m.Slot, MatchWire.Simple(MatchWire.Cancel)); // not in the circle
+            }
+            Broadcast(MatchWire.Simple(MatchWire.RecruitEnd));
+            if (playing.Count == 0)
+            {
+                StartSolo(lobby, "nobody was in the circle");
+                return;
+            }
+            byte[] slots, numbers;
+            MatchRoster.Number(view.LocalSlot, playing, out slots, out numbers);
+            byte[] start = MatchWire.StartMessage(_settings, slots, numbers);
+            foreach (MatchRoster.Member m in playing) Send(m.Slot, start);
+            Log.Info("MatchNet: starting with " + slots.Length + " players (session slots " + Join(slots) + ")");
+            BeginMatch(lobby, view, slots, numbers);
+            _startMatch(lobby); // PSP state 2 -> sub_08A3ACA0: online state 8, match state 5
+            Log.Info("MatchNet: lobby start -> match state " + Match(lobby) + ", " + NetLib.Describe());
+        }
+
+        /// <summary>Nobody to play with: run the single-player start the terminal would have run offline.</summary>
+        private static void StartSolo(IntPtr lobby, string why)
+        {
+            Log.Info("MatchNet: starting solo (" + why + ")");
+            byte[] settings = _settings ?? ReadSettings(lobby);
+            if (settings[0] == ArenaType && settings[4] == ArenaPlayers) settings[4] = 1; // back to what the terminal wrote
+            WriteSettings(lobby, settings);
+            // sub_14034B9A0's offline branch: the match info, then state 1 (whose 0x200 handling starts the match)
+            byte* info = (byte*)Native.Rva(RvaNetInfo);
+            for (int i = 0; i < MatchWire.SettingsBytes; i++) info[i] = settings[i];
+            info[8] = 0;
+            info[0xA] = (byte)(settings[1] != 0 ? 1 : 0);
+            info[0xB] = (byte)(settings[2] == 0 ? 4 : 0);
+            *(short*)((byte*)lobby + LobbyMatch) = 1;
+            RestoreLibraryLobby();
+            Members.Clear();
+            SetPhase(Phase.Idle);
+            Status = "";
+        }
+
+        private static void StopRecruiting(IntPtr lobby, string why)
+        {
+            if (_settings != null && _settings[0] == ArenaType)
+            {
+                foreach (MatchRoster.Member m in Members) Send(m.Slot, MatchWire.Simple(MatchWire.Cancel));
+                Broadcast(MatchWire.Simple(MatchWire.RecruitEnd));
+            }
+            Log.Info("MatchNet: stopped recruiting (" + why + ")");
+            RestoreLibraryLobby();
+            Members.Clear();
+            SetPhase(Phase.Idle);
+        }
+
+        // ---------------------------------------------------------------- joiner
+
+        private static void TryJoin(IntPtr lobby, int onlineState, NetView view, byte recruiter)
+        {
+            byte[] settings;
+            if (!CanJoin || !Recruiting.TryGetValue(recruiter, out settings) || recruiter == view.LocalSlot)
+            {
+                Log.Info("MatchNet: join request ignored (phase " + _phase + ", online state " + onlineState + ")");
+                Notice("Can't join right now: stand in the online lobby with nothing else open.");
+                return;
+            }
+            int net = LobbyNet.NetSlotOf(recruiter);
+            if (_joinMatch(lobby, net < 0 ? 0 : net) == 0) // needs library state 0x0C; sets match state 3 and the waiting pose
+            {
+                Log.Info("MatchNet: the lobby refused to join (" + NetLib.Describe() + ")");
+                return;
+            }
+            _recruiter = recruiter;
+            _reportedCircle = false;
+            NetLib.ConnState = ConnJoining; // PSP: target selected, waiting to be accepted
+            Send(recruiter, MatchWire.Simple(MatchWire.Join));
+            SetPhase(Phase.Joining);
+            Status = "Joining...";
+            Log.Info("MatchNet: asked session slot " + recruiter + " to join its match");
+        }
+
+        private static void TickJoining(IntPtr lobby, int onlineState, NetView view)
+        {
+            if (lobby == IntPtr.Zero || onlineState != 7 || Match(lobby) != 3 || FindMember(view, _recruiter) == null)
+            {
+                FailJoin(lobby, "the lobby or the recruiter went away", false);
+                return;
+            }
+            if (Clock.ElapsedMilliseconds - _phaseSinceMs > JoinTimeoutMs) FailJoin(lobby, "no answer from the recruiter", true);
+        }
+
+        private static void Accepted(IntPtr lobby, byte[] settings)
+        {
+            // PSP state 3 on 0x15 (0x08A3A670): joined; take the recruiter's settings, light the circle, state 4.
+            NetLib.ConnState = ConnJoined;
+            NetLib.Flags = (NetLib.Flags & ~FlagInCircle) | FlagInGroup;
+            _settings = settings;
+            WriteSettings(lobby, settings);
+            byte* lob = (byte*)lobby;
+            *(short*)(lob + LobbyMatch) = 4;
+            *(float*)(lob + LobbyTimer) = 0f;
+            LightCentre(lobby);
+            IntPtr local = NetPlayers.ManagerLocalPlayer;
+            if (local != IntPtr.Zero) *(uint*)((byte*)local + 0x31C) &= 0x7FFFFFFFu;
+            SetPhase(Phase.Joined);
+            Status = "Joined: step into the circle and wait for the recruiter to start.";
+            Log.Info("MatchNet: accepted for arena match index " + settings[5] + " -> " + NetLib.Describe());
+        }
+
+        private static void FailJoin(IntPtr lobby, string why, bool tellRecruiter)
+        {
+            Log.Info("MatchNet: join failed (" + why + ")");
+            if (tellRecruiter) Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
+            RestoreLibraryLobby();
+            if (lobby != IntPtr.Zero && Match(lobby) == 3)
+            {
+                *(short*)((byte*)lobby + LobbyMatch) = 0;
+                Release();
+                _showMessage(lobby, 1, 0x1C008002, 0, 0f); // as sub_14034DD90 does when joining fails
+            }
+            SetPhase(Phase.Idle);
+            Notice("Could not join: " + why + ".");
+        }
+
+        private static void TickJoined(IntPtr lobby, int onlineState, NetView view)
+        {
+            if (lobby == IntPtr.Zero || onlineState != 7 || Match(lobby) != 4)
+            {
+                // left the circle's match at the terminal, a transporter, or the game cancelled state 4
+                Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
+                Log.Info("MatchNet: left the joined match (match state " + (lobby == IntPtr.Zero ? -1 : Match(lobby)) + ")");
+                RestoreLibraryLobby();
+                SetPhase(Phase.Idle);
+                return;
+            }
+            if (FindMember(view, _recruiter) == null)
+            {
+                Log.Info("MatchNet: the recruiter left the session");
+                RestoreLibraryLobby(); // state 4 then cancels by itself (0x1C008003)
+                SetPhase(Phase.Idle);
+                return;
+            }
+            bool inCircle = (Flags(lobby) & 0x80) != 0;
+            if (inCircle != _reportedCircle)
+            {
+                _reportedCircle = inCircle;
+                Send(_recruiter, MatchWire.ReadyMessage(inCircle));
+            }
+        }
+
+        private static void StartAsJoiner(IntPtr lobby, NetView view, MatchWire.Message m)
+        {
+            if (lobby == IntPtr.Zero || Match(lobby) != 4 || (Flags(lobby) & 0x80) == 0)
+            {
+                Log.Info("MatchNet: the match started while this player was not in the circle");
+                Send(_recruiter, MatchWire.Simple(MatchWire.Leave));
+                RestoreLibraryLobby();
+                SetPhase(Phase.Idle);
+                return;
+            }
+            int me = Array.IndexOf(m.MemberSlots, view.LocalSlot);
+            if (me < 0)
+            {
+                Log.Info("MatchNet: the start did not list this player");
+                RestoreLibraryLobby();
+                SetPhase(Phase.Idle);
+                return;
+            }
+            _settings = m.Settings;
+            WriteSettings(lobby, m.Settings);
+            BeginMatch(lobby, view, m.MemberSlots, m.MemberNumbers);
+            // State 4 (sub_14034CB20) now sees 0x18 with flags 0x20 and 0x40 and starts the match itself.
+            Log.Info("MatchNet: start received as player " + _myNumber + " of " + m.MemberSlots.Length);
+        }
+
+        // ---------------------------------------------------------------- both: start and the match itself
+
+        private static void BeginMatch(IntPtr lobby, NetView view, byte[] slots, byte[] numbers)
+        {
+            _rosterSlots = slots;
+            _rosterNumbers = numbers;
+            _myNumber = numbers[Array.IndexOf(slots, view.LocalSlot)];
+            _rosterApplied = false;
+            for (int i = 0; i < Repaired.Length; i++) Repaired[i] = false;
+            _lastArenaState = "";
+            // Match members other than me take net slots 1..n-1 in number order: the arena reads slots 1 and 2.
+            var others = new List<int>();
+            for (int n = 0; n < MatchWire.MaxMembers; n++)
+            {
+                int i = Array.IndexOf(numbers, (byte)n);
+                if (i >= 0 && slots[i] != view.LocalSlot) others.Add(slots[i]);
+            }
+            LobbyNet.PlaceMatchMembers(others);
+            byte* lob = (byte*)lobby;
+            *(uint*)(lob + LobbyFlags) |= 1u;               // the lobby's online bit: start state 5, the launcher's online branch
+            *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 1; // read by the arena (sub_14034DD50) and the name lookups
+            lob[LobbyExpected] = (byte)slots.Length;
+            lob[LobbyExpectedPrev] = 0;
+            NetLib.ConnState = ConnMembersSet;              // PSP 0x18: every member has the list
+            NetLib.Flags = NetLib.Flags | FlagMembersSet;
+            SetPhase(Phase.Starting);
+            Status = "Starting the match...";
+        }
+
+        private static void TickMatch(GameSnapshot g, NetView view)
+        {
+            // Lobby state 5 turns the library "network on" (0x18 -> 0x13, flag 0x80). On PSP the library then moved
+            // to the match's own ad-hoc group and numbered the players; here the session already connects everyone.
+            if (!_rosterApplied && NetLib.ConnState == ConnNetGame) ApplyRoster(view);
+
+            IntPtr arena = *(IntPtr*)Native.Rva(RvaArena);
+            if (_phase == Phase.Starting)
+            {
+                if (arena != IntPtr.Zero)
+                {
+                    SetPhase(Phase.Launched);
+                    Status = "In the match.";
+                    Log.Info("MatchNet: the arena match object exists (" + Native.Hex(arena) + ") -> " + NetLib.Describe());
+                }
+                else if (Clock.ElapsedMilliseconds - _phaseSinceMs > LaunchTimeoutMs)
+                {
+                    Log.Warn("MatchNet: the match did not launch within " + LaunchTimeoutMs / 1000 + " s (" + NetLib.Describe() + ")");
+                    EndMatch("launch timed out");
+                }
+                return;
+            }
+            if (arena == IntPtr.Zero)
+            {
+                EndMatch("the arena match ended");
+                return;
+            }
+            LogArena(arena);
+            RepairMatchPlayers();
+        }
+
+        private static void ApplyRoster(NetView view)
+        {
+            int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
+            for (int i = 0; i < NetLib.MaxSlots; i++) words[i] = -1;
+            words[0] = _myNumber;
+            for (int i = 0; i < _rosterSlots.Length; i++)
+            {
+                if (_rosterSlots[i] == view.LocalSlot) continue;
+                int net = LobbyNet.NetSlotOf(_rosterSlots[i]);
+                if (net > 0) words[net] = _rosterNumbers[i];
+                else Log.Warn("MatchNet: no net slot for session slot " + _rosterSlots[i] + " (no lobby data from it yet)");
+            }
+            *(int*)Native.Rva(NetLib.RvaPlayerCount) = _rosterSlots.Length;
+            // Profile 0 (sub_1401AD420(0) -> the name the arena sends) holds my nickname.
+            byte* p0 = NetLib.Profile(0);
+            if (p0[0] == 0)
+            {
+                byte* nick = (byte*)Native.Rva(NetLib.RvaNickname);
+                for (int i = 0; i < 16 && nick[i] != 0; i++) p0[i] = nick[i];
+            }
+            NetLib.RequestedMode = 3; // sub_1401ACC10: mode 3, conn 0x1B
+            NetLib.GameUpdate();
+            _rosterApplied = true;
+            Log.Info(string.Format("MatchNet: players numbered (me {0}, words {1} {2} {3}, count {4}) -> {5}", _myNumber,
+                words[0], words[1], words[2], _rosterSlots.Length, NetLib.Describe()));
+        }
+
+        /// <summary>
+        /// The PSP's match branch of the player network setup (0x08989878, modes 7/8), which the PC reduced to the
+        /// number/colour call: local player kind 3; remote players kind 4, the remote flag, the sender's name and gauge
+        /// id, and co-op (ally) flags. Runs for players the arena created since the last frame.
+        /// </summary>
+        private static void RepairMatchPlayers()
+        {
+            byte* info = (byte*)Native.Rva(RvaNetInfo);
+            GameState.ForEachPlayer(p =>
+            {
+                if (p.Dying) return;
+                byte* pl = (byte*)p.Address;
+                if ((*(uint*)(pl + 0x318) & 0x80000000u) == 0) return; // not set up for the network yet
+                byte* manager = *(byte**)(pl + 0x360);
+                if (manager == null) return;
+                int mode = *(int*)(manager + 0x154);
+                if (mode != 7 && mode != 8) return;
+                int net = pl[PlayerSync.NetId];
+                if (net >= NetLib.MaxSlots) return;
+                byte kind = pl[PlayerSync.Kind];
+                if (net == 0)
+                {
+                    if (kind == 3) return;
+                    pl[PlayerSync.Kind] = 3;
+                    byte* a0 = NetLib.SlotA(0);
+                    byte* p0 = NetLib.Profile(0);
+                    for (int i = 0; i < NetLib.ProfileBytes; i++) { pl[0x710 + i] = p0[i]; a0[0x10 + i] = p0[i]; }
+                    PlayerSync.TerminateNickname(pl + 0x710);
+                    a0[0x9A] = info[8];
+                    a0[0x9D] = info[0xA];
+                    a0[0x9E] = info[0xB];
+                    if (!Repaired[0])
+                    {
+                        Repaired[0] = true;
+                        Log.Info("MatchNet: local match player set up (kind 3, number " + pl[PlayerSync.Number] + ", team " + info[0xA] + ")");
+                    }
+                    return;
+                }
+                if (kind == 4) return;
+                byte* a = NetLib.SlotA(net);
+                pl[PlayerSync.Kind] = 4;
+                *(uint*)(pl + 0x318) |= 0x40000000u;  // remote
+                for (int i = 0; i < NetLib.ProfileBytes; i++) pl[0x710 + i] = a[0x10 + i];
+                PlayerSync.TerminateNickname(pl + 0x710);
+                byte* gauge = *(byte**)(pl + 0x70);
+                if (gauge != null) *(int*)(gauge + 0xB0) = *(int*)(a + 0x0C);
+                bool ally = a[0x01] == 5 || (info[0xA] != 0 && info[0xA] == a[0x9D]);
+                if (ally)
+                {
+                    *(uint*)(pl + 0x318) &= 0xDFFFFFFFu;
+                    uint f = *(uint*)(pl + 0x190);
+                    *(uint*)(pl + 0x190) = (f & 0xFFFEFFFDu) | 0x20000u;
+                }
+                else
+                {
+                    *(uint*)(pl + 0x318) |= 0x20000000u;
+                    *(uint*)(pl + 0x190) = (*(uint*)(pl + 0x190) & 0xFFFDFFFFu) | 0x10002u;
+                }
+                if (!Repaired[net])
+                {
+                    Repaired[net] = true;
+                    Log.Info(string.Format("MatchNet: remote match player in net slot {0} set up (kind 4, number {1}, {2})", net,
+                        pl[PlayerSync.Number], ally ? "ally" : "opponent"));
+                }
+            });
+        }
+
+        /// <summary>
+        /// The arena object's phase and sub-steps, the slot states it sees and the local player's setup, whenever any
+        /// of them changes (what the first match tests need to show).
+        /// </summary>
+        private static void LogArena(IntPtr arena)
+        {
+            byte* a = (byte*)arena;
+            string local = "no local player";
+            IntPtr lp = NetPlayers.ManagerLocalPlayer;
+            if (lp != IntPtr.Zero)
+            {
+                byte* pl = (byte*)lp;
+                byte* manager = *(byte**)(pl + 0x360);
+                local = string.Format("local kind {0} number {1} mode {2}", pl[PlayerSync.Kind], pl[PlayerSync.Number],
+                    manager == null ? -1 : *(int*)(manager + 0x154));
+            }
+            string s = string.Format("phase {0} steps {1}/{2}/{3} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
+                "A1 payload {11} A2 payload {12}; {13}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
+                a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
+                NetLib.SlotA(1)[1], NetLib.SlotA(2)[1], local);
+            if (s == _lastArenaState) return;
+            _lastArenaState = s;
+            Log.Info("MatchNet: arena " + s);
+        }
+
+        private static void EndMatch(string why)
+        {
+            Log.Info("MatchNet: " + why + " -> " + NetLib.Describe());
+            *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0; // MirageNet's lobby flow runs with the flag clear
+            _rosterSlots = null;
+            _rosterNumbers = null;
+            Members.Clear();
+            SetPhase(Phase.Idle);
+            Status = "";
+            LobbyNet.MatchEnded(why);
+        }
+
+        // ---------------------------------------------------------------- messages
+
+        private static void ProcessInbox(NetView view, IntPtr lobby)
+        {
+            KeyValuePair<byte, byte[]> e;
+            while (Inbox.TryDequeue(out e))
+            {
+                MatchWire.Message m;
+                if (!MatchWire.TryRead(e.Value, out m))
+                {
+                    Log.Info("MatchNet: dropped a malformed match message from session slot " + e.Key);
+                    continue;
+                }
+                byte from = e.Key;
+                if (from == view.LocalSlot) continue;
+                switch (m.Kind)
+                {
+                    case MatchWire.Recruit: Recruiting[from] = m.Settings; break;
+                    case MatchWire.RecruitEnd: Recruiting.Remove(from); break;
+                    case MatchWire.Join: OnJoin(from); break;
+                    case MatchWire.Ready: OnMemberReady(from, m.Value != 0); break;
+                    case MatchWire.Leave: OnMemberLeave(from); break;
+                    case MatchWire.Accept:
+                        if (_phase == Phase.Joining && from == _recruiter && lobby != IntPtr.Zero) Accepted(lobby, m.Settings);
+                        break;
+                    case MatchWire.Deny:
+                        if (_phase == Phase.Joining && from == _recruiter)
+                            FailJoin(lobby, m.Value == MatchWire.DenyFull ? "the match is full" : "the recruiter is not recruiting", false);
+                        break;
+                    case MatchWire.Cancel:
+                        if ((_phase == Phase.Joined || _phase == Phase.Joining) && from == _recruiter)
+                        {
+                            Log.Info("MatchNet: the recruiter called the match off");
+                            if (_phase == Phase.Joining) FailJoin(lobby, "the recruiter called the match off", false);
+                            else { RestoreLibraryLobby(); SetPhase(Phase.Idle); Notice("The recruiter called the match off."); }
+                        }
+                        break;
+                    case MatchWire.Start:
+                        if (_phase == Phase.Joined && from == _recruiter) StartAsJoiner(lobby, view, m);
+                        break;
+                }
+            }
+        }
+
+        private static void OnJoin(byte from)
+        {
+            if (_phase != Phase.Recruiting || _settings == null || _settings[0] != ArenaType)
+            {
+                Send(from, MatchWire.DenyMessage(MatchWire.DenyNotRecruiting));
+                return;
+            }
+            if (Members.Exists(x => x.Slot == from))
+            {
+                Send(from, MatchWire.AcceptMessage(_settings)); // a retry
+                return;
+            }
+            int limit = Math.Min(MatchWire.MaxMembers, Math.Max(2, (int)_settings[4])) - 1;
+            if (Members.Count >= limit)
+            {
+                Send(from, MatchWire.DenyMessage(MatchWire.DenyFull));
+                Log.Info("MatchNet: session slot " + from + " asked to join a full match");
+                return;
+            }
+            Members.Add(new MatchRoster.Member { Slot = from });
+            Send(from, MatchWire.AcceptMessage(_settings));
+            Log.Info("MatchNet: session slot " + from + " joined (" + Members.Count + " joined)");
+        }
+
+        private static void OnMemberReady(byte from, bool ready)
+        {
+            if (_phase != Phase.Recruiting) return;
+            MatchRoster.Member m = Members.Find(x => x.Slot == from);
+            if (m == null) return;
+            m.Ready = ready;
+            Log.Info("MatchNet: session slot " + from + (ready ? " stepped into" : " left") + " the circle");
+        }
+
+        private static void OnMemberLeave(byte from)
+        {
+            if (_phase != Phase.Recruiting) return;
+            if (Members.RemoveAll(x => x.Slot == from) > 0) Log.Info("MatchNet: session slot " + from + " left the match");
+        }
+
+        // ---------------------------------------------------------------- helpers
+
+        private static void DropGoneRecruiters(NetView view)
+        {
+            if (Recruiting.Count == 0) return;
+            if (!view.InSession)
+            {
+                Recruiting.Clear();
+                return;
+            }
+            foreach (byte slot in new List<byte>(Recruiting.Keys))
+                if (FindMember(view, slot) == null) Recruiting.Remove(slot);
+        }
+
+        private static void PublishRecruitments(NetView view)
+        {
+            Recruitment[] shown = Recruitments;
+            bool same = shown.Length == Recruiting.Count;
+            if (same)
+            {
+                foreach (Recruitment r in shown)
+                {
+                    byte[] s;
+                    if (!Recruiting.TryGetValue(r.Slot, out s) || !ReferenceEquals(s, r.Settings)) { same = false; break; }
+                }
+            }
+            if (same) return;
+            var list = new List<Recruitment>();
+            foreach (KeyValuePair<byte, byte[]> kv in Recruiting) list.Add(new Recruitment { Slot = kv.Key, Settings = kv.Value });
+            Recruitments = list.ToArray();
+        }
+
+        private static Member FindMember(NetView view, byte slot)
+        {
+            foreach (Member m in view.Members) if (m.Slot == slot) return m;
+            return null;
+        }
+
+        /// <summary>Back to the plain online lobby: library state 0x0C without the match flags.</summary>
+        private static void RestoreLibraryLobby()
+        {
+            if (NetLib.Mode == 2) NetLib.ConnState = ConnLobby;
+            NetLib.Flags = NetLib.Flags & ~(FlagRecruiter | FlagInGroup | FlagMembersSet);
+        }
+
+        private static void Release()
+        {
+            IntPtr local = NetPlayers.ManagerLocalPlayer;
+            if (local != IntPtr.Zero && *(int*)((byte*)local + 0x304) == 0x1C) _unfreeze(local);
+        }
+
+        private static void LightCentre(IntPtr lobby)
+        {
+            int id = *(int*)((byte*)lobby + LobbyCentre);
+            IntPtr gimmick = _gimmick(id);
+            if (gimmick == IntPtr.Zero) return;
+            *(uint*)((byte*)gimmick + 0x190) |= 0x20000u;
+            *(short*)((byte*)gimmick + 0x1C4) = 0x14C;
+            _scriptMessage(id, Native.Rva(RvaLightingText), 1);
+        }
+
+        /// <summary>A message for Mirage Link that stays up for a few seconds after the phase went back to idle.</summary>
+        private static void Notice(string text)
+        {
+            Status = text;
+            _noticeUntilMs = Clock.ElapsedMilliseconds + NoticeMs;
+        }
+
+        private static void SetPhase(Phase p)
+        {
+            if (p != _phase) Log.Info("MatchNet: " + _phase + " -> " + p);
+            _phase = p;
+            _phaseSinceMs = Clock.ElapsedMilliseconds;
+        }
+
+        private static int Match(IntPtr lobby) { return *(short*)((byte*)lobby + LobbyMatch); }
+        private static int Menu(IntPtr lobby) { return *(short*)((byte*)lobby + LobbyMenu); }
+        private static uint Flags(IntPtr lobby) { return *(uint*)((byte*)lobby + LobbyFlags); }
+
+        private static byte[] ReadSettings(IntPtr lobby)
+        {
+            var s = new byte[MatchWire.SettingsBytes];
+            for (int i = 0; i < s.Length; i++) s[i] = ((byte*)lobby)[LobbySettings + i];
+            return s;
+        }
+
+        private static void WriteSettings(IntPtr lobby, byte[] s)
+        {
+            for (int i = 0; i < s.Length; i++) ((byte*)lobby)[LobbySettings + i] = s[i];
+        }
+
+        private static void Send(byte toSlot, byte[] payload) { NetService.SendEvent(toSlot, payload); }
+        private static void Broadcast(byte[] payload) { NetService.SendEvent(Session.ToAll, payload); }
+
+        private static string Hexes(byte[] b) { return BitConverter.ToString(b).Replace('-', ' '); }
+        private static string Join(byte[] b) { return string.Join(",", Array.ConvertAll(b, x => x.ToString())); }
+
+        private static T Bind<T>(long rva, string expected) where T : class
+        {
+            byte[] want = Hex(expected);
+            byte* p = (byte*)Native.Rva(rva);
+            for (int i = 0; i < want.Length; i++)
+                if (p[i] != want[i]) throw new InvalidOperationException("function at RVA 0x" + rva.ToString("X") + " does not match");
+            return (T)(object)Marshal.GetDelegateForFunctionPointer(Native.Rva(rva), typeof(T));
+        }
+
+        private static byte[] Hex(string s)
+        {
+            string[] parts = s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var b = new byte[parts.Length];
+            for (int i = 0; i < parts.Length; i++) b[i] = Convert.ToByte(parts[i], 16);
+            return b;
+        }
+    }
+
+    /// <summary>Who plays and with which number: pure logic, unit-tested (tests/MatchTests.cs).</summary>
+    public static class MatchRoster
+    {
+        public sealed class Member
+        {
+            public byte Slot;   // session slot
+            public bool Ready;  // in the centre circle
+        }
+
+        /// <summary>Joiners standing in the circle, in the order they joined, at most <paramref name="limit"/>.</summary>
+        public static List<Member> Playing(IList<Member> joined, int limit)
+        {
+            var r = new List<Member>();
+            foreach (Member m in joined)
+            {
+                if (r.Count >= limit) break;
+                if (m.Ready) r.Add(m);
+            }
+            return r;
+        }
+
+        /// <summary>
+        /// Player numbers as the PSP gave them (the order of the match group): the recruiter 0, then the joiners in
+        /// order. Returns parallel arrays, recruiter first.
+        /// </summary>
+        public static void Number(byte recruiterSlot, IList<Member> playing, out byte[] slots, out byte[] numbers)
+        {
+            slots = new byte[playing.Count + 1];
+            numbers = new byte[playing.Count + 1];
+            slots[0] = recruiterSlot;
+            numbers[0] = 0;
+            for (int i = 0; i < playing.Count; i++)
+            {
+                slots[i + 1] = playing[i].Slot;
+                numbers[i + 1] = (byte)(i + 1);
+            }
+        }
+
+        /// <summary>
+        /// Net slots for a match: the other members take 1..n in the order given; everyone else keeps their slot if it
+        /// is free, else the next free one (presence ends with the lobby, so nothing still points at the old slots).
+        /// <paramref name="current"/> maps session slot -> net slot; the result is a new map.
+        /// </summary>
+        public static Dictionary<int, int> PlaceMembers(IDictionary<int, int> current, IList<int> membersInOrder, int maxSlots)
+        {
+            var result = new Dictionary<int, int>();
+            var taken = new bool[maxSlots];
+            taken[0] = true;
+            for (int i = 0; i < membersInOrder.Count && i + 1 < maxSlots; i++)
+            {
+                result[membersInOrder[i]] = i + 1;
+                taken[i + 1] = true;
+            }
+            var rest = new List<KeyValuePair<int, int>>(current);
+            rest.Sort((a, b) => a.Value.CompareTo(b.Value));
+            var displaced = new List<int>();
+            foreach (KeyValuePair<int, int> kv in rest) // first everyone whose slot is still free keeps it
+            {
+                if (result.ContainsKey(kv.Key)) continue;
+                int net = kv.Value;
+                if (net <= 0 || net >= maxSlots || taken[net]) { displaced.Add(kv.Key); continue; }
+                result[kv.Key] = net;
+                taken[net] = true;
+            }
+            foreach (int session in displaced) // then the ones a member moved into take what is left
+            {
+                for (int i = 1; i < maxSlots; i++)
+                {
+                    if (taken[i]) continue;
+                    result[session] = i;
+                    taken[i] = true;
+                    break;
+                } // no room: it gets a slot again when one frees up
+            }
+            return result;
+        }
+    }
+}

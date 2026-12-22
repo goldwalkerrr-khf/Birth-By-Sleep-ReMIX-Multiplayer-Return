@@ -46,6 +46,9 @@ namespace MirageNet.UI
         private readonly CheckBox _ghostTest = new CheckBox();
         private readonly CheckBox _playerSync = new CheckBox();
         private readonly Label _lobbyStatus = new Label();
+        private readonly Button _joinMatch = new Button();
+        private readonly Label _matchStatus = new Label();
+        private int _joinMatchSlot = -1;
         private readonly System.Windows.Forms.Timer _timer = new System.Windows.Forms.Timer();
         private readonly bool _startVisible;
         private List<LobbyInfo> _shownLobbies;
@@ -187,7 +190,7 @@ namespace MirageNet.UI
 
             // Row 2: session + players
             var sessionBox = new GroupBox { Text = "Session", Dock = DockStyle.Fill };
-            var sessionTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 58, WrapContents = true };
+            var sessionTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 90, WrapContents = true };
             _sessionStatus.AutoSize = true;
             _sessionStatus.Margin = new Padding(0, 7, 12, 0);
             _sessionStatus.Text = "Not connected";
@@ -213,6 +216,16 @@ namespace MirageNet.UI
             _lobbyStatus.Margin = new Padding(8, 7, 0, 0);
             _lobbyStatus.ForeColor = SystemColors.GrayText;
             sessionTop.Controls.Add(_lobbyStatus);
+            _joinMatch.Text = "Join arena match";
+            _joinMatch.AutoSize = true;
+            _joinMatch.Height = 26;
+            _joinMatch.Enabled = false;
+            _joinMatch.Click += (s, e) => { if (_joinMatchSlot >= 0) MatchNet.RequestJoin(_joinMatchSlot); };
+            sessionTop.SetFlowBreak(_lobbyStatus, true);
+            sessionTop.Controls.Add(_joinMatch);
+            _matchStatus.AutoSize = true;
+            _matchStatus.Margin = new Padding(8, 7, 0, 0);
+            sessionTop.Controls.Add(_matchStatus);
             _players.Dock = DockStyle.Fill;
             _players.View = View.Details;
             _players.FullRowSelect = true;
@@ -448,6 +461,7 @@ namespace MirageNet.UI
             string lobbyText = LobbyNet.Installed ? LobbyNet.Status : "(lobby networking unavailable on this build)";
             if (LobbyNet.LastError.Length > 0) lobbyText += "  — stopped: " + LobbyNet.LastError;
             _lobbyStatus.Text = lobbyText;
+            UpdateMatch(v);
 
             GameSnapshot g = GameState.Latest;
             string game = GameBuild.IsSupported ? "Game: " + (g.HasLocalPlayer
@@ -456,6 +470,28 @@ namespace MirageNet.UI
                   + string.Format("   |   {0:0} fps{1}", FrameHook.FramesPerSecond, Research.Enabled ? "   |   research mode on" : "")
                 : (GameBuild.Description ?? "Game build not checked");
             _gameStatus.Text = game;
+        }
+
+        /// <summary>The "Join" button for a match another player recruits for, and what MatchNet is doing.</summary>
+        private void UpdateMatch(NetView v)
+        {
+            MatchNet.Recruitment[] open = MatchNet.Recruitments;
+            MatchNet.Recruitment pick = null;
+            foreach (MatchNet.Recruitment r in open)
+            {
+                if (r.Slot == v.LocalSlot) continue;
+                if (pick == null || r.Slot < pick.Slot) pick = r;
+            }
+            string name = null;
+            if (pick != null) foreach (Member m in v.Members) if (m.Slot == pick.Slot) name = m.Name;
+            _joinMatchSlot = pick != null && name != null ? pick.Slot : -1;
+            string text = _joinMatchSlot >= 0 ? "Join " + name + "'s arena match" : "Join arena match";
+            if (_joinMatch.Text != text) _joinMatch.Text = text;
+            _joinMatch.Enabled = MatchNet.Installed && _joinMatchSlot >= 0 && MatchNet.CanJoin;
+            string status = !MatchNet.Installed ? "" : MatchNet.Status.Length > 0 ? MatchNet.Status
+                : _joinMatchSlot >= 0 && !MatchNet.CanJoin ? "To join, stand in the online lobby with no menu open."
+                : _joinMatchSlot < 0 ? "Create a match at the lobby terminal to recruit; others join here." : "";
+            if (_matchStatus.Text != status) _matchStatus.Text = status;
         }
 
         private void UpdatePlayers(NetView v)
