@@ -37,6 +37,7 @@ namespace MirageNet.Game
         private const int LobbyCentre = 0x7C;       // centre circle gimmick id
         private const int LobbyExpected = 0x96;     // players the recruiter waits for (launcher, netinfo +9)
         private const int LobbyExpectedPrev = 0x97;
+        private const long RvaBonusIndex = 0x80E088;  // dword: the battle whose bonus challenge applies (16 at start-up)
         private const int LobbySettings = 0xB8;     // 8 bytes: type, options, max players (+4), match index (+5)...
 
         // ---- globals
@@ -215,6 +216,10 @@ namespace MirageNet.Game
                 return b.ToArray();                                                            // -> back to "test eax, eax"
             });
 
+            // sub_14034CD40, the recruiter's start, stores the battle's index for the bonus challenge (BeginMatch does it
+            // for joiners): mov [0x80E088], eax.
+            Verify(0x34CE96, "89 05 EC 11 4C 00");
+
             // The script command IsNowGameMaster (0x1402CB000) was hard-wired to answer 1 on PC; the PSP (0x089EAE30)
             // answered the library's IsGameMaster, which only the match's host had. The arena's scripts use it to
             // decide who runs the enemies, and the enemies of everyone else follow the host's records in channel A
@@ -263,7 +268,7 @@ namespace MirageNet.Game
         {
             try
             {
-                if (lobby == IntPtr.Zero) return 0;
+                if (lobby == IntPtr.Zero || ReactionTaken) return 0;
                 int match = Match(lobby);
                 Log.Info("MatchNet: terminal used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
                 if (match == 0 && _phase == Phase.Idle && _offered >= 0 && (Flags(lobby) & 0x80) == 0 && !GameUi.Asking)
@@ -277,13 +282,13 @@ namespace MirageNet.Game
                             RequestJoin(recruiter);
                             return;
                         }
-                        _openTerminal = true; // after the box has closed, as if the player had used the terminal
+                        OpenTerminalSoon(); // after the box has closed, as if the player had used the terminal
                     })) return 0;
                 }
                 if (match == 0 && _phase == Phase.Idle && InGameLink.Available && InGameLink.Enabled && !GameUi.Asking &&
                     GameUi.Ask("Open the arena terminal, or Mirage Link?", yes =>
                     {
-                        if (yes) _openTerminal = true;
+                        if (yes) OpenTerminalSoon();
                         else InGameLink.RequestOpen("the arena terminal");
                     }, "Terminal", "Mirage Link")) return 0;
                 return _terminal(lobby);
@@ -295,7 +300,21 @@ namespace MirageNet.Game
             }
         }
 
-        private static bool _openTerminal;
+        private static long _openTerminalSinceMs = -1;   // the player chose the terminal; it opens once the question is gone
+        private const long OpenTerminalMs = 3000;
+
+        private static void OpenTerminalSoon() { _openTerminalSinceMs = Clock.ElapsedMilliseconds; }
+
+        /// <summary>
+        /// The player's button already belongs to a message box, a question or Mirage Link's window. The player still
+        /// stands at the terminal or circle, so the press that answers a question reaches the reaction as well: it
+        /// opened the arena terminal on top of Mirage Link (2026-12-22, seventh test).
+        /// </summary>
+        private static bool ReactionTaken
+        {
+            get { return MatchRules.ReactionTaken(GameUi.Asking, GameUi.BoxOpen, InGameLink.Busy, _openTerminalSinceMs >= 0); }
+        }
+
         private static long _nextHubLookupMs;
         private static IntPtr _hubMissLogged;
 
@@ -364,7 +383,7 @@ namespace MirageNet.Game
         {
             try
             {
-                if (lobby == IntPtr.Zero) return 0;
+                if (lobby == IntPtr.Zero || ReactionTaken) return 0;
                 int match = Match(lobby);
                 Log.Info("MatchNet: centre circle used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
                 if (match == 1 || match == 2) return _enterCircle(lobby); // the start question follows and releases the lock
@@ -443,10 +462,16 @@ namespace MirageNet.Game
             }
             if (g.World == WorldMirageArena) WatchInputLock(lobby);
             if (lobby != IntPtr.Zero && onlineState == 7) EnsureHub(lobby);
-            if (_openTerminal)
+            if (_openTerminalSinceMs >= 0)
             {
-                _openTerminal = false;
-                if (lobby != IntPtr.Zero && Match(lobby) == 0 && GameUi.Idle) _terminal(lobby);
+                // The question's box is still closing when its answer arrives; wait until it is gone.
+                bool possible = lobby != IntPtr.Zero && Match(lobby) == 0;
+                if (possible && GameUi.Idle)
+                {
+                    _openTerminalSinceMs = -1;
+                    Log.Info("MatchNet: opening the terminal -> " + _terminal(lobby));
+                }
+                else if (!possible || Clock.ElapsedMilliseconds - _openTerminalSinceMs > OpenTerminalMs) _openTerminalSinceMs = -1;
             }
             CanJoin = _phase == Phase.Idle && lobby != IntPtr.Zero && onlineState == 7 && Match(lobby) == 0 && MenuIdle(lobby) &&
                       NetLib.ConnState == ConnLobby && view.InSession && *(int*)((byte*)lobby + LobbyCentre) >= 1;
@@ -869,6 +894,10 @@ namespace MirageNet.Game
             byte* lob = (byte*)lobby;
             *(uint*)(lob + LobbyFlags) |= 1u;               // the lobby's online bit: start state 5, the launcher's online branch
             *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 1; // read by the arena (sub_14034DD50) and the name lookups
+            // Which battle's bonus challenge counts and pays (CBonusMgr, docs/RE-NOTES.md §18). Only the recruiter's
+            // start question stores it; a joiner kept the initial 16, one past the table, and its results screen read
+            // memory behind it ("Bonus x19123176.00", 9999 medals; 2026-12-22, seventh test).
+            if (_settings != null && _settings[5] < MatchWire.ArenaBattles) *(int*)Native.Rva(RvaBonusIndex) = _settings[5];
             lob[LobbyExpected] = (byte)slots.Length;
             lob[LobbyExpectedPrev] = 0;
             NetLib.ConnState = ConnMembersSet;              // PSP 0x18: every member has the list
@@ -1042,8 +1071,8 @@ namespace MirageNet.Game
 
         /// <summary>
         /// The PSP's match branch of the player network setup (0x08989878, modes 7/8), which the PC reduced to the
-        /// number/colour call: local player kind 3; remote players kind 4, the remote flag, the sender's name and gauge
-        /// id, and co-op (ally) flags. Runs for players the arena created since the last frame.
+        /// number/colour call: local player kind 3; remote players kind 4, the remote flag, the sender's name, and
+        /// co-op (ally) flags. Runs for players the arena created since the last frame.
         /// </summary>
         private static void RepairMatchPlayers()
         {
@@ -1084,8 +1113,7 @@ namespace MirageNet.Game
                 *(uint*)(pl + 0x318) |= 0x40000000u;  // remote
                 for (int i = 0; i < NetLib.ProfileBytes; i++) pl[0x710 + i] = a[0x10 + i];
                 PlayerSync.TerminateNickname(pl + 0x710);
-                byte* gauge = *(byte**)(pl + 0x70);
-                if (gauge != null) *(int*)(gauge + 0xB0) = *(int*)(a + 0x0C);
+                // The body colour (A[net] +0x0C) follows with the first unpacked packet (PlayerSync.TakeColour).
                 bool ally = a[0x01] == 5 || (info[0xA] != 0 && info[0xA] == a[0x9D]);
                 if (ally)
                 {
@@ -1127,11 +1155,11 @@ namespace MirageNet.Game
             int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
             string s = string.Format("phase {0} steps {1}/{2}/{3} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
                 "host block phase mine {11} A1 {12}; A1 payload {13} number {14} (word {15}) class {16} handle {17}; A2 payload {18}; " +
-                "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24} (A1 status {25})", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
+                "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
                 a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
                 a0[0x44], a1[0x44], a1[1], a1[0x9A], words[1], a1[0x9B], *(int*)(a1 + 0x94) > 0 ? "yes" : "no", a2[1],
                 *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local, NetLib.GameMaster,
-                EnemyRecords(a0), EnemyRecords(a1), a1[0x02]); // the enemies' reader skips a buffer whose +0x02 is 1 or 3
+                EnemyRecords(a0), EnemyRecords(a1));
             // In the arena room the match preload (sub_14034F270) has loaded every class in the match's class mask;
             // phase 3 creates a remote player only if its model is there (else error 0x1C008001). Checking earlier,
             // in the lobby, would only show the lobby's own character.
@@ -1478,6 +1506,15 @@ namespace MirageNet.Game
         {
             if ((mask & 4) == 0 || menuOpen || boxOpen) return false;
             return !(inLobby && inCircle && (matchState == 1 || matchState == 2));
+        }
+
+        /// <summary>
+        /// Whether a press at the terminal or centre circle already went to something else: a question of ours, any
+        /// message box (also while it closes), Mirage Link's window, or the terminal about to open.
+        /// </summary>
+        public static bool ReactionTaken(bool asking, bool boxOpen, bool linkBusy, bool terminalComing)
+        {
+            return asking || boxOpen || linkBusy || terminalComing;
         }
 
         /// <summary>The shortest time between two info banners of the same kind about the same player.</summary>

@@ -24,6 +24,9 @@ namespace MirageNet.Game
         public static bool Available { get; private set; }
         public static bool IsOpen { get { return _handle != 0; } }
 
+        /// <summary>The window is open, or was asked for and opens as soon as the game is free.</summary>
+        public static bool Busy { get { return _handle != 0 || _requested != null; } }
+
         // the game's pad state (docs/RE-NOTES.md §15): PSP button bits, read through sub_1400ECD90 / sub_1400ECD40
         private const long RvaPadPressed = 0x8F64930, RvaPadEdge = 0x8F64934, RvaPadRepeat = 0x8F6493C, RvaPadLock = 0x8F6499C;
         private const long RvaConfirmButton = 0x8221C0, RvaCancelButton = 0x8221C4; // words (sub_140547C70 / C60)

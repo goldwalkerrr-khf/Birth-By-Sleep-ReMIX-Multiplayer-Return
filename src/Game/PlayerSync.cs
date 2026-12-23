@@ -29,7 +29,8 @@ namespace MirageNet.Game
 
         // ---- player object (PC offset; PSP offset)
         private const int HandleAlt = 0x08;          // GetHandle (vfunc +0x38) = [+0x1D8] or else [+0x08]
-        private const int Gauge = 0x70;              // PSP +0x48: object with the id word (+0xB0; PSP +0x80)
+        private const int Model = 0x70;              // PSP +0x48: the drawn model
+        private const int ModelColour = 0xB0;        // in the model (PSP +0x80): body colour, 0xAABBGGRR; alpha 0 hides the body
         private const int MotionPlayer = 0x78;       // PSP +0x4C
         private const int Transform = 0x80;          // PSP +0x50: +0x20 previous position, +0x30 position, +0xB0 velocity, +0x170 flags
         private const int Rotation = 0x100;          // PSP +0xA0 (x, y, z, w)
@@ -220,14 +221,17 @@ namespace MirageNet.Game
             {
                 for (int i = 0; i < 0x26; i++) slot[0x10 + i] = pl[Profile + i];
                 for (int i = 0; i < 8; i++) slot[0x36 + i] = pl[Profile2 + i];
-                // +0x0C: the PSP refreshed an id word here every frame; the PC setup (sub_140270EB0, repaired by
-                // MirageNet) stores the same value once, which is all the receiver uses.
                 slot[0x03] = pl[Field741];
             }
             else if (kind != 3) return false;
 
             byte* transform = *(byte**)(pl + Transform);
             if (transform == null) return false;
+
+            // +0x0C: the player's own body colour (the character colour setting), in the lobby and in matches alike
+            // (PSP 0x08989878 writes it to B[0] and A[0]). The PC's setup only kept the lobby's.
+            byte* model = *(byte**)(pl + Model);
+            if (model != null) *(uint*)(slot + 0x0C) = *(uint*)(model + ModelColour);
 
             *(int*)(slot + 0x08) += 1;
             *(int*)(slot + 0x94) = GetHandle(pl);
@@ -301,6 +305,21 @@ namespace MirageNet.Game
         }
 
         /// <summary>
+        /// Whether a received body colour may be shown. The draw routine (sub_140105B20) multiplies the model's opacity
+        /// by the colour's alpha and leaves the body out at 0: the word 0 of a buffer without a colour made every arena
+        /// opponent and ally invisible except for the keyblade (2026-12-22 tests). A colour from the game is opaque.
+        /// </summary>
+        public static bool IsBodyColour(uint colour) { return (colour >> 24) >= 0x80; }
+
+        /// <summary>A remote player's body colour from its sender's buffer; without a usable one the model keeps its own.</summary>
+        private static void TakeColour(byte* pl, byte* slot)
+        {
+            byte* model = *(byte**)(pl + Model);
+            uint colour = *(uint*)(slot + 0x0C);
+            if (model != null && IsBodyColour(colour)) *(uint*)(model + ModelColour) = colour;
+        }
+
+        /// <summary>
         /// PSP 0x0898A580: a remote player (kind 2 in the lobby, 4 in a match) takes its sender's state from
         /// <paramref name="slot"/> (B[net] or A[net]). <paramref name="interval"/> is the library's per-player packet
         /// interval; <paramref name="localState"/> is the local player's action state (-1 if there is none).
@@ -317,8 +336,7 @@ namespace MirageNet.Game
                 TerminateNickname(pl + Profile);
                 for (int i = 0; i < 8; i++) pl[Profile2 + i] = slot[0x36 + i];
                 *(ushort*)(pl + Keyblade) = slot[0x9C];
-                byte* gauge = *(byte**)(pl + Gauge);
-                if (gauge != null) *(int*)(gauge + 0xB0) = *(int*)(slot + 0x0C);
+                TakeColour(pl, slot);
                 pl[Field741] = slot[0x03];
             }
             else if (kind == 4)
@@ -326,6 +344,7 @@ namespace MirageNet.Game
                 if (slot[0x01] != 2 && slot[0x01] != 5) return false;
                 *(ushort*)(pl + Keyblade) = slot[0x9C];
                 if (pl[Number] != slot[0x9A]) return false; // PSP: the player number changed, remove the player
+                TakeColour(pl, slot);
             }
             else return false;
 
@@ -501,13 +520,13 @@ namespace MirageNet.Game
         private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
 
         /// <summary>
-        /// In the arena the other players' bodies stayed invisible, keyblade only (fifth and sixth tests, 2026-12-22).
+        /// A safety net; the arena's invisible bodies came from the body colour (IsBodyColour, docs/RE-NOTES.md §17).
         /// A body's opacity is its model's +0x8C, which only the game's fade (sub_1401D1FE0) writes. Unless the game is
         /// fading the player out on purpose, a remote match player's body is kept opaque.
         /// </summary>
         private static void KeepMatchPlayerDrawn(byte* pl, int net)
         {
-            byte* model = *(byte**)(pl + Gauge);
+            byte* model = *(byte**)(pl + Model);
             if (model == null) return;
             float alpha = *(float*)(model + ModelAlpha);
             bool fading = (*(uint*)(pl + ObjectFlags) & 2u) != 0;
@@ -536,11 +555,14 @@ namespace MirageNet.Game
         private static string DrawState(byte* pl)
         {
             if (pl == null) return "none";
-            byte* model = *(byte**)(pl + Gauge);
+            byte* model = *(byte**)(pl + Model);
             return string.Format("+0x190 {0:X8} +0x194 {1:X8} fade {2:0.00}->{3:0.00} ({4:0.0} of {5:0.0}) dt {6:0.000} +0x318 {7:X8}; model {8}",
                 *(uint*)(pl + Flags130), *(uint*)(pl + ObjectFlags), *(float*)(pl + FadeFrom), *(float*)(pl + FadeTo),
                 *(float*)(pl + FadeLeft), *(float*)(pl + FadeTime), *(float*)(pl + FrameTime), *(uint*)(pl + Flags),
-                model == null ? "none" : string.Format("opacity {0:0.00} flags {1:X8}", *(float*)(model + ModelAlpha), *(uint*)(model + ModelFlags)));
+                model == null ? "none" : string.Format("{0}, opacity {1:0.00} flags {2:X8} colour {3:X8} hidden parts {4:X} tint {5:0.00} x {6:0.00}{7}",
+                    (*(uint*)(model + ModelFlags) & 0x30000u) == 0 ? "drawn" : "NOT DRAWN", *(float*)(model + ModelAlpha), *(uint*)(model + ModelFlags),
+                    *(uint*)(model + ModelColour), *(uint*)(model + 0x44), *(float*)(model + 0x9C), *(float*)(model + 0xF0),
+                    *(long*)(model + 0xF8) == 0 ? "" : ", part opacities set"));
         }
 
         public static void ResetDrawing()

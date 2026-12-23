@@ -21,6 +21,7 @@ namespace MirageNet.Core
         private static IntPtr _caveBlock;
         private static int _caveUsed;
         private const int CaveBlockSize = 0x10000;
+        private const int PatchCaveBytes = 192; // for each Install: its body and the jump back
 
         public static int Count { get { return Patches.Count; } }
 
@@ -39,8 +40,9 @@ namespace MirageNet.Core
                     throw new InvalidOperationException(string.Format("{0}: unexpected bytes at RVA 0x{1:X} (offset {2}); patch not applied", name, rva, i));
             }
 
-            long cave = AllocateCave(64);
+            long cave = AllocateCave(PatchCaveBytes);
             byte[] body = buildBody(cave);
+            if (body.Length + 5 > PatchCaveBytes) throw new InvalidOperationException(name + ": the patch code does not fit its cave");
             long back = site.ToInt64() + expected.Length;
             var code = new byte[body.Length + 5];
             Buffer.BlockCopy(body, 0, code, 0, body.Length);

@@ -32,6 +32,8 @@ namespace MirageNet.Net
 
         /// <summary>Match settings: lobby +0xB8..+0xBF (type, options, max players at +4, match index at +5...).</summary>
         public const int SettingsBytes = 8;
+        /// <summary>The arena's battles, and the entries of the game's bonus challenge table (MABonusData.mbd).</summary>
+        public const int ArenaBattles = 16;
 
         /// <summary>Players in one arena match: the match code reads net slots 1..2 only (three per match, as on PSP).</summary>
         public const int MaxMembers = 3;
@@ -145,13 +147,14 @@ namespace MirageNet.Net
         /// <summary>
         /// True if <paramref name="settings"/> are ones a recruiter sends (MatchNet.BeginRecruiting): an arena match
         /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3).
-        /// The other bytes (options, the match index at +5 and the rest) are the terminal's own, copied unchanged;
-        /// docs/RE-NOTES.md gives no range for them, so any value a terminal can write is passed on.
+        /// The match index (+5) picks one of the arena's 16 battles: the game reads two tables with it unchecked
+        /// (docs/RE-NOTES.md §18). The other bytes (options and the rest) are the terminal's own, copied unchanged;
+        /// no range is known for them, so any value a terminal can write is passed on.
         /// </summary>
         public static bool ValidSettings(byte[] settings)
         {
             if (settings == null || settings.Length != SettingsBytes) return false;
-            return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers;
+            return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers && settings[5] < ArenaBattles;
         }
 
         /// <summary>

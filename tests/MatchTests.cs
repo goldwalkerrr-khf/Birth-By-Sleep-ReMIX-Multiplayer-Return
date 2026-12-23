@@ -203,6 +203,15 @@ internal static class MatchTests
         Check(MatchRules.Gap(false, false, true, arena, 90001, l) == MatchRules.ArenaGap.TimedOut, "no arena at all for too long ends it");
     }
 
+    public static void AnswersDoNotReachTheTerminal()
+    {
+        Check(!MatchRules.ReactionTaken(false, false, false, false), "a free player uses the terminal");
+        Check(MatchRules.ReactionTaken(true, true, false, false), "a question is open");
+        Check(MatchRules.ReactionTaken(false, true, false, false), "a message box is still closing");
+        Check(MatchRules.ReactionTaken(false, false, true, false), "Mirage Link is open or about to open");
+        Check(MatchRules.ReactionTaken(false, false, false, true), "the terminal is about to open");
+    }
+
     public static void InputLockIsReleasedOnlyWhenNothingElseWould()
     {
         // the joiner in the circle (match state 4): nothing would release it

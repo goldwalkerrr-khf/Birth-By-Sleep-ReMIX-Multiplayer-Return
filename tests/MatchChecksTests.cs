@@ -56,6 +56,8 @@ internal static class MatchChecksTests
         Check(!ValidSettings(With(Settings, 4, 1)), "1 player (the recruiter raises it to 3)");
         Check(!ValidSettings(With(Settings, 4, 4)), "4 players (the arena reads 3)");
         Check(!ValidSettings(With(Settings, 4, 255)), "255 players");
+        Check(ValidSettings(With(Settings, 5, 0)) && ValidSettings(With(Settings, 5, 15)), "the arena's 16 battles");
+        Check(!ValidSettings(With(Settings, 5, 16)) && !ValidSettings(With(Settings, 5, 255)), "a battle past the game's tables");
         Check(!ValidSettings(new byte[7]), "7 bytes");
         Check(!ValidSettings(null), "none");
 

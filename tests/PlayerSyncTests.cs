@@ -27,7 +27,7 @@ internal static unsafe class PlayerSyncTests
     {
         byte* local = Alloc(0x800), remote = Alloc(0x800), slot = Alloc(0x404);
         byte* transform = Alloc(0x200), motion = Alloc(0x80), weapon = Alloc(0x300), manager = Alloc(0x200);
-        byte* remoteTransform = Alloc(0x200), gauge = Alloc(0x100);
+        byte* remoteTransform = Alloc(0x200), gauge = Alloc(0x100), localModel = Alloc(0x100);
 
         // ---- local player in the online lobby (kind 1)
         *(uint*)(local + 0x318) = 0x80000000u | 0x2001u;
@@ -37,6 +37,8 @@ internal static unsafe class PlayerSyncTests
         *(int*)(local + 0x1D8) = 0x1234;               // handle
         *(byte**)(local + 0x80) = transform;
         *(byte**)(local + 0x78) = motion;
+        *(byte**)(local + 0x70) = localModel;
+        *(uint*)(localModel + 0xB0) = 0xFF4060A0u;    // body colour
         *(byte**)(local + 0x378) = weapon;
         weapon[0x246] = 9;                             // keyblade id held by the weapon
         float* pos = (float*)(transform + 0x30); pos[0] = 12.34f; pos[1] = -5.6f; pos[2] = 78.9f;
@@ -56,6 +58,7 @@ internal static unsafe class PlayerSyncTests
         Check(PlayerSync.Pack(local, slot), "pack refused a lobby player");
         Check(*(int*)(slot + 0x08) == 1, "sequence not bumped");
         Check(*(int*)(slot + 0x94) == 0x1234, "handle");
+        Check(*(uint*)(slot + 0x0C) == 0xFF4060A0u, "the player's own body colour");
         Check(slot[0x9B] == 4, "class code " + slot[0x9B]);
         Check(slot[0x9C] == 9, "keyblade from the weapon");
         Check(*(short*)(slot + 0xF0) == 1234 && *(short*)(slot + 0xF2) == -560 && *(short*)(slot + 0xF4) == 7890, "position");
@@ -78,7 +81,6 @@ internal static unsafe class PlayerSyncTests
         *(byte**)(remote + 0x360) = manager;
         *(byte**)(remote + 0x70) = gauge;
         *(int*)(manager + 0x154) = 6;                  // lobby
-        *(int*)(slot + 0x0C) = 0x77;
         slot[0x132] = 0x42;
 
         Check(PlayerSync.Unpack(remote, slot, 2f, 0), "unpack refused a remote lobby player");
@@ -90,7 +92,7 @@ internal static unsafe class PlayerSyncTests
         Check(*(ushort*)(remote + 0x34C) == 0x101 && remote[0x34E] == 4, "motion request");
         Check(*(ushort*)(remote + 0x33E) == 9, "keyblade id");
         Check(remote[0x710] == (byte)'V', "nickname");
-        Check(*(int*)(gauge + 0xB0) == 0x77, "id word");
+        Check(*(uint*)(gauge + 0xB0) == 0xFF4060A0u, "the sender's body colour");
         Check(manager[0x1CC + 1] == 0x42, "manager byte");
         uint flags = *(uint*)(remote + 0x318);
         Check((flags & 0xC0000000u) == 0xC0000000u, "network/remote bits must survive");
@@ -108,7 +110,7 @@ internal static unsafe class PlayerSyncTests
         Check(PlayerSync.ToShort(1e9f) == short.MaxValue && PlayerSync.ToShort(-1e9f) == short.MinValue && PlayerSync.ToShort(float.NaN) == 0,
             "fixed point saturates");
 
-        foreach (byte* p in new[] { local, remote, slot, transform, motion, weapon, manager, remoteTransform, gauge })
+        foreach (byte* p in new[] { local, remote, slot, transform, motion, weapon, manager, remoteTransform, gauge, localModel })
             Marshal.FreeHGlobal((IntPtr)p);
     }
 
@@ -150,6 +152,43 @@ internal static unsafe class PlayerSyncTests
             PlayerSync.NetInfo = saved;
             foreach (byte* p in new[] { local, slot, transform, manager, info }) Marshal.FreeHGlobal((IntPtr)p);
         }
+    }
+
+    /// <summary>
+    /// A match player's body takes the colour its own game sends; a buffer without one (0: fully transparent) or with a
+    /// see-through one must not touch the model, which would then not be drawn at all.
+    /// </summary>
+    public static void MatchPlayerKeepsAVisibleColour()
+    {
+        byte* local = Alloc(0x800), remote = Alloc(0x800), slot = Alloc(0x404), manager = Alloc(0x200);
+        byte* transform = Alloc(0x200), localModel = Alloc(0x100), remoteModel = Alloc(0x100);
+        MakeRemote(remote, manager, slot);
+        remote[PlayerSync.Kind] = 4;
+        *(byte**)(remote + 0x70) = remoteModel;
+        *(int*)(manager + 0x154) = 7;
+        slot[0x01] = 5;                                // co-op match payload
+        slot[0x9A] = 1;
+        *(uint*)(remoteModel + 0xB0) = 0xFF808080u;    // what the game creates the model with
+        foreach (uint hidden in new[] { 0u, 0x00808080u, 0x01FFFFFFu, 0x7F808080u })
+        {
+            *(uint*)(slot + 0x0C) = hidden;
+            Check(PlayerSync.Unpack(remote, slot, 1f, 0), "unpack refused a match player");
+            Check(*(uint*)(remoteModel + 0xB0) == 0xFF808080u, "colour " + hidden.ToString("X8") + " would hide the body");
+        }
+        *(uint*)(slot + 0x0C) = 0;
+
+        // the sender's side of a match (kind 3) fills the colour in
+        *(uint*)(local + 0x318) = 0x80000000u;
+        local[PlayerSync.Kind] = 3;
+        *(byte**)(local + 0x80) = transform;
+        *(byte**)(local + 0x70) = localModel;
+        *(uint*)(localModel + 0xB0) = 0xFF2040C0u;
+        byte* sent = Alloc(0x404);
+        Check(PlayerSync.Pack(local, sent) && *(uint*)(sent + 0x0C) == 0xFF2040C0u, "a match player must send its colour");
+        *(uint*)(slot + 0x0C) = *(uint*)(sent + 0x0C);
+        Check(PlayerSync.Unpack(remote, slot, 1f, 0) && *(uint*)(remoteModel + 0xB0) == 0xFF2040C0u, "the sender's colour arrives");
+
+        foreach (byte* p in new[] { local, remote, slot, manager, transform, localModel, remoteModel, sent }) Marshal.FreeHGlobal((IntPtr)p);
     }
 
     /// <summary>A remote lobby player (kind 2, number 1) with a manager, and a sender buffer that unpacks cleanly.</summary>

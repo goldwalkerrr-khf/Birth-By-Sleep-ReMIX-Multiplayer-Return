@@ -257,7 +257,7 @@ controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0
   instead moves toward `+0x760` (position + velocity) with factor 1/budget (clamped to 1/8..1) through the transform
   velocity, spending 1 per frame.
 * **Buffer layout** (same on both platforms; the state block the handlers read starts at +0x94): +0x08 sequence
-  (bumped every frame by the writer), +0x0C id word, +0x10 profile (0x26 bytes, nickname), +0x36 (8 bytes), +0x94
+  (bumped every frame by the writer), +0x0C body colour (§17), +0x10 profile (0x26 bytes, nickname), +0x36 (8 bytes), +0x94
   handle, +0x9B class code (4 Ventus, 5 Aqua, 6 Terra; the lobby compares it with the **raw** class at player
   `+0x33C`, so codes 1–3 fail the check), +0x9C keyblade, +0xC2 state time/2, +0xC4 action state, +0xC5 sub-state,
   +0xC8…+0xD4 flags, +0xDC/+0xDE motion request, +0xE4 motion, +0xE6 motion frame, +0xEC/+0xEE motion arguments,
@@ -346,7 +346,7 @@ How the PSP took players from the online lobby into one arena match, what the PC
   `+0x9A` = the slot's player number.
 * **Gutted: the match branch of the player setup.** `sub_140270EB0` in manager modes 7/8 only calls
   `sub_140270C80`. PSP `0x08989878` also set the local player to kind 3 (name into A[0] `+0x10`, `+0x9A/+0x9D/+0x9E`
-  from the match info) and each remote player to kind 4 (remote flag, the sender's name and gauge id, and ally flags
+  from the match info) and each remote player to kind 4 (remote flag, the sender's name and body colour, and ally flags
   when its payload is 5 or its team matches, opponent flags otherwise).
 * **Crash trap: the prize sync.** `Prize::CCommandPrizeManager` vfunc 1 (`0x1401D0810`, vtable `0x140643F30`) runs
   `0x1401CEF10`, `0x1401CF720` and `0x1401CFFC0` whenever library flag 0x80 is set. The port folded their buffer to
@@ -587,12 +587,17 @@ Mapped 2026-12-22 after the fifth test showed "enemy records mine 0" on the host
   every game spawns the same enemies in the same order.
 * The writer and reader run around every enemy's state update (`0x140003A40` and siblings: vfunc 0x198, the state,
   vfunc 0x1A0). The reader skips a buffer whose `+0x02` is 1 or 3 and records older than 300 frames.
+* `+0x02` is a local mark, not something the sender says: the arena (`sub_140350B60`, PSP `0x08A463B0`, the same
+  logic) sets it to 1 in every other player's buffer once per frame, and senders write 0 (`sub_140355090`). MirageNet
+  copies the whole received buffer in again before the game's update, so the reader sees 0.
+* *(runtime, seventh test)* Both copies counted the same number of living enemies for 178 of the 185 seconds of the
+  rounds and never differed for more than 0.8 s, 49 enemies each.
 
 ## 17. Drawing remote players
 
 * **Opacity.** `sub_14021FBF0(object, mode, from, to, time)` stores the fade (`+0x58` from, `+0x5C` to, `+0x60`
-  duration, `+0x64` left), sets `+0x194` bit 1 (fading) and records the mode in `+0x190` bit 0 (nothing but the
-  routine itself and two player toggles, `0x140291E40`/`0x140292030`, reads that bit; the game shows a player with
+  duration, `+0x64` left), sets `+0x194` bit 1 (fading) and records the mode in `+0x190` bit 0 (also tested by
+  two player toggles, `0x140291E40`/`0x140292030`, and weapon code such as `0x140292EB8`; the game shows a player with
   `(1, 1.0, 1.0, 1.0)` and hides one with `(0, 0, 0, 1.0)`, `sub_1402175A0`). The fade step (`sub_1401D1FE0`, also at
   the end of `sub_1401D5EC0`) counts `+0x64` down by the frame time `+0x20` and writes the model's (`+0x70`) opacity
   `+0x8C`; `sub_140299880` sets the same opacity directly (with model `+0x40` bit 1).
@@ -600,7 +605,36 @@ Mapped 2026-12-22 after the fifth test showed "enemy records mine 0" on the host
   MirageNet called the show routine for remote players, the lobby lost them too: remote players apparently never run
   the fade step. MirageNet no longer calls it, keeps a remote match player's model opaque unless the game fades it
   out (`PlayerSync.KeepMatchPlayerDrawn`), and logs both players' drawing state 2 s and 15 s after a remote player
-  appears ("PlayerSync: drawing of net slot ...") until the arena's cause is confirmed.
+  appears ("PlayerSync: drawing of net slot ...").
+* **What leaves a model out.** The draw routine `sub_140105B20(model)` clears bits `0x70000` of model `+0x40` and sets
+  `0x10000` (not drawn) when bit 0 is set, the opacity `+0x8C` is 0, the hidden-part mask `+0x44` covers every part
+  (table `0x140636F60`), or `sub_140104DE0` finds nothing visible; `0x20000` when `+0xF0` is 0; `0x40000` when off
+  screen. `sub_140104DE0` multiplies the colours `+0x80`, `+0x90`, `+0xA0`, the **body colour `+0xB0`** (0xAABBGGRR,
+  unless it is the neutral `0xFF808080`) and up to three group colours (`sub_1401EE010`), then the per-part opacities
+  at `+0xF8`; a result of 0 means not drawn.
+* **The arena's invisible bodies.** The body colour is the player's own character colour (save block `+0x2534`,
+  `sub_14041D980`). The PSP's player setup (`0x08989878`) wrote it to B[0] `+0x0C` in the lobby **and** to A[0]
+  `+0x0C` in a match, and took the sender's word for a remote player's model in both. The PC's setup only has the
+  lobby half; MirageNet had restored the reading half for matches but not the writing one, so every remote arena
+  model got colour 0: alpha 0, not drawn, while the keyblade (a model of its own) showed. *(runtime, seventh test:
+  remote kind 4, opacity 1.00, flags `0x00010000`, on both copies; in the lobby both players' flags were alike.)*
+  `PlayerSync.Pack` now sends the colour in both modes, and a received colour that is not opaque is ignored.
 * **Controllers.** The game reads pads through XInput, DirectInput and Steam Input (`SteamInput006`). A PS5 controller
   goes through Steam Input, whose actions need not include the PSP Select button, so the in-game Mirage Link also
   opens from the lobby terminal's reaction command, and MirageNet logs any button bit it does not know.
+
+## 18. The bonus challenge and the results screen
+
+* `MirageArena::CBonusMgr` (object pointer `0x14083E6F8`, constructor `sub_1400D1DA0`) copies 16 entries of 16 bytes
+  from `MABonusData.mbd` to `+0x0C..+0x10B`, one per arena battle; for the first, type at `+0x10` (also picks its texts; 0
+  and 1: at most the goal, 2..4: at least), goal at `+0x14`, payout in percent at `+0x18`. The counters are `+0x08`
+  and, for type 1, `+0x10C`/`+0x110`.
+  `sub_1400D28F0(type, ...)` counts, `sub_1400D2650` tells whether the goal is met, `sub_1400D1FA0` gives the medal
+  multiplier, and `CArenaResultTop` (`sub_14042F960`, `sub_14042F2A0`) shows them and pays the medals.
+* The entry is chosen by the dword `0x14080E088`, which the exe initialises to **16**, one past the table. Its only
+  writer is the recruiter's start (`sub_14034CD40`, `0x14034CE96`: lobby `+0xBD`, the battle's index). A joiner starts
+  through `sub_14034CB20` instead and kept 16 (or the battle of an earlier match), so the counters were read as an
+  entry. *(runtime, seventh test: the joiner's results showed "Times Healed 1 / -1040461440", "Bonus x19123176.00"
+  and 9999 medals; the host's 2/5, x1.50 and 75.)* `MatchNet.BeginMatch` stores the index for everyone.
+* The same index is used unchecked for `ArenaData.bin` (`sub_140355590`), so `MatchWire.ValidSettings` refuses a battle
+  above 15 from the network.

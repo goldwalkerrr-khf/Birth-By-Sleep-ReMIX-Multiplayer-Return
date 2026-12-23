@@ -134,6 +134,8 @@ internal static class NetTests
         Add("Arena match buffers: deck data passes, bad numbers don't, leftover targets are cleared", MatchTests.MatchBuffersReachGameMemoryOnlyWhenSafe);
         Add("In-game windows: printable ASCII only, names short and never empty", MatchTests.GameWindowTextIsPlainAscii);
         Add("Arena match: the match goes on through the map change and ends back in the lobby", MatchTests.MatchSurvivesTheMapChange);
+        Add("Arena match: the press that answers a question does not reach the terminal too", MatchTests.AnswersDoNotReachTheTerminal);
+        Add("Player sync: a match player sends its body colour, and one that would hide the body is ignored", PlayerSyncTests.MatchPlayerKeepsAVisibleColour);
         Add("Arena match: the input lock is released only when nothing else would", MatchTests.InputLockIsReleasedOnlyWhenNothingElseWould);
         Add("Lobby: another character waits for its model", MatchTests.OtherCharactersWaitForTheirModel);
         Add("Arena match settings are checked against the values a recruiter can send", MatchChecksTests.SettingsAreThoseARecruiterSends);

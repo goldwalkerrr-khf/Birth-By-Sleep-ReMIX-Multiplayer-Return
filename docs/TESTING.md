@@ -364,10 +364,9 @@ same MirageNet build; a mismatch is refused when connecting.
 
 ### Experimental: an arena match together
 
-Everything after connecting happens in the game (RE-NOTES §12 and §13). With two copies on one PC, the match start
-has run with two players, both are in one arena and round 1 starts. The fixes from the fifth and sixth tests are not
-yet tested (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md)), and damage, rounds and results have not run. So the next tests
-are about what happens, not about playing:
+Everything after connecting happens in the game (RE-NOTES §12 and §13). Two copies on one PC have played a whole
+match together, from the start to the results and back to the lobby. The fixes from that test (the other player's
+body, the joiner's results) are not yet tested, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md):
 
 1. Connect the two games (above). Walk into the Mirage Arena lobby in both: while connected, the lobby goes online by
    itself (`[Arena] AutoOnline`), and you see each other. *Ghost self-test* stays off.
@@ -395,7 +394,8 @@ other player appears there and moves, and whether the enemies are the same on bo
 In the arena, also try a **Command Style change** on each side (for example Thunderbolt). Both games should keep
 running; the log says `StyleSync: the others confirmed the local style change ... after N ms`, or, if a
 confirmation never came, `StyleSync: no confirmation ...; it goes on without it`. The other player's body should
-show (`PlayerSync: net slot 1 was hidden; shown as on PSP`). The enemies should be the same on both screens and
+show; `PlayerSync: drawing of net slot 1 (kind 4)` says `drawn` or `NOT DRAWN` and why. On the results screen both
+players should see the same bonus challenge with sensible numbers. The enemies should be the same on both screens and
 move together: the host's log says `EnemySync: the first enemy of the match got a network handle`, and its arena
 lines show `enemy records mine` above 0 (the other game's show them in `A1`).
 

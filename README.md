@@ -7,13 +7,12 @@ The PC executable still contains most of the PSP multiplayer code, including the
 Only the ad-hoc transport and a few entry points were removed. MirageNet re-creates the missing pieces underneath the
 game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/RE-NOTES.md).
 
-> **Status: early development (v0.1.0). Multiplayer gameplay does not work yet.**
+> **Status: early development (v0.1.0). Multiplayer is experimental.**
 > The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
-> restored per-frame player sync moves them: two copies of the game see each other in the lobby. Starting an arena
-> match together has run with two copies on one PC: both players load into one arena and round 1 starts. The fixes
-> from the latest tests (the other player's body, Command Style changes, shared enemies) are not yet tested, and
-> damage, rounds and results haven't run ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come
-> after. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> restored per-frame player sync moves them: two copies of the game see each other in the lobby. Two copies on
+> one PC have played a whole arena match together, with shared enemies, up to the results. The fixes from that test
+> (the other player's body in the arena, the joiner's results) are not yet tested, and nothing has been tested
+> between two PCs ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come after. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
 

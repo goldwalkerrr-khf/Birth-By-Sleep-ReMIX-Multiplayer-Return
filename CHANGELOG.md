@@ -74,6 +74,13 @@ must update.
 
 ### Fixed
 
+- Arena matches: the other players' bodies are drawn. Each player now sends their character colour in matches too, as
+  the PSP did; without it the body was drawn fully transparent, with only the keyblade showing.
+- Arena matches: a joined player's results screen shows the battle's real bonus challenge and medals. Joiners never
+  learned which battle's challenge applied, so the screen read random memory (huge multipliers, 9999 medals).
+- At the arena terminal, choosing *Mirage Link* no longer opens the arena terminal as well: the press that answers a
+  question, or is meant for Mirage Link's window, is no longer taken as another use of the terminal or circle.
+- A match whose battle number is outside the arena's 16 is refused when it arrives from another player.
 - The in-game Mirage Link's text stays within the game's 0x200-byte text buffers: the window takes at most 0x1F0
   bytes, and each line is cut on its game text, so lobby, session and host names whose characters grow there (an
   ellipsis becomes three dots) no longer make a line wider than 44 characters.
@@ -99,8 +106,6 @@ must update.
 - Arena matches: the first Command Style change froze both games. MirageNet's state writer never sent back the
   confirmations of the other players' style changes, so the change waited forever with the world stopped. They are
   sent now, and a change goes on after `[Arena] StyleWaitMs` (1.5 s) should a confirmation still be missing.
-- Arena matches: the other players' bodies were invisible (only their keyblades showed): the arena creates them
-  hidden and the PSP's network reader showed them, which MirageNet now does too.
 - The info banner's texts are one line: the banner is a scrolling one-line ticker, and the second line of the
   join and recruitment notices was cut off.
 
