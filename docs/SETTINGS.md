@@ -32,12 +32,14 @@ PlayerName=          ; name shown to other players; empty = your Steam name
 Character=Ventus     ; Terra, Ventus or Aqua (for the player list until the game reports your character)
 FilterText=true      ; show other players' names, chat and lobby names as *** when they contain rude words or links
                      ; (your own text is never changed on your screen); false = show everything as sent
-settings_version=2   ; the settings layout the file was last updated for; MirageNet keeps it current, don't edit it
+settings_version=3   ; the settings layout the file was last updated for; MirageNet keeps it current, don't edit it
 
 [Network]
 LanPort=47821        ; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet)
 MaxPlayers=3         ; most players when hosting, 2-6 (Arena / Command Board used 3 on PSP, Versus / Rumble Racing 6)
 Password=            ; optional password for LAN / direct-IP sessions (not used for Steam lobbies); stored here in plain text
+SendRate=60          ; how many times a second your player goes out to the others, 15-60; 60 is once per frame, as on
+                     ; PSP. Lower it only if someone's connection can't keep up
 Steam=true           ; use Steam lobbies and Steam networking for online play
 SteamCallbacks=true  ; receive Steam invites while the game is running
 LastAddress=         ; the address last joined from the in-game Mirage Link (written by MirageNet)
@@ -48,8 +50,8 @@ AutoOnline=true      ; while you are connected to other players, the Mirage Aren
 LoadOtherCharacters=true ; in the lobby, load the model of another player's character (Ventus, Aqua, Terra) so you
                      ; see them; false = players using a character the lobby has not loaded stay hidden there.
                      ; The arena loads every player's character by itself.
-SeparateStyleResources=false ; experimental: in matches the other players' Command Styles load into resource groups
-                     ; of their own, so their style changes never unload yours; false = everyone shares one group
+KeepStyleResources=true ; in matches, a player's Command Style change leaves the files of the others' styles loaded, so
+                     ; their effects and moves stay; false = every change unloads them, as the PC game does
 StyleWaitMs=1500     ; how long a Command Style change waits for the other players to confirm it (250-10000)
 
 [UI]
@@ -72,7 +74,6 @@ this page short.
 | settings_version | Setting | Old default | New default |
 |---|---|---|---|
 | 2 | `[Research] Enabled` | `true` | `false` (memory dumps are for development runs only) |
-| 3 | `[Arena] SeparateStyleResources` | `true` | `false` (the PSP's per-player groups crashed the PC's loader) |
 
 A file from before the change that still has the old default moves to the new one; a value you set yourself after the
-change is kept.
+change is kept. `[Arena] SeparateStyleResources` is gone (`KeepStyleResources` replaced it); a line with it is ignored.

@@ -96,6 +96,8 @@ namespace MirageNet.Net
         public long LastMs;
         /// <summary>Channel A packets received so far: in a match every packet counts for the arena's clocks.</summary>
         public int ACount;
+        /// <summary>Revive presses in the A packets since the game last took them (<see cref="NetService.TakePresses"/>).</summary>
+        public int Presses;
     }
 
     /// <summary>Immutable picture of the network state for the UI thread.</summary>
@@ -120,7 +122,8 @@ namespace MirageNet.Net
 
     /// <summary>
     /// Owns the network thread, the active transport/session and Steam lobby state. Everything network-related
-    /// runs on that one thread; other threads talk to it through Enqueue() and read NetService.View.
+    /// runs on that one thread, except that a second one sends the game's buffers (<see cref="SendLoop"/>, one at a
+    /// time with it); other threads talk to it through Enqueue() and read NetService.View.
     /// </summary>
     public static class NetService
     {
@@ -168,20 +171,47 @@ namespace MirageNet.Net
         // Network-library buffer exchange (game thread <-> network thread).
         /// <summary>2/3: raw 0x400-byte buffers (protocol 1); 4/5: <see cref="SlotCodec"/>-packed (protocol 2+).</summary>
         public const byte PayloadPresence = 1, PayloadSlotA = 2, PayloadSlotB = 3, PayloadSlotAPacked = 4, PayloadSlotBPacked = 5;
-        private const int SlotRateHz = 30;
+        /// <summary>
+        /// [Network] SendRate: how many times a second the game's own buffers go out, at most once per game frame. The
+        /// PSP sent one per frame, and the game's movement smoothing is made for that.
+        /// </summary>
+        public static int SlotRateHz = 60;
+        public const int MinSlotRateHz = 15, MaxSlotRateHz = 60;
+        private const int SlotPaceSlackMs = 3; // frames are not exactly 1/60 s apart; without it every other one would wait
         private const long RemoteSlotsFreshMs = 5000;
         private static readonly object SlotLock = new object();
         private static byte[] _pendingLocalA, _pendingLocalB;
         private static long _nextSlotSendMs;
         private static readonly Dictionary<int, RemoteSlots> Remote = new Dictionary<int, RemoteSlots>();
 
-        /// <summary>Game thread: hands over this frame's local buffers A[0]/B[0] for sending.</summary>
+        /// <summary>
+        /// Game thread: hands over this frame's local buffers A[0]/B[0] for sending, which starts right away. Buffers
+        /// that did not go out yet are replaced; their revive presses, each in one frame only, move into the new one.
+        /// </summary>
         public static void PublishLocalSlots(byte[] a, byte[] b)
         {
             lock (SlotLock)
             {
+                PlayerSync.CarryPresses(_pendingLocalA, a);
                 _pendingLocalA = a;
                 _pendingLocalB = b;
+            }
+            SlotsReady.Set();
+        }
+
+        /// <summary>
+        /// Game thread: the revive presses a player sent since the last call. Several packets can arrive within one of
+        /// our frames, and the buffer only holds the last one.
+        /// </summary>
+        public static int TakePresses(int sessionSlot)
+        {
+            lock (SlotLock)
+            {
+                RemoteSlots r;
+                if (!Remote.TryGetValue(sessionSlot, out r)) return 0;
+                int n = r.Presses;
+                r.Presses = 0;
+                return n;
             }
         }
 
@@ -212,7 +242,8 @@ namespace MirageNet.Net
             {
                 RemoteSlots r;
                 if (!Remote.TryGetValue(slot, out r)) { r = new RemoteSlots(); Remote[slot] = r; }
-                if (isA) { r.A = data; r.ACount++; } else r.B = data;
+                if (isA) { r.A = data; r.ACount++; r.Presses = Math.Min(255, r.Presses + PlayerSync.Presses(data)); }
+                else r.B = data;
                 r.LastMs = Clock.ElapsedMilliseconds;
             }
         }
@@ -248,7 +279,7 @@ namespace MirageNet.Net
                 _pendingLocalA = null; _pendingLocalB = null;
             }
             if (a == null && b == null) return;
-            _nextSlotSendMs = now + 1000 / SlotRateHz;
+            _nextSlotSendMs = now + 1000 / SlotRateHz - SlotPaceSlackMs;
             if (a != null) _session.BroadcastState(Tag(PayloadSlotAPacked, SlotCodec.Encode(a)));
             if (b != null) _session.BroadcastState(Tag(PayloadSlotBPacked, SlotCodec.Encode(b)));
         }
@@ -308,6 +339,31 @@ namespace MirageNet.Net
             _pendingConnectLobby = ParseConnectLobbyArgument();
             _thread = new Thread(Run) { IsBackground = true, Name = "MirageNet.Network" };
             _thread.Start();
+            new Thread(SendLoop) { IsBackground = true, Name = "MirageNet.Send" }.Start();
+        }
+
+        // The network thread waits for incoming data (or a moment) between steps, and Windows may stretch that wait to
+        // 16 ms: a frame's buffers would go out a frame late, unevenly. This thread sends them as soon as the game hands
+        // them over. StepLock keeps the two apart: the session and its transport are only ever used by one of them.
+        private static readonly object StepLock = new object();
+        private static readonly AutoResetEvent SlotsReady = new AutoResetEvent(false);
+
+        private static void SendLoop()
+        {
+            while (!_stop)
+            {
+                SlotsReady.WaitOne(500);
+                if (_stop) return;
+                try
+                {
+                    lock (StepLock) SendLocalSlots(Clock.ElapsedMilliseconds);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Sending the game's buffers failed", ex);
+                    Thread.Sleep(50);
+                }
+            }
         }
 
         public static void Stop()
@@ -507,6 +563,11 @@ namespace MirageNet.Net
         }
 
         private static void Step()
+        {
+            lock (StepLock) StepLocked();
+        }
+
+        private static void StepLocked()
         {
             Action command;
             while (Commands.TryDequeue(out command))

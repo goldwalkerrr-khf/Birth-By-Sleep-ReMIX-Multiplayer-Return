@@ -63,8 +63,6 @@ namespace MirageNet
         {
             // Research mode writes memory dumps; it is for development runs only.
             new DefaultChange("2", "Research.Enabled", "true", "false"),
-            // The PSP's per-player style groups crashed the PC's loader thread (sixth test, 2026-12-22).
-            new DefaultChange("3", "Arena.SeparateStyleResources", "true", "false"),
         };
 
         public const string DefaultSettings =
@@ -90,6 +88,9 @@ LanPort=47821
 MaxPlayers=3
 ; Optional password for LAN / direct-IP sessions.
 Password=
+; How many times a second your player goes out to the others, 15 to 60. 60 is once per frame, as on PSP; lower it
+; only if someone's connection can't keep up.
+SendRate=60
 ; Use Steam lobbies and Steam networking for online play.
 Steam=true
 ; Receive Steam invites while the game is running.
@@ -102,9 +103,9 @@ AutoOnline=true
 ; Load another character's model in the lobby when a player using that character is there, so Ventus, Aqua and
 ; Terra can meet in the lobby (the arena loads every player's character by itself). false = such players stay hidden.
 LoadOtherCharacters=true
-; Experimental: in matches, the other players' Command Styles load into resource groups of their own, so their
-; style changes never unload yours. false = everyone shares the PC's single group, as the game does.
-SeparateStyleResources=false
+; In matches, a player's Command Style change leaves the files of the others' styles loaded, so their effects and
+; moves stay. false = every change unloads them, as the PC game does.
+KeepStyleResources=true
 ; How long (milliseconds) a Command Style change waits for the other players to confirm it before going on.
 StyleWaitMs=1500
 
@@ -232,13 +233,13 @@ VerboseLog=false
             NetService.Local.FilterText = Settings.GetBool("General.FilterText", true);
             NetService.LanPort = Math.Max(1, Math.Min(65535, Settings.GetInt("Network.LanPort", UdpTransport.DefaultPort)));
             NetService.MaxPlayers = Math.Max(2, Math.Min(Session.MaxSlots, Settings.GetInt("Network.MaxPlayers", 3)));
+            NetService.SlotRateHz = Math.Max(NetService.MinSlotRateHz, Math.Min(NetService.MaxSlotRateHz, Settings.GetInt("Network.SendRate", NetService.MaxSlotRateHz)));
             NetService.SteamEnabled = Settings.GetBool("Network.Steam", true);
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);
             LobbyNet.AutoOnline = Settings.GetBool("Arena.AutoOnline", true);
             CharacterModels.LoadOthers = Settings.GetBool("Arena.LoadOtherCharacters", true);
-            StyleSync.SeparateResources = Settings.GetBool("Arena.SeparateStyleResources", false);
+            StyleSync.KeepResources = Settings.GetBool("Arena.KeepStyleResources", true);
             StyleSync.WaitLimitMs = Math.Max(250, Math.Min(10000, Settings.GetInt("Arena.StyleWaitMs", 1500)));
-            StyleSync.ApplyGroups();
             InGameLink.Enabled = Settings.GetBool("UI.InGameLink", true);
         }
 

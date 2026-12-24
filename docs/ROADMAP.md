@@ -85,15 +85,19 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   shared group), and the show call hid the lobby's players (removed; RE-NOTES §17). Seventh test: a whole
   four-round match won together, enemies shared, results and back to the lobby. Left over: invisible bodies in the
   arena (the body colour was never sent in matches; RE-NOTES §17) and the joiner's results (RE-NOTES §18), both fixed.
-  Next: test those, different characters, then two PCs.
+  Eighth test (2026-12-24): two whole matches in a row, both bodies visible, the same results on both sides.
+* 🧪 Milestone 2c — fighting together (built 2026-12-24, not yet tested): the rest of the PSP's player writer. Health
+  (the ally ring was always full), attack data and projectiles, targets, the group commands with their prompt to join
+  (a Trinity Limit showed only its circles, and only to its owner), and reviving (RE-NOTES §19). Also a packet per frame,
+  the others' own keyblades in the lobby, and Command Styles that no longer unload each other (RE-NOTES §20).
+  Next: test those, then different characters, then two PCs. After that come Phases 4 and 5, Command Board first.
 * 🧪 Mirage Link in the game (built 2026-12-22): F9 or a held Select opens every Mirage Link feature in the game's own
   window, steered with the game's buttons (RE-NOTES §15).
 
 ## Phase 3b: co-op Arena details
-Once the library layer works, fix whatever the HD port broke above it: spawning extra player objects, per-player
-resources (each player's own keyblade), results, medals and MVP, and the **group commands**: Group Cure, Healing
-Light (revival), Trinity Limit joining (the `Limit_*` script commands are still on PC) and Taunt/Group Esuna (removed
-from the HD medal shop; their data comes back with Phase 6).
+Once the library layer works, fix whatever the HD port broke above it. Built in milestone 2c: each player's own keyblade
+and the **group commands** (Group Cure, Healing Light, joining Trinity Limit, Unison Rush and Voltage Stack). Left:
+medals and MVP, and Taunt/Group Esuna (removed from the HD medal shop; their data comes back with Phase 6).
 
 ## Phase 4: Versus mode (up to 6)
 Restore the cut entry (`CNetGameVSMode` ctor `0x14035A0C0`), the team/solo setup UI (`p10vsteam` / `p10vssolo`),

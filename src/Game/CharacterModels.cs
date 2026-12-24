@@ -12,9 +12,10 @@ namespace MirageNet.Game
     /// into the match info's class mask (+0x1D1), and when the arena map loads the player resource loader
     /// (sub_14027BB90) runs the match preload (sub_14034F270, PSP 0x08A40CEC), which loads each class in that mask.
     /// The lobby loads only the local character's model, so a remote player of another character would be created
-    /// without one. MirageNet loads it with the game's own loader, as the preload does (sub_14011FD30(0x4350,
-    /// name, 0x8FC, 0)), and holds that player's class back from the lobby until the model is there.
-    /// Game thread only.
+    /// without one. In the tests so far the lobby had all three characters loaded already; should one be missing,
+    /// MirageNet loads it with the game's own loader (sub_14011FD30(0x4350, name, group, 0)) into memory set aside for
+    /// it (<see cref="ResourceRoom"/>: the preload's group 0x8FC cannot grow once the map is laid out), and holds that
+    /// player's class back from the lobby until the model is there. Game thread only.
     /// </summary>
     public static unsafe class CharacterModels
     {
@@ -24,7 +25,6 @@ namespace MirageNet.Game
         public const int FirstClass = 4, LastClass = 6;
         private const long RvaNames = 0x818BB0;      // char*[]: base model name by class (sub_140279850)
         private const int ResourceType = 0x4350;     // what the match preload passes
-        private const int ResourceArea = 0x8FC;
         private const int GiveUpMs = 20000;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ClassFn(int cls);
@@ -40,8 +40,9 @@ namespace MirageNet.Game
 
         public static void Bind()
         {
-            _loaded = Bind<ClassFn>(0x279850, "40 53 48 83 EC 40 8B C1 BA 01 00 00 00 48 8D 0D");
-            _load = Bind<LoadFn>(0x11FD30, "40 53 55 56 57 48 81 EC D8 00 00 00 48 8B 05 F5");
+            _loaded = Native.Bind<ClassFn>(0x279850, "40 53 48 83 EC 40 8B C1 BA 01 00 00 00 48 8D 0D");
+            _load = Native.Bind<LoadFn>(0x11FD30, "40 53 55 56 57 48 81 EC D8 00 00 00 48 8B 05 F5");
+            GameLoader.Bind();
             for (int c = FirstClass; c <= LastClass; c++)
                 if (Name(c) == IntPtr.Zero) throw new InvalidOperationException("no model name for class " + c);
             Available = true;
@@ -104,9 +105,19 @@ namespace MirageNet.Game
             long now = Clock.ElapsedMilliseconds;
             if (RequestedAt[cls] == 0)
             {
+                if (GameLoader.Busy) return false; // asked again next frame
+                if (!ResourceRoom.Has(ResourceRoom.CharacterPool, ResourceRoom.CharacterBytes))
+                {
+                    if (!Reported[cls])
+                        Log.Warn("CharacterModels: " + Describe(cls) + "'s model is not loaded in this map and there is no room for it; players using " +
+                                 Describe(cls) + " stay hidden in this lobby");
+                    Reported[cls] = true;
+                    return false;
+                }
                 RequestedAt[cls] = Math.Max(1, now);
-                long ok = _load(ResourceType, Name(cls), ResourceArea, 0);
-                Log.Info("CharacterModels: loading " + Describe(cls) + "'s model for the lobby (" + ((ok & 0xFF) != 0 ? "requested" : "the game refused") + ")");
+                bool ok = (_load(ResourceType, Name(cls), ResourceRoom.CharacterGroup, 0) & 0xFF) != 0;
+                if (ok) GameLoader.Start();
+                Log.Info("CharacterModels: loading " + Describe(cls) + "'s model for the lobby (" + (ok ? "requested" : "the game refused") + ")");
             }
             else if (now - RequestedAt[cls] > GiveUpMs && !Reported[cls])
             {
@@ -138,14 +149,5 @@ namespace MirageNet.Game
         }
 
         private static IntPtr Name(int cls) { return *(IntPtr*)Native.Rva(RvaNames + 8L * cls); }
-
-        private static T Bind<T>(long rva, string expected) where T : class
-        {
-            string[] parts = expected.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            byte* p = (byte*)Native.Rva(rva);
-            for (int i = 0; i < parts.Length; i++)
-                if (p[i] != Convert.ToByte(parts[i], 16)) throw new InvalidOperationException("function at RVA 0x" + rva.ToString("X") + " does not match");
-            return (T)(object)Marshal.GetDelegateForFunctionPointer(Native.Rva(rva), typeof(T));
-        }
     }
 }

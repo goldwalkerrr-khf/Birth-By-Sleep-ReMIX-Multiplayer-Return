@@ -68,7 +68,41 @@ namespace MirageNet.Game
             float d = FrameDelta;
             *(float*)Native.Rva(RvaClock) += d;
             *(float*)Native.Rva(RvaClockB) += d;
+            _frame++;
         }
+
+        // ---- how regularly each player's packets come, for PlayerSync.MoveSmoothing (in game frames)
+        private const int GapsKept = 32;
+        private static long _frame;
+        private static readonly long[] LastPacketFrame = new long[MaxSlots];
+        private static readonly float[][] Gaps = NewGaps();
+        private static readonly int[] GapCount = new int[MaxSlots], GapNext = new int[MaxSlots];
+        private static readonly float[] SmoothingOf = new float[MaxSlots];
+
+        private static float[][] NewGaps()
+        {
+            var g = new float[MaxSlots][];
+            for (int i = 0; i < g.Length; i++) g[i] = new float[GapsKept];
+            return g;
+        }
+
+        /// <summary>Over how many frames player <paramref name="i"/> closes in on its received position now.</summary>
+        public static float Smoothing(int i) { return Math.Max(1f, SmoothingOf[i]); }
+
+        /// <summary>Notes a packet of player <paramref name="i"/> that this frame applies.</summary>
+        private static void NoteGap(int i)
+        {
+            long gap = _frame - LastPacketFrame[i];
+            LastPacketFrame[i] = _frame;
+            if (gap <= 0 || gap > 60) return; // the first one, or a pause
+            Gaps[i][GapNext[i]] = gap;
+            GapNext[i] = (GapNext[i] + 1) % GapsKept;
+            if (GapCount[i] < GapsKept) GapCount[i]++;
+            SmoothingOf[i] = PlayerSync.MoveSmoothing(Gaps[i], GapCount[i]);
+        }
+
+        /// <summary>Forgets how player <paramref name="i"/>'s packets came (another player may get the slot).</summary>
+        public static void ForgetGaps(int i) { GapCount[i] = GapNext[i] = 0; SmoothingOf[i] = 1f; }
 
         /// <summary>Clock time between the last two packets of player <paramref name="i"/> (PSP 0x088C5208).</summary>
         public static float Interval(int i) { return *((float*)Native.Rva(RvaInterval) + i); }
@@ -84,6 +118,7 @@ namespace MirageNet.Game
             float* interval = (float*)Native.Rva(RvaInterval) + i;
             *interval = now - *last;
             *last = now;
+            NoteGap(i);
         }
 
         public static byte[] Copy(byte* src, int count)

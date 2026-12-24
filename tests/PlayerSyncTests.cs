@@ -100,7 +100,7 @@ internal static unsafe class PlayerSyncTests
         Check((flags & 0x2u) == 0, "bit 1 only for states 0x1B/0x1C");
         Check((*(uint*)(remote + 0x190) & 0x20000u) != 0, "friendly in the lobby");
         Check(PlayerSync.Unpack(remote, slot, 2f, 0x1C) && (*(uint*)(remote + 0x318) & 2u) != 0, "bit 1 when the local player is busy");
-        Check(*(float*)(remote + PlayerSync.Budget) == 4f, "budget accumulates every frame, as on PSP");
+        Check(*(float*)(remote + PlayerSync.Budget) == 2f, "the smoothing is set, not added up, so a player never trails further and further");
 
         // ---- refusals
         remote[PlayerSync.Kind] = 1;

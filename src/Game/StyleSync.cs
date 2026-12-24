@@ -16,20 +16,20 @@ namespace MirageNet.Game
     /// the safety net: should the confirmation still not come (a player whose game cannot show the change), the
     /// change goes on after <see cref="WaitLimitMs"/> instead of keeping the world stopped.
     ///
-    /// Resources: on PSP each player loaded their styles into a group of their own (0x089979E0: net id 0, 1, 2 ->
-    /// 0x14B4, 0x1518, 0x157C) in the Mirage Arena. The PC answers 0x13EC for everyone (0x14027AFC0, and inlined in
-    /// the loader sub_14027BF20), so another player's style change can free the files and effects of yours. Loading
-    /// into the PSP's groups crashed the PC's loader thread (sixth test, 2026-12-22: xcs06vx.arc, an access violation
-    /// at 0x1400E96F4; those groups' pools are not set up on PC). So everyone shares 0x13EC by default, as the PC
-    /// does; [Arena] SeparateStyleResources (experimental) gives remote players groups of their own inside the PC's
-    /// own pool (0x13ED..0x13EF, which the game never uses).
+    /// Resources: on PSP each player loaded their styles into memory of their own (0x089979E0: net id 0, 1, 2 ->
+    /// groups 0x14B4, 0x1518, 0x157C). The PC puts everyone's into group 0x13EC (0x14027AFC0, and inlined in the loader
+    /// sub_14027BF20), and starting or ending a style ends every effect of that group and frees its files: one player's
+    /// style change took away the effects and moves of the other's style, and a change could wait on effects the other
+    /// kept using. Separate groups are no answer on PC: the HD textures are found by file name alone
+    /// (sub_1405279E0), so freeing one of two copies of a file would take the other's textures. Instead the files stay
+    /// shared and are simply kept: while anyone else in the match uses a style, the group the game ends and frees is
+    /// one that is always empty (<see cref="StyleRules.EmptyGroup"/>). All styles together fit into the pool
+    /// (<see cref="ResourceRoom"/>), and once nobody else uses one, the next change cleans up as usual.
     /// </summary>
     public static unsafe class StyleSync
     {
-        /// <summary>
-        /// [Arena] SeparateStyleResources (experimental, off): remote players load their styles into groups of their own.
-        /// </summary>
-        public static bool SeparateResources;
+        /// <summary>[Arena] KeepStyleResources: a style change leaves the files of the other players' styles loaded.</summary>
+        public static bool KeepResources = true;
 
         /// <summary>[Arena] StyleWaitMs: how long a style change waits for the others' confirmation.</summary>
         public static int WaitLimitMs = 1500;
@@ -52,21 +52,16 @@ namespace MirageNet.Game
             public Site(long rva, string bytes) { Rva = rva; Bytes = bytes; }
         }
 
-        // sub_14027BF20's uses of the group: "mov ecx, 0x13EC" (5 bytes) and "mov r8d, 0x13EC" (6 bytes).
+        // sub_14027BF20's "mov ecx, 0x13EC" where it ends and frees the group; where it loads, the group stays 0x13EC.
         private static readonly Site[] LoaderSites =
         {
             new Site(0x27BF52, "B9 EC 13 00 00"),       // the "group still busy" check
-            new Site(0x27BF5C, "B9 EC 13 00 00"),       // its release, or the group's reset
-            new Site(0x27BFD4, "41 B8 EC 13 00 00"),    // the D-Link's menu file
-            new Site(0x27C01C, "41 B8 EC 13 00 00"),    // the D-Link's motion files
-            new Site(0x27C060, "41 B8 EC 13 00 00"),
-            new Site(0x27C095, "41 B8 EC 13 00 00"),    // the D-Link's effect file
-            new Site(0x27C0E9, "41 B8 EC 13 00 00"),    // the style's motion file
-            new Site(0x27C138, "41 B8 EC 13 00 00"),    // the style's menu file (cs_NN)
+            new Site(0x27BF5C, "B9 EC 13 00 00"),       // ending its effects, or freeing it
         };
 
-        private static int* _groups;   // int[6]: the group of each net id in network games (read by the patched getter)
-        private static int* _current;  // the group of the loader call in progress
+        private static int* _groups;   // int[6]: the group a style change of each net id ends and frees (the patched getter's answer)
+        private static int* _current;  // the same for the loader call in progress
+        private static bool _kept;
         private static readonly StyleRules.Wait Waiting = new StyleRules.Wait();
         private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
         private static byte _confirmedToken;
@@ -74,7 +69,7 @@ namespace MirageNet.Game
 
         public static void Install()
         {
-            // Everything is checked before anything is patched: the loader must never use two different groups.
+            // Everything is checked before anything is patched.
             Verify(0x27AFC0, "B8 EC 13 00 00 C3");          // RvaGroupGetter
             Verify(0x27BF20, "40 53 55 56 57 48 83 EC 48"); // RvaStyleLoader
             foreach (Site s in LoaderSites) Verify(s.Rva, s.Bytes);
@@ -82,14 +77,15 @@ namespace MirageNet.Game
             _groups = (int*)CodePatch.AllocateCode(new byte[4 * NetLib.MaxSlots]);
             _current = (int*)CodePatch.AllocateCode(new byte[8]);
             *_current = StyleRules.SharedGroup;
-            ApplyGroups();
+            for (int id = 0; id < NetLib.MaxSlots; id++) _groups[id] = StyleRules.SharedGroup;
 
             long netGame = Native.Rva(NetPlayers.RvaNetGameFlag).ToInt64();
             long groups = new IntPtr(_groups).ToInt64();
             long current = new IntPtr(_current).ToInt64();
             long getter = Native.Rva(RvaGroupGetter).ToInt64();
 
-            // the getter: the shared group outside network games and for the local player (net id 0), else the table
+            // the getter: the shared group outside network games, else the table. Its callers end effects with it or look
+            // files up; a lookup that finds nothing in the named group goes on to all the others.
             CodePatch.Install("style resource group by player (PSP 0x089979E0)", RvaGroupGetter, Hex("B8 EC 13 00 00 C3"), cave =>
             {
                 var b = new List<byte>();
@@ -107,8 +103,8 @@ namespace MirageNet.Game
                 return b.ToArray();
             });
 
-            // the loader's entry: the group of the player it loads for (its 5th argument, the net id)
-            CodePatch.Install("style loader: the player's own group", RvaStyleLoader, Hex("40 53 55 56 57 48 83 EC 48"), cave =>
+            // the loader's entry: the group for the player it loads for (its 5th argument, the net id)
+            CodePatch.Install("style loader: which group to end", RvaStyleLoader, Hex("40 53 55 56 57 48 83 EC 48"), cave =>
             {
                 var b = new List<byte>();
                 b.AddRange(Hex("51"));                                              // push rcx
@@ -121,32 +117,57 @@ namespace MirageNet.Game
                 return b.ToArray();
             });
 
-            // two helpers that load the current group into ecx / r8d, called where the loader had the constant
-            long stubs = CodePatch.AllocateCode(new byte[16]);
+            // a helper that loads the current group into ecx, called where the loader had the constant
+            long stub = CodePatch.AllocateCode(new byte[16]);
             var code = new List<byte>();
-            code.AddRange(Hex("8B 0D")); code.AddRange(BitConverter.GetBytes(CodePatch.Rel32(stubs + 6, current)));  // mov ecx, [current]
-            code.AddRange(Hex("C3 90"));                                                                             // ret
-            code.AddRange(Hex("44 8B 05")); code.AddRange(BitConverter.GetBytes(CodePatch.Rel32(stubs + 15, current))); // mov r8d, [current]
-            code.AddRange(Hex("C3"));                                                                                // ret
+            code.AddRange(Hex("8B 0D")); code.AddRange(BitConverter.GetBytes(CodePatch.Rel32(stub + 6, current)));  // mov ecx, [current]
+            code.Add(0xC3);                                                                                         // ret
             byte[] stubCode = code.ToArray();
-            for (int i = 0; i < stubCode.Length; i++) ((byte*)stubs)[i] = stubCode[i];
-            Native.FlushInstructionCache(Native.GetCurrentProcess(), new IntPtr(stubs), new UIntPtr((uint)stubCode.Length));
+            for (int i = 0; i < stubCode.Length; i++) ((byte*)stub)[i] = stubCode[i];
+            Native.FlushInstructionCache(Native.GetCurrentProcess(), new IntPtr(stub), new UIntPtr((uint)stubCode.Length));
 
             foreach (Site s in LoaderSites)
             {
                 byte[] want = Hex(s.Bytes);
-                long target = want.Length == 5 ? stubs : stubs + 8;
-                byte[] call = CodePatch.CallTo(Native.Rva(s.Rva).ToInt64(), target, want.Length);
+                byte[] call = CodePatch.CallTo(Native.Rva(s.Rva).ToInt64(), stub, want.Length);
                 CodePatch.Replace("style loader group at 0x" + s.Rva.ToString("X"), s.Rva, want, call);
             }
             Installed = true;
         }
 
-        /// <summary>Fills the getter's table from <see cref="SeparateResources"/> (also when the setting changes).</summary>
-        public static void ApplyGroups()
+        private const int State = 0x304, ActiveToken = 0x745, StyleChange = 0x19;
+
+        /// <summary>
+        /// Game thread, every match frame: for each player, whether a style change of theirs may clean up the shared
+        /// files (nobody else uses a style) or leaves them.
+        /// </summary>
+        public static void KeepOthersStyles()
         {
             if (_groups == null) return;
-            for (int id = 0; id < NetLib.MaxSlots; id++) _groups[id] = StyleRules.GroupFor(id, SeparateResources);
+            int users = 0;
+            GameState.ForEachPlayer(p =>
+            {
+                if (p.Dying || p.NetId >= NetLib.MaxSlots) return;
+                byte* pl = (byte*)p.Address;
+                if (pl[Token] != 0 || pl[ActiveToken] != 0 || *(int*)(pl + State) == StyleChange) users |= 1 << p.NetId;
+            });
+            bool room = KeepResources && ResourceRoom.Has(ResourceRoom.StylePool, ResourceRoom.StyleBytes);
+            bool kept = false;
+            for (int id = 0; id < NetLib.MaxSlots; id++)
+            {
+                _groups[id] = StyleRules.GroupToEnd(id, users, room);
+                kept |= _groups[id] != StyleRules.SharedGroup;
+            }
+            if (kept && !_kept) Log.Info("StyleSync: a player uses a Command Style; its files stay while others change theirs");
+            _kept = kept;
+        }
+
+        /// <summary>The match is over: everything as the PC has it.</summary>
+        public static void Reset()
+        {
+            if (_groups == null) return;
+            for (int id = 0; id < NetLib.MaxSlots; id++) _groups[id] = StyleRules.SharedGroup;
+            _kept = false;
         }
 
         /// <summary>
@@ -212,15 +233,17 @@ namespace MirageNet.Game
     {
         public const int SharedGroup = 0x13EC;
 
+        /// <summary>A group of the same pool that the game never uses, so there is nothing in it to end or free.</summary>
+        public const int EmptyGroup = 0x13ED;
+
         /// <summary>
-        /// The resource group of net id <paramref name="netId"/> in a network game: the local player (0) keeps the
-        /// shared group; with <paramref name="separate"/> the others get groups of their own in the same pool as the
-        /// shared one (pool 3, sub_14011C8C0), which the game never uses (net ids 3..5 share the last one).
+        /// The group a style change of net id <paramref name="netId"/> ends and frees: the shared one, or the empty one
+        /// while any other player uses a style (<paramref name="users"/>: a bit per net id) and there is
+        /// <paramref name="room"/> to keep the files.
         /// </summary>
-        public static int GroupFor(int netId, bool separate)
+        public static int GroupToEnd(int netId, int users, bool room)
         {
-            if (!separate || netId <= 0) return SharedGroup;
-            return SharedGroup + Math.Min(netId, 3);
+            return room && (users & ~(1 << netId)) != 0 ? EmptyGroup : SharedGroup;
         }
 
         /// <summary>The watch on one style token.</summary>

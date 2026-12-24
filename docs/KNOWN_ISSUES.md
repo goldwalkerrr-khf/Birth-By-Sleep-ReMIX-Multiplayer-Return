@@ -12,11 +12,14 @@ the messages MirageNet shows.
 
 ## Multiplayer gameplay isn't there yet
 
-* **Matches run, but only between two copies on one PC so far.** Two players have played a whole four-round match
-  together, with shared enemies and Command Style changes, up to the results and back to the lobby (seventh test,
-  2026-12-22). In that test the other player's body was invisible in the arena and the joined player's results
-  screen showed random numbers; both are fixed but not yet tested. Different characters (Ventus, Aqua, Terra) are
-  meant to work together; that is untested too. Prizes drop separately for each player ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+* **Matches run, but only between two copies on one PC so far.** Two players have played whole matches together,
+  with shared enemies, visible characters and matching results (eighth test, 2026-12-24). In that test the ally health
+  ring stayed full, and a Trinity Limit could be neither seen in full nor joined by the other player. Health, attack
+  data, spells, group commands and reviving are sent since then, **not yet tested in the game**. Different characters
+  (Ventus, Aqua, Terra) are meant to work together; that is untested too. Prizes drop separately for each player
+  ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+* **The menu stops a player's own game, also in a match.** While the recruiter has it open, the enemies stand still for
+  everyone, because the recruiter's game runs them.
 * **The in-game Mirage Link opens from the arena terminal or with F9.** Holding Select (Back) works only where the
   game maps that button; through Steam Input (PS5 controllers) it may not.
   Versus, Command Board and Rumble Racing are not started ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).

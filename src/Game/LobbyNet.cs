@@ -91,6 +91,23 @@ namespace MirageNet.Game
             }
             try
             {
+                ResourceRoom.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("ResourceRoom: not available (" + ex.Message + "); other players' keyblades may not be shown in the lobby");
+            }
+            try
+            {
+                KeybladeModels.Bind();
+                if (ResourceRoom.Installed) KeybladeModels.InstallOwnChange();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("KeybladeModels: not available (" + ex.Message + "); other players may hold your keyblade");
+            }
+            try
+            {
                 CharacterModels.Bind();
             }
             catch (Exception ex)
@@ -245,6 +262,7 @@ namespace MirageNet.Game
             {
                 _lastLobby = lobby;
                 CharacterModels.Reset(); // extra models belong to the map they were loaded in
+                KeybladeModels.Reset();
                 _linkHintAtFrame = lobby != IntPtr.Zero ? _frames + 180 : -1; // once the lobby has settled
             }
             // Once per game: say where Mirage Link is in the game (the banner needs the lobby's messages).
@@ -419,6 +437,9 @@ namespace MirageNet.Game
             // 5. every remote player takes its sender's state (restored PSP reader); without it they stand still
             if (sync)
             {
+                bool others = false;
+                for (int i = 1; i < NetLib.MaxSlots; i++) others |= SlotInUse[i];
+                KeybladeModels.OwnChange(g.HasLocalPlayer ? *(byte**)((byte*)g.LocalPlayer.Address + PlayerSync.Weapon) : null, others);
                 int localState = g.HasLocalPlayer ? *(int*)((byte*)g.LocalPlayer.Address + 0x304) : -1;
                 GameState.ForEachPlayer(p =>
                 {
@@ -580,6 +601,10 @@ namespace MirageNet.Game
                     Log.Info("LobbyNet: session player " + kv.Key + " -> net slot " + net);
                 }
                 RemoteSlots r = kv.Value;
+                // In a match a packet is written once, as the PSP's receive did, not again every frame until the next:
+                // the game clears what it has used up (a revive press counts once, sub_14023CFC0).
+                int packets = r.ACount; // read before the buffer: the network thread may be putting a new one in
+                if (match && SlotInUse[net] && packets == LastACount[net]) continue;
                 // A buffer whose numbers or codes are out of range never reaches game memory; the slot keeps the
                 // last good one. Nicknames are NUL-terminated wherever they are copied.
                 byte[] b = match ? null : Accept(net, r.B, "B");
@@ -595,6 +620,8 @@ namespace MirageNet.Game
                 {
                     NetLib.Write(NetLib.SlotA(net), a, NetLib.SlotBytes);
                     PlayerSync.TerminateNickname(NetLib.SlotA(net) + 0x10);
+                    if (match && a[0x01] == 5 && a[0xC4] != PlayerSync.FallenState)
+                        NetLib.SlotA(net)[0xE2] = (byte)NetService.TakePresses(kv.Key);
                     // PSP 0x088C4D90: a packet from the match's host also refreshes the host block (+0x44..+0x93: its
                     // phase, timer and settings) in the receiver's own buffer A[0]. The arena's setup step, its timer and
                     // the spawn of the other players read the host block from there.
@@ -609,6 +636,7 @@ namespace MirageNet.Game
                         }
                     }
                 }
+                if (match) LastACount[net] = packets;
                 byte[] source = b ?? a;
                 if (source != null)
                 {
@@ -619,11 +647,7 @@ namespace MirageNet.Game
                     {
                         // The PSP library stamped every received match packet (NetPdpA_Recv); the arena's presence
                         // and disconnect checks (sub_140350B60, 300/600/3600 frames) read those stamps.
-                        if (!SlotInUse[net] || r.ACount != LastACount[net])
-                        {
-                            LastACount[net] = r.ACount;
-                            NetLib.MarkReceived(net);
-                        }
+                        NetLib.MarkReceived(net);
                     }
                     else
                     {
@@ -680,7 +704,11 @@ namespace MirageNet.Game
             NetLib.SlotA(0)[0x05] = 1;
             NetService.PublishLocalSlots(NetLib.Copy(NetLib.SlotA(0), NetLib.SlotBytes), null);
             ApplyRemoteSlots(true);
-            if (StyleSync.Installed) StyleSync.AfterReceive();
+            if (StyleSync.Installed)
+            {
+                StyleSync.KeepOthersStyles();
+                StyleSync.AfterReceive();
+            }
             if (!sync) return;
             int localState = g.HasLocalPlayer ? *(int*)((byte*)g.LocalPlayer.Address + 0x304) : -1;
             GameState.ForEachPlayer(p =>
@@ -727,6 +755,7 @@ namespace MirageNet.Game
         public static void MatchEnded(string why)
         {
             _hostBlockLogged = false;
+            StyleSync.Reset();
             IntPtr lobby = CurrentLobby();
             if (lobby != IntPtr.Zero) *(uint*)((byte*)lobby + 0x58) &= ~1u; // the online bit MatchNet set at the start
             _loggedOnline = false;
@@ -838,6 +867,7 @@ namespace MirageNet.Game
             NetLib.Clear(NetLib.SlotA(i), NetLib.SlotStride);
             NetLib.Clear(NetLib.SlotB(i), NetLib.SlotStride);
             NetLib.Clear(NetLib.Profile(i), NetLib.ProfileBytes);
+            NetLib.ForgetGaps(i);
             SlotInUse[i] = false;
             RejectLogged[i] = false;
             Log.Info("LobbyNet: cleared net slot " + i);

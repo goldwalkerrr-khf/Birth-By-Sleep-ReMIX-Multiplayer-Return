@@ -17,8 +17,13 @@ must update.
   (quick lines with the pad, any text with the keyboard), your name, character and ready, joining another player's
   arena match, leaving, and the testing switches. It uses the game's buttons, including your own key bindings.
   `[UI] InGameLink` turns it off. The Mirage Link window follows the character and ready chosen in the game.
-- Command Styles in matches load the other players' files into groups of their own, as the PSP did
-  (`[Arena] SeparateStyleResources`), so their style changes no longer unload yours.
+- Group commands (Unison Rush, Voltage Stack, Trinity Limit) reach the other players: their games show the whole
+  command and offer to join it, as on PSP. The PC still had all of it; what was missing is the data one game needs
+  to know about the other's.
+- Helping up an ally with no health left works between players, as on PSP: the game's own banner says an ally is down,
+  and every press counts exactly once.
+- In the online lobby the other players hold their own keyblades instead of yours; the game loads them on demand.
+- `[Network] SendRate` (60): how many times a second your player goes out to the others.
 
 - Arena matches together (experimental: the start runs with two players, the match itself is not yet confirmed
   in-game): while the Mirage Arena lobby is online, a match created at the lobby terminal can be joined by the others
@@ -62,6 +67,11 @@ must update.
 
 ### Changed
 
+- Your player goes out to the others once per frame (it was every other frame) and without waiting for the network
+  thread's next turn, as on PSP. That doubles the bandwidth of a match: for each other player about 30 KB/s from the
+  recruiter (up to 45 with 12 enemies) and 20 KB/s from the others.
+- `[Arena] KeepStyleResources` (on) replaces the experimental `SeparateStyleResources`: a player's Command Style change
+  leaves the files of the others' styles loaded.
 - Mirage Link: the layout sizes itself, follows Windows display scaling and uses a larger font, so nothing is cut
   off; a *Mirage Arena* box says in plain words what the lobby and a match are doing; the test switches moved to a
   *Testing* row (*Go online without a session*, ghost test, PSP movement sync). Session lists no longer overlap their
@@ -74,6 +84,18 @@ must update.
 
 ### Fixed
 
+- Arena matches: the ally health rings show the other players' real health (they were always full).
+- Arena matches: attacks look right on the other screens. Every combo swing was played with the data of the first entry
+  of the game's attack table, and spells, projectiles and thrown keyblades did not appear at all.
+- Other players no longer trail behind and jump: MirageNet sent too rarely for the game's movement smoothing, which
+  built up a delay of up to eight frames and then skipped ahead.
+- Arena matches: one player's Command Style change no longer ends the effects of the other player's style or unloads
+  the files it is using, which could also hold up the change itself.
+- In the online lobby, changing your keyblade while another player holds the same one no longer leaves you
+  empty-handed.
+- Loading a character the lobby does not have could have crashed the game (a full memory pool). MirageNet now sets aside
+  memory of its own in the Mirage Arena for the other players' characters, keyblades and styles.
+- Commands, attacks and group commands outside the game's tables are dropped when they arrive from another player.
 - Arena matches: the other players' bodies are drawn. Each player now sends their character colour in matches too, as
   the PSP did; without it the body was drawn fully transparent, with only the keyblade showing.
 - Arena matches: a joined player's results screen shows the battle's real bonus challenge and medals. Joiners never
@@ -96,7 +118,7 @@ must update.
   matches a remote player's body is kept opaque; the log now records how both players are drawn.
 - Arena matches: the invited player's game crashed two seconds after the host's first Command Style change, while
   loading the host's style into a per-player resource group the PC never set up. Everyone shares the game's group
-  again; `[Arena] SeparateStyleResources` is now an experimental option (off) that stays inside the game's own pool.
+  again.
 - The in-game Mirage Link opens from the arena terminal (Terminal or Mirage Link), so any controller reaches it;
   its window shows six lines, and dashes and quotes in status texts no longer show as "?".
 - Arena matches: the enemies are shared again. The PC's enemy manager never gave enemies a network handle (the PSP

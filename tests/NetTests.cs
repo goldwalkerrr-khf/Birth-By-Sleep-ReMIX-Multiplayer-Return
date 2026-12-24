@@ -37,6 +37,7 @@ internal static class NetTests
         Add("UDP unreliable channel drops stale packets", UdpUnreliable);
         Add("Session: 3 players, roster, chat/state/event relay, leave", SessionFlow);
         Add("Session: wrong password and full session are rejected", SessionRejects);
+        Add("Session: the game's buffers go out every frame and no revive press is lost on the way", GameBuffersEveryFrame);
         Add("Session: a different MirageNet build is rejected", SessionBuildMismatch);
         Add("UDP security: every connection datagram is encrypted; no payload, name or password on the wire", UdpEncryptedOnTheWire);
         Add("UDP security: a wrong password is refused at once, before the session sees the guest", UdpWrongPasswordAtOnce);
@@ -115,7 +116,17 @@ internal static class NetTests
         Add("Remote buffers: nicknames are NUL-terminated in game memory", PlayerSyncTests.NicknameIsTerminated);
         Add("Remote buffers: out-of-range numbers and codes are not written", PlayerSyncTests.OutOfRangeBufferIsNotWritten);
         Add("Command Styles: a match player sends the confirmations of the others' style changes", PlayerSyncTests.MatchPackSendsStyleConfirmations);
-        Add("Command Styles: other players load into groups of their own, the local player keeps the shared one", StyleTests.GroupsByPlayer);
+        Add("Combat sync: health, attack data, spells and calls for help are sent", CombatSyncTests.CombatFieldsAreSent);
+        Add("Combat sync: a target that is a player goes out as its number", CombatSyncTests.TargetsGoOutAsPlayerNumbers);
+        Add("Combat sync: group commands are sent as their owner has them", CombatSyncTests.GroupCommandsAreSent);
+        Add("Combat sync: health and the offer to be helped up arrive", CombatSyncTests.HealthAndHelpArrive);
+        Add("Combat sync: commands, attacks and group commands outside the tables are cleaned", CombatSyncTests.BadCombatValuesAreCleaned);
+        Add("Combat sync: every press to help an ally up counts once", CombatSyncTests.RevivePressesCountOnce);
+        Add("Player sync: a moving player is followed evenly", CombatSyncTests.MovingPlayersAreFollowedEvenly);
+        Add("Keyblades: a remote player waits for its keyblade to load", CombatSyncTests.KeybladesWaitForTheirModel);
+        Add("Keyblades: changing yours in the lobby never waits for or displaces another player's", CombatSyncTests.KeybladesNeverGetInEachOthersWay);
+        Add("Resource memory: room for the other players is set aside only in the Mirage Arena", CombatSyncTests.ResourcePoolsAreSetAside);
+        Add("Command Styles: a style change leaves the files of the others' styles loaded", StyleTests.OthersStylesStayLoaded);
         Add("Command Styles: a style change waits for confirmation only so long", StyleTests.StyleChangeNeverWaitsForever);
         Add("In-game Mirage Link: offers what the window offers", LinkPanelTests.OffersWhatTheWindowOffers);
         Add("In-game Mirage Link: pages, lists, leaving and the character", LinkPanelTests.SteeringAndPages);
@@ -816,6 +827,79 @@ internal static class NetTests
         host.Session.Leave("host quit");
         PumpUntil(() => g1.ClosedReason != null, 4000, g1.Poll);
         Check(g1.ClosedReason.Contains("host"), "guest close reason was: " + g1.ClosedReason);
+    }
+
+    /// <summary>
+    /// The service itself with both its threads, as in the game: a player's frames at 60 a second reach a guest at that
+    /// pace, and the presses in them add up exactly in both directions, also when frames or packets fall together.
+    /// </summary>
+    private static void GameBuffersEveryFrame()
+    {
+        int port = FreshPort(), savedPort = NetService.LanPort;
+        bool savedSteam = NetService.SteamEnabled;
+        NetService.SteamEnabled = false;
+        NetService.LanPort = port;
+        try
+        {
+            NetService.Start();
+            NetService.Enqueue(() => NetService.HostLan("Test"));
+            PumpUntil(() => NetService.View.InSession, 5000);
+            Peer guest = MakeGuest(port, "Ven", "");
+            int arrived = 0, presses = 0, lastSeen = 0;
+            bool inOrder = true;
+            guest.Session.StateReceived += (slot, payload) =>
+            {
+                byte[] a;
+                if (payload[0] != NetService.PayloadSlotAPacked || !NetService.TryDecodeSlot(payload, out a)) return;
+                int frame = BitConverter.ToInt32(a, 8);
+                inOrder &= frame > lastSeen;
+                lastSeen = frame;
+                arrived++;
+                presses += MirageNet.Game.PlayerSync.Presses(a);
+            };
+            PumpUntil(() => guest.Session.State == SessionState.Joined, 5000, guest.Poll);
+
+            const int frames = 120;
+            int pressed = 0;
+            Stopwatch clock = Stopwatch.StartNew();
+            for (int f = 1; f <= frames; f++)
+            {
+                var a = new byte[0x400];
+                a[0x01] = 5; a[0xC4] = 0x13;
+                BitConverter.GetBytes(f).CopyTo(a, 8);
+                if (f % 3 == 0) { a[0xE2] = 1; pressed++; }
+                NetService.PublishLocalSlots(a, null);
+                while (clock.Elapsed.TotalMilliseconds < f * 1000.0 / 60) { guest.Poll(); System.Threading.Thread.Sleep(1); }
+            }
+            PumpUntil(() => lastSeen == frames, 3000, guest.Poll);
+            Check(inOrder, "frames arrived out of order");
+            Check(presses == pressed, "pressed " + pressed + " times, the other game counted " + presses);
+            Check(arrived >= frames * 3 / 4, "only " + arrived + " of " + frames + " frames went out");
+            Console.Write("\n    " + arrived + " of " + frames + " frames arrived in " + clock.ElapsedMilliseconds + " ms ");
+
+            // the other way: a burst of packets between two of our frames still counts every press
+            byte from = guest.Session.LocalSlot;
+            var packet = new byte[0x400];
+            packet[0x01] = 5; packet[0xC4] = 0x13; packet[0xE2] = 1;
+            var tagged = new byte[1 + 0x400];
+            tagged[0] = NetService.PayloadSlotA;
+            Buffer.BlockCopy(packet, 0, tagged, 1, 0x400);
+            for (int i = 0; i < 7; i++) guest.Session.BroadcastState(tagged);
+            int counted = 0;
+            RemoteSlots remote;
+            PumpUntil(() => NetService.SnapshotRemoteSlots().TryGetValue(from, out remote) && remote.ACount >= 7, 3000, guest.Poll);
+            counted += NetService.TakePresses(from);
+            Check(counted == 7, "7 presses sent in a burst, " + counted + " counted");
+            Check(NetService.TakePresses(from) == 0, "and only once");
+            Check(NetService.TakePresses(5) == 0, "nobody there");
+            guest.Session.Leave("done");
+        }
+        finally
+        {
+            NetService.Stop();
+            NetService.LanPort = savedPort;
+            NetService.SteamEnabled = savedSteam;
+        }
     }
 
     private static void SessionRejects()

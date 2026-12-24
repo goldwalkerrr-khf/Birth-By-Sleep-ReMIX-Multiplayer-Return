@@ -58,6 +58,19 @@ namespace MirageNet.Core
         }
 
         /// <summary>
+        /// The game function at <paramref name="rva"/> as a delegate, after checking that its first bytes are the
+        /// <paramref name="expected"/> ones (hex, separated by spaces).
+        /// </summary>
+        public static T Bind<T>(long rva, string expected) where T : class
+        {
+            string[] parts = expected.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            byte* p = (byte*)Rva(rva);
+            for (int i = 0; i < parts.Length; i++)
+                if (p[i] != Convert.ToByte(parts[i], 16)) throw new InvalidOperationException("function at RVA 0x" + rva.ToString("X") + " does not match");
+            return (T)(object)Marshal.GetDelegateForFunctionPointer(Rva(rva), typeof(T));
+        }
+
+        /// <summary>
         /// Reads memory without risking an access violation (returns false for unmapped addresses).
         /// Slower than a direct pointer read; use for diagnostics and pointer chains that may be stale.
         /// </summary>

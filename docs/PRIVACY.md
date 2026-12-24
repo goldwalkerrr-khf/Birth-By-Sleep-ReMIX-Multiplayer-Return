@@ -19,7 +19,7 @@ MirageNet therefore receives everything every player sends.
 | Proof that you know the session password | When you join a LAN or direct-IP session with one | The password itself is never sent: the join proves it (SRP-6a). Not used over Steam |
 | Your ready flag and ping | In the player list | |
 | Where you are: world, room, character, position and facing | About 15 times a second while in a session | |
-| The game's own network buffers for your player | About 30 times a second, only while you are in the online Mirage Arena lobby (automatic while connected, or *Go online without a session*) or in a match together | What the PSP game exchanged: character, position, movement, equipment and the nickname the game keeps there; in a match also the game's match data (the command decks you play with, scores and ready flags) |
+| The game's own network buffers for your player | About 60 times a second (`[Network] SendRate`), only while you are in the online Mirage Arena lobby (automatic while connected, or *Go online without a session*) or in a match together | What the PSP game exchanged: character, position, movement, equipment and the nickname the game keeps there; in a match also your health, attacks and group commands and the game's match data (the command decks you play with, scores and ready flags) |
 | Arena match messages | When you create, join, leave or start a match | Which match (type, options and its index in the match list), whether you stand in the centre circle, and the players' numbers in the match |
 | Chat lines (at most 300 characters) | When you send one | Relayed to every player in the session |
 | A reason when you leave | When you leave | For example `left` or `game closing` |

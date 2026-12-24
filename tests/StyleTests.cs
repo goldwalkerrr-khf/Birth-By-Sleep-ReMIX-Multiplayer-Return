@@ -1,7 +1,7 @@
 using System;
 using MirageNet.Game;
 
-/// <summary>Command Style changes in network matches (StyleSync): resource groups and the confirmation wait.</summary>
+/// <summary>Command Style changes in network matches (StyleSync): whose files stay loaded and the confirmation wait.</summary>
 internal static class StyleTests
 {
     private static void Check(bool condition, string message)
@@ -9,16 +9,18 @@ internal static class StyleTests
         if (!condition) throw new Exception(message);
     }
 
-    public static void GroupsByPlayer()
+    public static void OthersStylesStayLoaded()
     {
-        Check(StyleRules.GroupFor(0, true) == 0x13EC, "the local player keeps the PC's shared group");
-        Check(StyleRules.GroupFor(1, true) == 0x13ED && StyleRules.GroupFor(2, true) == 0x13EE, "net ids 1 and 2 in the PC's own pool");
-        for (int id = 3; id < 6; id++) Check(StyleRules.GroupFor(id, true) == 0x13EF, "net id " + id);
+        const int shared = StyleRules.SharedGroup, empty = StyleRules.EmptyGroup;
+        for (int id = 0; id < 6; id++) Check(StyleRules.GroupToEnd(id, 0, true) == shared, "nobody uses a style: clean up as the PC does, net id " + id);
         for (int id = 0; id < 6; id++)
-            Check(StyleRules.GroupFor(id, true) <= 0x144F && StyleRules.GroupFor(id, true) > 0xA8B, "pool 3 only (the PSP's pools 11-13 crash on PC): " + id);
-        for (int id = 0; id < 6; id++) Check(StyleRules.GroupFor(id, false) == 0x13EC, "shared when turned off: net id " + id);
-        var seen = new System.Collections.Generic.HashSet<int>();
-        for (int id = 0; id < 3; id++) Check(seen.Add(StyleRules.GroupFor(id, true)), "the three players of a match share a group");
+            Check(StyleRules.GroupToEnd(id, 1 << id, true) == shared, "only the changing player uses one: its own files may go, net id " + id);
+        Check(StyleRules.GroupToEnd(0, 0x3, true) == empty && StyleRules.GroupToEnd(1, 0x3, true) == empty, "both use one: neither change ends the other's");
+        Check(StyleRules.GroupToEnd(0, 0x2, true) == empty, "my change must not end the other player's style");
+        Check(StyleRules.GroupToEnd(2, 0x1, true) == empty, "another player's change must not end mine");
+        for (int users = 0; users < 64; users++)
+            for (int id = 0; id < 6; id++) Check(StyleRules.GroupToEnd(id, users, false) == shared, "without room everything is cleaned up as before");
+        Check(empty > 0xA8B && empty <= 0x144F && empty != shared, "the empty group is in the styles' own pool");
     }
 
     public static void StyleChangeNeverWaitsForever()

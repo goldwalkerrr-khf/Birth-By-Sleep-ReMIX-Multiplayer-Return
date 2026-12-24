@@ -10,8 +10,8 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 > **Status: early development (v0.1.0). Multiplayer is experimental.**
 > The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
 > restored per-frame player sync moves them: two copies of the game see each other in the lobby. Two copies on
-> one PC have played a whole arena match together, with shared enemies, up to the results. The fixes from that test
-> (the other player's body in the arena, the joiner's results) are not yet tested, and nothing has been tested
+> one PC have played whole arena matches together, with shared enemies and matching results. Health, attacks, group
+> commands and reviving between players are new and not yet tested in the game, and nothing has been tested
 > between two PCs ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come after. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
@@ -36,7 +36,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
 | Mirage Link companion window; sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
-| Co-op Arena matches | Starting a match together, with joining in the game at the lobby's centre circle, gets both players into one arena and starts round 1 (two copies on one PC); the latest fixes and the match itself not yet tested |
+| Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC); health, attacks, group commands and reviving between players are built, not yet tested in the game |
 | Versus, Command Board, Rumble Racing matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 

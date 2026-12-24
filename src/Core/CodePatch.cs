@@ -65,6 +65,12 @@ namespace MirageNet.Core
             Log.Info(string.Format("Code patch '{0}' applied at RVA 0x{1:X} (cave 0x{2:X})", name, rva, cave));
         }
 
+        /// <summary><see cref="Install(string, long, byte[], Func{long, byte[]})"/> with the expected bytes as hex text.</summary>
+        public static void Install(string name, long rva, string expected, Func<long, byte[]> buildBody)
+        {
+            Install(name, rva, Array.ConvertAll(expected.Split(' '), x => Convert.ToByte(x, 16)), buildBody);
+        }
+
         /// <summary>Overwrites code in place with same-length replacement bytes (original bytes verified first).</summary>
         public static void Replace(string name, long rva, byte[] expected, byte[] replacement)
         {
@@ -81,6 +87,12 @@ namespace MirageNet.Core
             WriteCode(site, replacement);
             Patches.Add(new Applied { Name = name, Site = site, Original = original });
             Log.Info(string.Format("Code patch '{0}' applied in place at RVA 0x{1:X}", name, rva));
+        }
+
+        /// <summary><see cref="Replace(string, long, byte[], byte[])"/> with the expected bytes as hex text.</summary>
+        public static void Replace(string name, long rva, string expected, byte[] replacement)
+        {
+            Replace(name, rva, Array.ConvertAll(expected.Split(' '), x => Convert.ToByte(x, 16)), replacement);
         }
 
         /// <summary>

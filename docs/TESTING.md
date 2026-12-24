@@ -364,9 +364,9 @@ same MirageNet build; a mismatch is refused when connecting.
 
 ### Experimental: an arena match together
 
-Everything after connecting happens in the game (RE-NOTES §12 and §13). Two copies on one PC have played a whole
-match together, from the start to the results and back to the lobby. The fixes from that test (the other player's
-body, the joiner's results) are not yet tested, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md):
+Everything after connecting happens in the game (RE-NOTES §12 and §13). Two copies on one PC have played whole
+matches together, from the start to the results and back to the lobby. What the players see of each other's fighting is
+new and not yet tested, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md):
 
 1. Connect the two games (above). Walk into the Mirage Arena lobby in both: while connected, the lobby goes online by
    itself (`[Arena] AutoOnline`), and you see each other. *Ghost self-test* stays off.
@@ -387,7 +387,22 @@ nobody has joined when the recruiter confirms, or the match is not an arena matc
 in the 2026-12-22 tests). Mirage Link's *Mirage Arena* box shows the same steps in words and still has a *Join*
 button as a fallback. To call a match off, use the terminal as usual.
 
-Please send both logs (the lines start with `MatchNet:`, `GameUi:`, `LobbyNet:` and `CharacterModels:`) and a clip
+**Then, in the arena, on each side in turn** (the log lines are in the *other* game's log, for net slot 1):
+
+* **Health:** get hit and heal. The other screen's ally ring should follow (`sends its health: ...`).
+* **Attacks:** a full keyblade combo, a spell, a thrown keyblade (Strike Raid) and a dodge should look the same on
+  both screens.
+* **Group commands:** use Trinity Limit, Unison Rush or Voltage Stack. The other screen should show it from the start
+  and offer to join while it waits, a few seconds; joining should bring both players into it. The log follows it:
+  `has group command 0xDF: owner player 0, phase 2, members .../...`.
+* **Reviving:** let one player run out of health while the other is up. The other gets the game's banner, walks over,
+  uses the command that appears and presses the button until the gauge is full (`can be helped up`, `is up again`).
+* **Command Styles on both sides at once:** neither change should end the other's effects.
+* **Other characters:** Terra and Aqua, against each other and with Ventus, each with their own keyblade. In the lobby
+  the log says `KeybladeModels: loading keyblade ...` and `is loaded`. Change your keyblade there too.
+
+Please send both logs (the lines start with `MatchNet:`, `GameUi:`, `LobbyNet:`, `PlayerSync:`, `StyleSync:`,
+`KeybladeModels:` and `CharacterModels:`) and a clip
 from each side, and say how far it got: the notices, the question, the start, the move to the arena, whether the
 other player appears there and moves, and whether the enemies are the same on both screens.
 

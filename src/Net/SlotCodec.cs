@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace MirageNet.Net
 {
     /// <summary>
-    /// Compact encoding of one network-library buffer (0x400 bytes, sent 30 times a second to every peer). The
+    /// Compact encoding of one network-library buffer (0x400 bytes, sent up to 60 times a second to every peer). The
     /// buffers are mostly zero (in the lobby the match buffer A is almost empty and B uses about a third), so zero
     /// runs are skipped: repeated { varint zeroRun, varint literalLength, literal bytes }, trailing zeros omitted.
     /// Zero runs shorter than <see cref="MinZeroRun"/> stay inside literals. Decoding is bounds-checked and rejects

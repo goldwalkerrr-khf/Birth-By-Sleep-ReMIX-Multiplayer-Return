@@ -157,6 +157,19 @@ namespace MirageNet.Game
             return true;
         }
 
+        /// <summary>
+        /// One of the game's own messages in the info banner, in the game's language; where that message is not loaded,
+        /// <paramref name="fallback"/> instead.
+        /// </summary>
+        public static bool InfoMessage(uint message, string fallback)
+        {
+            if (!Available) return false;
+            if (_lookup(message, 0) == IntPtr.Zero) return Info(fallback);
+            _info(message);
+            Log.Info("GameUi: info banner shown (the game's message 0x" + message.ToString("X8") + ")");
+            return true;
+        }
+
         /// <summary>A message box with an OK button; the player waits until it is closed.</summary>
         public static bool Tell(string text)
         {

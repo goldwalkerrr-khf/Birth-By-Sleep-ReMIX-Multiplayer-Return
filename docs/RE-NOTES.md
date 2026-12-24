@@ -263,7 +263,7 @@ controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0
   +0xC8…+0xD4 flags, +0xDC/+0xDE motion request, +0xE4 motion, +0xE6 motion frame, +0xEC/+0xEE motion arguments,
   +0xF0…+0xF4 position ×100, +0xF6/+0xF8 rotation ×10000, +0xFA scale ×100, +0xFC… previous position ×100, +0x102…
   velocity ×100, +0x108 motion counter, +0x110 target handle, +0x130, +0x133, +0x13C, +0x13E target's player number,
-  +0x144 motion speed ×100 (0 stops the animation).
+  +0x144 motion speed ×100 (0 stops the animation). The combat fields between them are in §19.
 * **Player field map (PC ← PSP)**, each confirmed from a matched pair of functions: `+0x70` ← `+0x48`; `+0x78`
   motion player ← `+0x4C`; `+0x80` transform ← `+0x50` (position `+0x30` ← `+0x20`, previous `+0x20` ← `+0x10`,
   velocity `+0xB0` ← `+0xA0`, flags `+0x170` ← `+0x160`); `+0x100` rotation ← `+0xA0`; `+0x190` ← `+0x130`; `+0x1A8`
@@ -276,13 +276,16 @@ controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0
 * **Clocks:** the PSP receive functions added the game frame delta (task 40000) to the channel clocks (A[0]+0x40,
   B[0]+0x40) every frame. On PC the delta is float `0x14086A400` (1.0 per frame at full speed). On a packet,
   interval[i] = clock − last[i]; the reader adds interval[i] to the budget **every** frame. The 600 timeout is in
-  these units (10 s).
+  these units (10 s). That addition only balances the 1 per frame the mover takes off when a packet comes every frame.
+  At MirageNet's former 30 packets a second it grew by one a frame up to 8 and then dropped 9 at once: remote players
+  trailed up to eight frames behind and jumped. MirageNet now sends a packet per frame and sets the budget outright
+  from the recent gaps between packets (`PlayerSync.MoveSmoothing`).
 * **Weapons:** `sub_14021B570` (PSP `0x08928B10`) creates the keyblade object. It has no callers on PC (the player
   init inlines a copy). Before creating it the PSP reader loaded the sender's keyblade into a per-player resource set,
-  which PC still stubs (`0x140279A30`).
-* MirageNet's `PlayerSync` ports the writer and reader with this map and runs them from the frame tick in lobby
-  state 7. Remote players keep the local player's keyblade for now. Fields not mapped yet are named in the code;
-  they matter for combat in matches (command id, target details, team colours, `+0xBA/+0xBC` ← PSP `+0x390/+0x392`).
+  which PC still stubs (`0x140279A30`); MirageNet loads it too (§20).
+* MirageNet's `PlayerSync` ports the writer and reader with this map and runs them from the frame tick, in lobby
+  state 7 and in matches. Left out: `+0xD8` (packed model colour) and `+0x132` (deck command count), which nothing on
+  PC reads, and the versus teams.
 
 ## 11. Open questions for research mode (runtime)
 
@@ -540,12 +543,19 @@ Mapped 2026-12-22 after the fifth test, where both games froze at each player's 
   remote player's style change killed the effects (`sub_1401311C0`) and freed the files (`sub_140119120`) of the
   local player's style, and the end of theirs killed the local style's effects (`sub_140270850`). `StyleSync` makes
   the getter answer from a table (net id 0 and outside network games: 0x13EC) and the loader use the getter.
-  A lookup of an already loaded file moves it to the requester's group (`sub_140115610`), as on PSP.
+  (A file that was released but is still cached, group 10000 and up, moves to the group that asks for it again,
+  `sub_140115610`; a file in use elsewhere stays where it is.)
   *(runtime, sixth test)* Loading into the PSP's groups crashes the PC: the loader thread died two seconds after the
   host's style change (access violation at `0x1400E96F4`, `mov rbx, [rsi+0x18]` with `rsi = 0x9C00`, while opening
-  `arc/pc/xcs06vx.arc`); those groups' pools (11..13) are not set up on PC. Everyone now shares 0x13EC by default;
-  `[Arena] SeparateStyleResources` (experimental) uses unused groups in the shared group's own pool instead
-  (0x13ED..0x13EF, pool 3).
+  `arc/pc/xcs06vx.arc`); those groups' pools (11..13) are not set up on PC (§20 explains the bad pointer). Since then
+  everyone shares 0x13EC again. Groups of their own inside pool 3 would not do either: the placement pass cannot put a
+  growing group in front of one that is in use, and the HD textures of a file loaded twice are found by its name alone
+  (`sub_1405279E0`), so freeing one copy would take the other's.
+* **Files stay while someone else uses a style** (eighth test's fix; not yet confirmed in-game). While any other player
+  of the match has a style token (`+0x744`/`+0x745`) or is in state 0x19, the getter answers `0x13ED`, a group nothing
+  is ever in, and the loader ends and frees that one; it still loads into 0x13EC, behind the files that are there.
+  Lookups fall back to all groups (`sub_14011ACA0`), so nothing else notices. With nobody else in a style, the next
+  change cleans up as the PC does. A style's files take up to 0.4 MB, all of them about 5 MB; §20 makes the room.
 * **Show/hide (corrected, see §17).** The PSP reader called `0x08927E7C(1, 1, 1, player, 1)` after creating a remote
   player's weapon; the PC's `sub_14021FBF0(player, 1, 1.0, 1.0, 1.0)` only records the mode in `+0x190` bit 0 and
   starts a fade. Calling it made the lobby's other players see-through (sixth test), so MirageNet doesn't.
@@ -638,3 +648,68 @@ Mapped 2026-12-22 after the fifth test showed "enemy records mine 0" on the host
   and 9999 medals; the host's 2/5, x1.50 and 75.)* `MatchNet.BeginMatch` stores the index for everyone.
 * The same index is used unchecked for `ArenaData.bin` (`sub_140355590`), so `MatchWire.ValidSettings` refuses a battle
   above 15 from the network.
+
+## 19. Combat fields, group commands and reviving
+
+Mapped 2026-12-24 after the eighth test: the ally ring stayed full on both copies, and a Trinity Limit showed its circles
+only on the host, with no way to join. The network handlers for all of it are intact on PC; they read values the missing
+writer never sent.
+
+* **The rest of the writer** (PSP `0x08989DE8`; buffer ← PC player [PSP player]). `+0xAD`/`+0xAE`/`+0xBF` ← save status
+  `+0x37`/`+0x31`/`+0x33`. `+0xBA`/`+0xBC` ← health `+0x4A0` and maximum `+0x4A2` [`+0x390`/`+0x392`]; the reader writes
+  both back, and `CGameCockpit`'s rings (`sub_1403560C0`) read them through vfuncs `+0x78`/`+0x80`. `+0xBE` ← attack
+  strength `sub_140219FE0`. `+0xE0` ← reaction command `+0x1C4` [`+0x164`]; the reader also sets its range `+0x1C0` to 9
+  or 0. `+0xE2` ← `+0x742`. `+0xE3` ← `+0x696`. `+0x10A`/`+0x10C`/`+0x10E`/`+0x10F` ← `+0x5D4`/`+0x5D8`/`+0x5D6`/`+0x5DC`.
+  `+0x114` ← `+0x600` (state 0x1E: `+0x548`). `+0x118` ← attack `+0x5A8`. `+0x11A`/`+0x11B` ← `+0x638`/`+0x639`. `+0x13F`
+  ← `+0x6E4`. `+0x13E` ← the number `+0x740` of the target `+0x464` if it is a player (`*(int*)(object + 0x28) == 1`;
+  flag `+0x320` bit 29 says so), or of the action's target `+0x46C`.
+* **Attacks.** `sub_14026DF60` looks the swing's data up in `PAtkData.bin` (889 entries of 0x28 bytes, `sub_14026B950`)
+  by `+0x118`: without it every ordinary combo ran on entry 0. Spells, projectiles and thrown keyblades are replayed by
+  `sub_140217AA0`, once for each step of the counter `+0x11A`, with the kind in `+0x11B`. In the arena (manager mode 8)
+  a remote player's hits count as strength 1 except for healing; enemy damage goes through the enemies' own records.
+* **Group commands.** A running one is an object of 0xA0 bytes at manager `+0x1B8` [`+0x134`], made and removed by
+  `sub_14026C8F0`: centre and rotation `+0x00`, members' positions `+0x10 + 16n`, target `+0x58`, owner handle `+0x6C`,
+  member handles `+0x80 + 4n`, timer `+0x8C`, command `+0x90` (0xDD Unison Rush, 0xDE Voltage Stack, 0xDF Trinity Limit,
+  0x142), phase `+0x92` (1 made, 2 waiting for others, 3 running … 6 over), lined up `+0x93`, member states `+0x94`,
+  member count `+0x97`, strength `+0x9A`, owner's number `+0x9B`. The buffer carries it at `+0x120` (centre and rotation
+  ×100), `+0x128` command, `+0x12A` owner, `+0x12B` phase, `+0x12C` lined up, `+0x12D`…`+0x12F` member states; without
+  one, command 0 and owner 0xFF. The game itself writes the members' positions at `+0x134`…`+0x13A` through player
+  `+0x750`. The other games make their copy from it (`sub_14026EAF0`), put up the prompt to join while it waits
+  (`sub_14026BF60` → `sub_1402790F0`), and a joining player enters state 0x1D (`sub_140273990`, `sub_14026F1F0` on the
+  others' side). Network games wait 180 frames longer (`sub_14020EFF0`).
+* **Reviving.** A player without health is in state 0x0F (`sub_14023CFC0`): from step 5 they offer reaction 0x149, and
+  while a player whose motion request is 0x149 and whose target number is theirs keeps pressing, each press adds 5 to
+  their gauge `+0x742` until it passes 100. The helper's `+0x742` is 1 for the one frame of a press (`sub_14025A840`);
+  the fallen player's game clears it in the received buffer once counted, so a packet must be written to the slot once,
+  not every frame. The PSP's reader showed message `0x1C008202` when an ally started offering it. The arena is lost when
+  every player is down (`+0xD4` bit 29).
+* The reader's side is `PlayerSync.Unpack`; values outside the command table (635 rows at `0x140814900`), the attack
+  table, the projectile table (`BltData.bin`, 152 entries of 0x14 bytes, `sub_140300F90`) or the four group commands are
+  cleaned first (`PlayerSync.CleanCombat`).
+
+## 20. Resource memory: pools, groups and who may load what
+
+* The game keeps loaded files in one static block, `0x14086A440`…`0x148A6A440` (136 MB). A file belongs to a **group**;
+  `sub_14011C8C0` maps groups to **pools**: 0 up to 0x8FB, 1 up to 0x95F, 2 up to 0xA8B, 3 up to 0x144F, 4 up to 0x1459,
+  then ten groups each for 5…9, 10 up to 0x14B3, 11…13 for 100 each from 0x14B4, 15 from 10000 (released but cached), and
+  16 for negative groups (allocated from the end of the block downwards; menus use −200). Tables: bases `0x148A6A440`,
+  sizes `0x148A6A4D0`, used `0x148A6A560`.
+* The placement pass `sub_14011B9A0` runs with every load. It walks the files in order of group (new ones go behind
+  those of the same group, `sub_140118460`), packs what is not in use (`+0x14`) and leaves the rest where it is. Once a
+  map is loaded the layout is **fixed** (`0x148F7E310` bit 0, `sub_14011B8D0`): pools keep their base and size, and the
+  pass stops at the first file that does not fit or that a file in use is in the way of. Files after that point keep no
+  or an old address, and the loader writes there. That was the sixth test's crash: pools 11…13 have size 0.
+* `sub_14011C1E0(pool, bytes)` sets a size before the layout; the PC sets pool 3 to 0x300000 and 4 to 0x180000 for every
+  map. The PSP (`0x0883E550`) also set 5…10 to 0x34000 each in the Mirage Arena lobby and 11/12/13 to
+  0x78000/0x68000/0x68000 in the arena, one per player. *(dump of the sixth test: pools 0 and 1 use 9.3 MB, pool 3 is
+  empty at the start of a match, about 110 MB between pool 4 and the negative groups are free.)*
+* `ResourceRoom` patches the size setter `sub_1400E3F20`: in world 15, pool 3 gets 8 MB, pool 5 1.5 MB (others'
+  keyblades, groups 0x145A…0x1463) and pool 6 2 MB (others' characters, 0x1464).
+* The game keeps track of at most 0x3FF files (`sub_140118460`; count at `*(0x148F7DC10) + 0x50`, 577 in the dump). Beyond
+  that a load fails, so MirageNet stops keeping or adding files at 850.
+* **Keyblades.** A weapon's model is resource type 4 by the names at `0x140819060`; `sub_14027C170(id, group)` requests
+  its file (names at `0x140818E70`, ids 1…0x3C), `sub_14011F6A0(0, 0)` starts the loader and `sub_14011FB90` says whether
+  it runs. The arena's preload loads every player's keyblade; in the lobby `KeybladeModels` asks for them. The local
+  player's own change (`sub_140295AF0`) loads into group 0x1450 after freeing it, and waits as long as anything in it is
+  in use, which a remote player holding the same keyblade keeps up for good. While others are in the lobby, its getter
+  `sub_14027AFD0` therefore answers with the next unused group of pool 5.
