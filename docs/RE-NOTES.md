@@ -863,3 +863,48 @@ at the end, an explosion.
   world, turn, size, colour, ending or gone), with the body's opacity and size. The other games make the same effects with
   the same functions, put them where the sender has them, and end them the way they ended. *(not yet confirmed in the game;
   whether a D-Link's or Shotlock's effect file is loaded for a remote player is said in the log)*
+
+## 24. Command Board between players
+
+Mapped 2026-12-25, statically; nothing of it has run online yet. **The PC kept the whole online Command Board**: the launch from
+the lobby, the network class with its handshake, the exchange of everyone's cards, and the lockstep itself. What is missing is
+what MirageNet already has for the arena (someone to recruit and join, and the buffers' way to the others).
+
+* **Match types.** The lobby's launcher `sub_14034C7A0` starts by settings byte `+0xB8`: 0 versus (`sub_14035B180`, `sub_14035F880`),
+  1 arena, **2 Command Board** (`sub_1401ECC70(1, 0, 1)`: a jump to world 0x10 room 1, with "from the Mirage Arena" set, bit 1 of
+  `0x150FB43EC`, read by `sub_1403643D0`), 3 Rumble Racing (`sub_140359010`). The terminal's menu machine `sub_14034BE20` still
+  writes the settings for each (`+0x72` = 8, 0xB, 0xE, 0x11; most players 6, 3, 3, 6); only its pages lead nowhere but the arena.
+* **Settings** (`+0xB8`…; copied to the match info `0x150FA0550`): `+0` type 2, `+4` players the board is for, `+5` the board, `+6`
+  how long (0…2). Boards: table `0x14081B690`, 7 rows of 0x18 bytes: `+1` world, `+2` variant, `+3` players (2 for the second, else 3),
+  `+4` three goals in hundreds, `+0x14` name (message `0x30000700` + board): Land of Departure, Castle of Dreams, Deep Space, Disney
+  Town, 100 Acre Wood, Land of Departure again (goals ten times as high), Never Land. The recruiter's start question
+  (`sub_14034CD40`) shows the name.
+* **The game** is `CBdGame`, `*0x150FB4798`: `+0x18` state (functions from `0x14081BCF0`), `+0x20` turn data (`+0x0D` whose turn), `+0x28`
+  players (0x960 bytes each, `+0x940` their score block of 0x24 bytes), `+0xEC` my number, `+0xF0` who decides now, `+0xFC + 3i` character, CPU or
+  not, model of player i, `+0x198` the network object, or null. From the Mirage Arena state 0 goes on to 4 (`sub_140370540`), which
+  builds `CBdNetwork` if the network-game flag is set and runs the start below, with the game's own messages `0x30008201` and
+  `0x30008202` meanwhile. State 0x13 (`sub_140371E40`) ends the network (`sub_1401AD9D0`); then the game goes back to the lobby.
+* **CBdNetwork** (0x38 bytes: `+0x08` flags 1 timed out, 2 connection lost, 0x100/0x200 waiting, `+0x0C` time without progress, `+0x10` timer,
+  `+0x14 + n` net slot of player n or -1, `+0x18` block being sent, `+0x20 + 8i` board data of slot i). It works on channel A's buffers,
+  payload kind 6:
+
+  | Offset | Meaning |
+  |---|---|
+  | `+0x44` | host: step word (1, 2, 0, 0x1000 + block, 3); everyone reads it from their own A[0], where the host's block is copied |
+  | `+0x46`, `+0x47`, `+0x48`, `+0x49 + n` | host: slots, players in, players expected, player n is in |
+  | `+0x50` | host: the random seed |
+  | `+0x94`, `+0x96`, `+0x97`, `+0x98`, `+0x9C` | step word, number, character, colour, name (0x28 bytes) of the sender |
+  | `+0xC6`, `+0xC8` | whose turn, who decides (-100: left) |
+  | `+0xCC`… | start: blocks received, block, size, 0x200 bytes of the board data (0x18CA bytes, `0x150FA3D08`). Game: steps taken (32 bit), then the button words of the last 192 steps |
+
+  The start: everyone in (`sub_140396F50`, 60 s, then without the missing), agree (`sub_1403971F0`), board data in 13 blocks
+  (`sub_140397640`, `sub_140397320`), agree (`sub_140397770`).
+* **Lockstep** (`sub_1403978F0`, `sub_1403969D0`, every frame from the board's task `sub_140394A60`). Whoever decides (or the host, for a CPU
+  and for a player who is not in) takes a step with its own buttons and records them; the others take the same step with the
+  recorded buttons, once they are there. The one in front waits when it is 192 steps ahead of the slowest, until it is
+  only 96 ahead. Without a step the board stands still, and 60 s of that end the game. Every buffer carries the last 192
+  steps, so lost packets don't matter.
+* **The same steps everywhere:** `CBdNetwork` sets bit 1 of `0x14086A3F0`: the frame timer (`sub_1400E3460`) then counts every frame as the
+  base step `0x14080E150`, however long it took; bit 0 lets the lockstep set the step itself, 0 while waiting. The library's
+  clock must therefore not run on `0x14086A400` here, but on the real time `0x14086A404`.
+* **Nothing else may write into the buffers:** MirageNet's enemy count and world clock (`+0x20C`, §16) lie inside the recorded buttons.
