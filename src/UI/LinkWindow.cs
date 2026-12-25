@@ -231,7 +231,7 @@ namespace MirageNet.UI
             _matchStatus.Margin = new Padding(3, 2, 3, 4);
             arena.Controls.Add(_matchStatus);
             var arenaButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0) };
-            _joinMatch.Text = "Join arena match";
+            _joinMatch.Text = "Join a match";
             _joinMatch.AutoSize = true;
             _joinMatch.Enabled = false;
             _joinMatch.Click += (s, e) =>
@@ -551,7 +551,7 @@ namespace MirageNet.UI
             _joinMatchSlot = pick != null && name != null ? pick.Slot : -1;
             bool rejoin = pick != null && pick.Running;
             bool canLeave = MatchNet.CanLeave;
-            string text = canLeave ? "Leave the match" : _joinMatchSlot >= 0 ? (rejoin ? "Rejoin " : "Join ") + name + "'s arena match" : "Join arena match";
+            string text = canLeave ? "Leave the match" : _joinMatchSlot >= 0 ? (rejoin ? "Rejoin " : "Join ") + name + "'s " + MatchWire.What(pick.Settings) : "Join a match";
             if (_joinMatch.Text != text) _joinMatch.Text = text;
             _joinMatch.Enabled = MatchNet.Installed && (canLeave || (_joinMatchSlot >= 0 && MatchNet.CanJoin));
             string status = !MatchNet.Installed ? "" : MatchNet.Status.Length > 0 ? MatchNet.Status

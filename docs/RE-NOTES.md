@@ -908,3 +908,11 @@ what MirageNet already has for the arena (someone to recruit and join, and the b
   base step `0x14080E150`, however long it took; bit 0 lets the lockstep set the step itself, 0 while waiting. The library's
   clock must therefore not run on `0x14086A400` here, but on the real time `0x14086A404`.
 * **Nothing else may write into the buffers:** MirageNet's enemy count and world clock (`+0x20C`, §16) lie inside the recorded buttons.
+* **What MirageNet adds** (`MatchNet`, `LobbyNet.TickBoard`, `BoardMatch`): the settings of a board match and the terminal's own
+  `sub_14034B9A0` create it; from there on recruiting, joining and the start are the arena's. The start question is
+  MirageNet's (the game's names the board from a text that need not be loaded in the lobby) and sets lobby flag 0x200 like
+  the game's. While the board loads the network-game flag is held at 1, and it is cleared once `CBdNetwork` is gone, before
+  the next lobby copies it. Behind the recorded buttons, at `+0x3D8`, every game notes a checksum of the turn and the score
+  blocks at the last four steps divisible by 64; the others compare it with their own.
+* Unlike in the arena nothing can be made up for here: the PSP ended the board for everyone when a player's packets were 600
+  frames old. MirageNet's 30 s of patience for a hanging game (§22) applies before that.

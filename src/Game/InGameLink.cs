@@ -319,9 +319,14 @@ namespace MirageNet.Game
                     NetService.Enqueue(() => NetService.LeaveSession("left"));
                     Said("leave the session");
                     break;
+                case LinkCommand.CreateBoard:
+                    MatchNet.RequestBoard(a.Value / 256, a.Value % 256);
+                    Said("recruit for Command Board");
+                    Close();
+                    break;
                 case LinkCommand.JoinMatch:
                     MatchNet.RequestJoin(a.Value);
-                    Said("join an arena match");
+                    Said("join a match");
                     Close(); // the join asks and tells in the game's own windows
                     break;
                 case LinkCommand.LeaveMatch:
@@ -444,7 +449,7 @@ namespace MirageNet.Game
             MatchNet.Recruitment pick = MatchNet.Offer(v.LocalSlot);
             if (pick != null)
                 foreach (Member m in v.Members)
-                    if (m.Slot == pick.Slot) { s.OfferSlot = pick.Slot; s.OfferName = GameUi.Name(m.Name); s.OfferRejoin = pick.Running; }
+                    if (m.Slot == pick.Slot) { s.OfferSlot = pick.Slot; s.OfferName = GameUi.Name(m.Name); s.OfferRejoin = pick.Running; s.OfferWhat = MatchWire.What(pick.Settings); }
 
             int version;
             string[] lines = NetService.RecentLines(out version);

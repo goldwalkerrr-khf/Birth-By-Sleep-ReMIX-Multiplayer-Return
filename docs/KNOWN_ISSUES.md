@@ -27,15 +27,17 @@ the messages MirageNet shows.
   everyone, because the recruiter's game runs them.
 * **The in-game Mirage Link opens from the arena terminal or with F9.** Holding Select (Back) works only where the
   game maps that button; through Steam Input (PS5 controllers) it may not.
-* **Versus, Command Board and Rumble Racing** are not started ([ROADMAP.md](ROADMAP.md), Phases 4 and 5).
+* **Command Board together has never been played online.** The game's own code for it is complete and MirageNet's part is
+  tested outside the game ([TESTING.md](TESTING.md#experimental-command-board-together)). When one player drops out, the
+  board ends for everyone, as on PSP.
+* **Versus and Rumble Racing** are not started ([ROADMAP.md](ROADMAP.md), Phases 4 and 5).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or
   over Steam yet. For a match on your own, untick the lobby boxes first
   ([TESTING.md](TESTING.md#experimental-online-mirage-arena-lobby)).
 * **No PSP Mirage Arena content.** The PSP's match tuning, Taunt, Group Esuna and MVP ranking need data from a dump of
   your own PSP copy and are not started (Phase 6).
-* **Command Board and Rumble Racing haven't been studied in the game yet**, and hosting and joining haven't been
-  tested between two PCs (Phase 2).
+* **Hosting and joining haven't been tested between two PCs** (Phase 2).
 * **Steam play needs a test with two Steam accounts.** Steam lobbies and Steam networking are unit-tested, not yet
   tested between two players.
 * **The session does not reconnect by itself.** After a dropped connection join it again; a running arena match then

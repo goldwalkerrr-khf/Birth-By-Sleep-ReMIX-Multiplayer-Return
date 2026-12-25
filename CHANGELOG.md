@@ -19,6 +19,11 @@ must update.
 - A player whose game hangs for a moment keeps their place for 30 seconds (it was the PSP's 10, meant for a lost ad-hoc
   connection). After a longer hang the game catches up with the others by itself, without going through the lobby.
 - *Leave the match* in Mirage Link, in the game (F9, or a held Select) and in the window.
+- **Command Board together** (experimental, not yet played online): in the online lobby choose *Command Board together* in
+  Mirage Link (arena terminal or F9), a length and one of the seven boards; the others join at their centre circle or
+  terminal as for an arena match, and the circle asks you when to start. Computer players take the free places. The
+  game's own online mode for the board was still in the PC version, complete but without a way in; MirageNet opens it and
+  carries what it sends. The log says at the end whether every game had the same board all along.
 - **Everyone sees the whole finisher.** The discs, the ring and the last disc of Rhythm Mixer's finisher, the glow and the
   release of Shotlocks, and most of what D-Link finishers show existed only in the game of the player doing the move, on
   the PSP as well. The others' games show them too now, and a player who vanishes for a move vanishes for everyone.

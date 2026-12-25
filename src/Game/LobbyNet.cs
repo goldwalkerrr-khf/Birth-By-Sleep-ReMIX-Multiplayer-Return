@@ -187,7 +187,7 @@ namespace MirageNet.Game
 
         private static string Describe(IntPtr lobby, int state)
         {
-            if (MatchNet.Active) return "In an arena match with the other players.";
+            if (MatchNet.Active) return MatchNet.IsBoard ? "At the Command Board with the other players." : "In an arena match with the other players.";
             if (lobby == IntPtr.Zero) return "Not in the Mirage Arena lobby.";
             NetView v = NetService.View;
             bool session = v.InSession && v.Joined;
@@ -580,6 +580,9 @@ namespace MirageNet.Game
         /// <summary>Nicknames stay out of the logs; whether one is there is what diagnosis needs.</summary>
         private static string NickState(string nick) { return nick.Length == 0 ? "empty" : "set"; }
 
+        /// <summary>The lobby's object, or zero.</summary>
+        internal static IntPtr Lobby { get { return CurrentLobby(); } }
+
         private static IntPtr CurrentLobby()
         {
             if (_lobbyUpdate == null) return IntPtr.Zero;
@@ -629,7 +632,7 @@ namespace MirageNet.Game
                 byte[] a = match ? AcceptMatch(net, r.A, kv.Key == MatchNet.HostSessionSlot) : Accept(net, r.A, "A");
                 if (match && r.A != null)
                 {
-                    LeftArena[net] = !PlayerSync.IsArenaPayload(r.A); // sends, but not from the arena
+                    LeftArena[net] = !IsMatchPayload(r.A); // sends, but not from the arena (or the board)
                     if (LeftArena[net] && MatchArena.InRounds) WasAway[net] = true;
                     // A player this arena counts as gone is taken back only at the right moment (MatchReturn).
                     if (a != null && !MatchNet.TakesPacket(net, kv.Key, a)) a = null;
@@ -695,11 +698,17 @@ namespace MirageNet.Game
             }
         }
 
+        /// <summary>Whether the sender of a buffer is in the kind of match that runs here.</summary>
+        private static bool IsMatchPayload(byte[] buffer)
+        {
+            return MatchNet.IsBoard ? buffer[1] == BoardMatch.Kind : PlayerSync.IsArenaPayload(buffer);
+        }
+
         /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer(byte[], bool)"/> takes it, else null (logged once per slot).</summary>
         private static byte[] AcceptMatch(int net, byte[] buffer, bool fromHost)
         {
-            if (buffer == null || PlayerSync.AcceptMatchBuffer(buffer, fromHost)) return buffer;
-            if (!PlayerSync.IsArenaPayload(buffer)) return null; // not (or no longer) in the match: expected, not logged
+            if (buffer == null || (MatchNet.IsBoard ? BoardMatch.Accepts(buffer, fromHost) : PlayerSync.AcceptMatchBuffer(buffer, fromHost))) return buffer;
+            if (!IsMatchPayload(buffer)) return null; // not (or no longer) in the match: expected, not logged
             if (!RejectLogged[net])
             {
                 RejectLogged[net] = true;
@@ -724,12 +733,17 @@ namespace MirageNet.Game
                 NetLib.GameUpdate();
                 Log.Info("LobbyNet: processed library request -> " + NetLib.Describe());
             }
-            NetLib.AdvanceClocks();
+            NetLib.AdvanceClocks(MatchNet.IsBoard ? NetLib.RealDelta : NetLib.FrameDelta);
 
             // Receive first: what the others say decides whether this frame's own state may go out at all (MatchReturn).
             for (int i = 0; i < NetLib.MaxSlots; i++) Passed[i] = 0;
             ApplyRemoteSlots(true);
             HoldQuietMembers();
+            if (MatchNet.IsBoard)
+            {
+                TickBoard();
+                return;
+            }
             DropLeavers();
             MatchNet.BeforeUpdate(Peers());
             KeepFigures();
@@ -775,6 +789,29 @@ namespace MirageNet.Game
         {
             foreach (KeyValuePair<int, int> kv in NetSlotOfSession) if (kv.Value == net) return NetService.EffectsOf(kv.Key);
             return null;
+        }
+
+        /// <summary>
+        /// A frame of a Command Board game: the board's own network code fills A[0] and reads the others' buffers; they only
+        /// have to get there. Nothing may be written into them where the game has something (BoardMatch says where).
+        /// </summary>
+        private static void TickBoard()
+        {
+            byte* mine = NetLib.SlotA(0);
+            foreach (KeyValuePair<int, int> kv in NetSlotOfSession)
+            {
+                int net = kv.Value;
+                if (!MatchMembers.Contains(kv.Key)) continue;
+                BoardMatch.Compare(NetLib.SlotA(net), net);
+                // Someone who quit the board: the others' games say so now instead of standing still for ten seconds.
+                AwayFrames[net] = LeftArena[net] && BoardMatch.Network != null ? AwayFrames[net] + 1 : 0;
+                if (AwayFrames[net] != MatchReturn.LeaveFrames) continue;
+                NetLib.CountAsSilent(net);
+                Log.Info("LobbyNet: net slot " + net + " is not at the board any more");
+            }
+            mine[0x05] = 1; // the name in the buffer may be shown
+            BoardMatch.BeforeSend(mine);
+            NetService.PublishLocalSlots(NetLib.Copy(mine, NetLib.SlotBytes), null);
         }
 
         // ---- the other members of a running match, per net slot

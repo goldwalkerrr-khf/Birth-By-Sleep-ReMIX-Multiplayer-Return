@@ -51,8 +51,7 @@ internal static class MatchChecksTests
     {
         Check(ValidSettings(Settings), "a recruiter's settings (arena, 3 players)");
         Check(ValidSettings(With(Settings, 4, 2)), "2 players");
-        Check(!ValidSettings(With(Settings, 0, 0)), "type 0 (only arena matches are recruited)");
-        Check(!ValidSettings(With(Settings, 0, 2)), "type 2");
+        Check(!ValidSettings(With(Settings, 0, 0)) && !ValidSettings(With(Settings, 0, 3)), "versus and the race (not recruited yet)");
         Check(!ValidSettings(With(Settings, 4, 1)), "1 player (the recruiter raises it to 3)");
         Check(!ValidSettings(With(Settings, 4, 4)), "4 players (the arena reads 3)");
         Check(!ValidSettings(With(Settings, 4, 255)), "255 players");

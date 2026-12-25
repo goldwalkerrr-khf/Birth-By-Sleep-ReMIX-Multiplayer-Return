@@ -114,8 +114,13 @@ preset decks, time limit and damage scoring, and the six stages. Player-vs-playe
 victim's machine.
 
 ## Phase 5: Command Board (3) and Rumble Racing (6)
-Turn-based board sync through `CBdNetwork`, which is lockstep and much easier than action sync. Racing restores
-`CNetGameRace` (ctor `0x140358D90`) with `CMgRrNetCar` for remote cars.
+* 🧪 **Command Board** (built 2026-12-25, not yet played online). The PC kept all of the PSP's online board: the launch from
+  the lobby, `CBdNetwork` with its start, and the lockstep with a fixed step (RE-NOTES §24). MirageNet adds what was cut:
+  creating a board match (Mirage Link in the game), joining it at the circle or terminal, and carrying the buffers
+  (payload kind 6). `tests/BoardTests.cs` plays the board's own network code, ported, between two and three simulated games
+  with late and lost packets. Next: a game with two copies on one PC.
+* ⏳ **Rumble Racing**: `CNetGameRace` is still built by the lobby's launcher for match type 3 (`0x140359010`), with
+  `CMgRrNetCar` for the others' cars.
 
 ## Phase 6: PSP Mirage Arena content (data from your own PSP dump)
 The HD version re-tuned the arena for solo play. It replaced MVP/ranking with per-match bonus challenges and removed

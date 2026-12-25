@@ -57,8 +57,37 @@ namespace MirageNet.Net
         /// <summary>The longest match message: a ReturnGo with <see cref="MaxMembers"/> members.</summary>
         public const int MaxMessageBytes = 3 + SettingsBytes + 2 * MaxMembers + (MaxMembers - 1) * PlayerDataBytes;
 
-        /// <summary>settings[0] of an arena match, the only type recruited between players (terminal state 0xB).</summary>
-        public const byte ArenaType = 1;
+        /// <summary>
+        /// settings[0] of what players can start together: an arena match (terminal state 0xB) and a Command Board game
+        /// (0xE). The game knows 0 (versus) and 3 (Rumble Racing) as well.
+        /// </summary>
+        public const byte ArenaType = 1, BoardType = 2;
+
+        /// <summary>The Command Boards (the game's table 0x14081B690) in its order, and the goals each has: short, normal, long.</summary>
+        public static readonly string[] BoardNames =
+        {
+            "Keyblade Board", "Royal Board", "Spaceship Board", "Toon Board", "Honey Pot Board", "Secret Board", "Skull Board",
+        };
+        public const int BoardLengths = 3;
+
+        /// <summary>For how many a board is (table +3); free places go to computer players.</summary>
+        public static byte BoardPlayers(int board) { return (byte)(board == 1 ? 2 : 3); }
+
+        /// <summary>The settings the terminal would write for a board game: type, players, board, length.</summary>
+        public static byte[] BoardSettings(int board, int length)
+        {
+            if (board < 0 || board >= BoardNames.Length || length < 0 || length >= BoardLengths) throw new ArgumentException("no such board");
+            return new byte[] { BoardType, 0, 0, 0, BoardPlayers(board), (byte)board, (byte)length, 0 };
+        }
+
+        /// <summary>Whether players can start a match of this type together.</summary>
+        public static bool IsShared(byte type) { return type == ArenaType || type == BoardType; }
+
+        /// <summary>What a match is called in a sentence: "arena match" or "game of Command Board".</summary>
+        public static string What(byte[] settings)
+        {
+            return settings != null && settings.Length > 0 && settings[0] == BoardType ? "game of Command Board" : "arena match";
+        }
 
         public sealed class Message
         {
@@ -277,7 +306,8 @@ namespace MirageNet.Net
 
         /// <summary>
         /// True if <paramref name="settings"/> are ones a recruiter sends (MatchNet.BeginRecruiting): an arena match
-        /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3).
+        /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3), or a
+        /// Command Board game (type 2) on one of the game's boards, for as many as it is made for, of one of its lengths.
         /// The match index (+5) picks one of the arena's 16 battles: the game reads two tables with it unchecked
         /// (docs/RE-NOTES.md §18). The other bytes (options and the rest) are the terminal's own, copied unchanged;
         /// no range is known for them, so any value a terminal can write is passed on.
@@ -285,6 +315,8 @@ namespace MirageNet.Net
         public static bool ValidSettings(byte[] settings)
         {
             if (settings == null || settings.Length != SettingsBytes) return false;
+            if (settings[0] == BoardType)
+                return settings[5] < BoardNames.Length && settings[6] < BoardLengths && settings[4] == BoardPlayers(settings[5]);
             return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers && settings[5] < ArenaBattles;
         }
 

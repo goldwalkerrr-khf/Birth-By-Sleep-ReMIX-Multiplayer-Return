@@ -42,6 +42,14 @@ internal static class LinkPanelTests
         throw new Exception("no choice \"" + label + "\" on page " + p.Page + ":\n" + p.Render(s));
     }
 
+    /// <summary>All lines of the page, scrolled through.</summary>
+    private static string Everything(LinkPanel p, LinkState s)
+    {
+        string all = "";
+        for (int i = 0; i < 14; i++) { all += p.Render(s) + "\n"; p.Down(s); }
+        return all;
+    }
+
     public static void OffersWhatTheWindowOffers()
     {
         var p = new LinkPanel();
@@ -149,6 +157,25 @@ internal static class LinkPanelTests
         p = new LinkPanel();
         Select(p, s, "Character: Ventus");
         Check(p.Side(s, 1).Value == 3 && p.Side(s, -1).Value == 1 && p.Confirm(s).Value == 3, "Ventus -> Aqua / Terra");
+        // a game of Command Board: only where a match can start, a length, seven boards
+        LinkState lobby = InSteamSession();
+        var link = new LinkPanel();
+        Check(!Everything(link, lobby).Contains("Command Board"), "not outside the online lobby");
+        lobby.CanJoinMatch = true;
+        Select(link, lobby, "Command Board together");
+        link.Confirm(lobby);
+        string boards = Everything(link, lobby);
+        Check(link.Page == LinkPage.Board && boards.Contains("Length: normal") && boards.Contains("Royal Board (2 players)") && boards.Contains("Skull Board (3 players)"), boards);
+        Select(link, lobby, "Length: normal");
+        Check(link.Confirm(lobby).Command == LinkCommand.None && link.Render(lobby).Contains("Length: long"), "Confirm turns the length");
+        link.Side(lobby, 1);
+        Check(link.Render(lobby).Contains("Length: short"), "Right too, and it goes round");
+        Select(link, lobby, "Toon Board");
+        LinkAction board = link.Confirm(lobby);
+        Check(board.Command == LinkCommand.CreateBoard && board.Value == 3 * 256, "the fourth board, short");
+        lobby.OfferSlot = 1; lobby.OfferName = "Aqua"; lobby.OfferWhat = "game of Command Board";
+        Check(Everything(new LinkPanel(), lobby).Contains("Join Aqua's game of Command Board"), "someone else's");
+
         LinkState known = InSteamSession();
         known.CharacterKnown = true;
         var page = new LinkPanel();

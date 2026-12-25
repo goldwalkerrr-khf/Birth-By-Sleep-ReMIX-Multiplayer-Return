@@ -37,7 +37,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Mirage Link in the game (and as a window); sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
 | Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC), with shared health, group commands, reviving, Command Styles and rejoining; two PCs and three players are still to be tested |
-| Command Board matches | Being studied |
+| Command Board matches | Built on the game's own online code, tested outside the game; first game between two players pending |
 | Rumble Racing and Versus matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 

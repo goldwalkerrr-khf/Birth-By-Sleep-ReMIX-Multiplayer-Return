@@ -13,7 +13,8 @@ discovery, player sync, rejoin and packed lobby buffers, the checks on arena mat
 (`tests/LongFrameTests.cs`: the patched machine code run on made-up frames), dropping out of a match and coming back
 (`tests/ReturnTests.cs`: whole matches of two and three simulated games by the arena's own rules, with a player leaving,
 hanging or returning in every round), the effects of the others' moves (`tests/EffectTests.cs`: Rhythm Mixer's finisher
-from one stand-in game to another, also with lost packets, and the hook's machine code), the settings file
+from one stand-in game to another, also with lost packets, and the hook's machine code), Command Board
+(`tests/BoardTests.cs`: the board's own network code, ported, between simulated games), the settings file
 (saving, kept comments, the delayed save written once on a test clock, a failed write kept and tried again with each
 change getting its own retries, updates from older versions, safe mode), the native hook and code-patch machinery
 executed for real, and the third-party
@@ -442,6 +443,23 @@ show; `PlayerSync: drawing of net slot 1 (kind 4)` says `drawn` or `NOT DRAWN` a
 players should see the same bonus challenge with sensible numbers. The enemies should be the same on both screens and
 move together: the host's log says `EnemySync: the first enemy of the match got a network handle`, and its arena
 lines show `enemy records mine` above 0 (the other game's show them in `A1`).
+
+### Experimental: Command Board together
+
+1. Connect the two games and walk into the Mirage Arena lobby in both, as for an arena match.
+2. **One player recruits:** arena terminal → *Mirage Link* (or F9) → *Command Board together*. Confirm on *Length* changes it
+   (short, normal, long); choosing a board starts recruiting. The banner says so and the centre circle lights up.
+3. **The other player joins** at their centre circle or terminal (*Join ...'s game of Command Board?*).
+4. **The recruiter starts** at the centre circle: the question says how many have joined. Computer players take the free
+   places. With nobody there you play against the computer, which is a good first test of its own.
+5. Both games should show the game's own "waiting" messages, then the same board. On each turn one player acts, and the
+   other should see exactly the same dice, cards and points. Play a short game to its results, and back to the lobby.
+6. To call it off before the start, use the terminal.
+
+What the logs say: `BoardMatch: state ..., host step ...` while it connects, `BoardMatch: waiting for the others at step N` when a
+game stands still for two seconds, `the board of net slot 1 differs from this one since step N` if the two ever play
+different steps (they must not), and at the end `the board game took N steps; the boards were the same in every game`.
+Please send both logs and say on which turn something looked different.
 
 ### The in-game Mirage Link
 

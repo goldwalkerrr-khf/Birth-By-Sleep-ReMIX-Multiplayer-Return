@@ -63,9 +63,20 @@ namespace MirageNet.Game
         }
 
         /// <summary>Advances both channel clocks by one game frame, as the PSP's receive functions did.</summary>
-        public static void AdvanceClocks()
+        public static void AdvanceClocks() { AdvanceClocks(FrameDelta); }
+
+        /// <summary>The real time the last frame took, in frames, also while a lockstep game stands still and its own step is 0.</summary>
+        public static float RealDelta
         {
-            float d = FrameDelta;
+            get
+            {
+                float d = *(float*)Native.Rva(0x86A404);
+                return d > 0f && d <= 60f ? d : 1f;
+            }
+        }
+
+        public static void AdvanceClocks(float d)
+        {
             *(float*)Native.Rva(RvaClock) += d;
             *(float*)Native.Rva(RvaClockB) += d;
             _time += d;

@@ -45,6 +45,11 @@ internal static class NetTests
         Add("Back into a match: messages, and what is refused", ReturnTests.Messages);
         Add("Back into a match: who may take which seat", ReturnTests.Answers);
         Add("Leaving a match: nobody waits for a player who left", ReturnTests.LeaversAreGone);
+        Add("Command Board: the start, also with a slow PC and lost packets", BoardTests.Start);
+        Add("Command Board: the same board in every game", BoardTests.Lockstep);
+        Add("Command Board: hanging, and quitting", BoardTests.Losses);
+        Add("Command Board: boards that differ are noticed", BoardTests.DifferencesAreFound);
+        Add("Command Board: settings, and which buffers reach the game", BoardTests.Accepted);
         Add("Move effects: the message, and what is refused", EffectTests.Message);
         Add("Move effects: turns arrive as they were", EffectTests.TurnsRoundTrip);
         Add("Move effects: the hook catches the listed calls and no other", EffectTests.Hook);
