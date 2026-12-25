@@ -96,10 +96,10 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
 * ✅ Milestone 2d — staying together (built and played 2026-12-25): no more freezes from long frames, 30 seconds of
   patience for a game that hangs, catching up after a longer hang, and rejoining a running match from the lobby
   (RE-NOTES §22). Tenth test: two whole matches without a hitch, and a player who left in round 2 was back in round 3.
-* 🧪 Milestone 2e — the same picture for everyone (built 2026-12-25, not yet tested in the game): the effects of
-  finishers, D-Links and Shotlocks, which even the PSP showed only to whoever did them, and a body that fades out for a
-  move (RE-NOTES §23). Whoever stays in a match no longer waits for a player who left. Next: two PCs and three players.
-  Phase 5 goes on meanwhile: Command Board first, then Rumble Racing.
+* ✅ Milestone 2e — the same picture for everyone (built and played 2026-12-25): the effects of finishers, D-Links and
+  Shotlocks, which even the PSP showed only to whoever did them, and a body that fades out for a move (RE-NOTES §23).
+  Whoever stays in a match no longer waits for a player who left. Eleventh test: Rhythm Mixer's finisher, whole on both
+  screens. Next: two PCs and three players.
 * 🧪 Mirage Link in the game (built 2026-12-22): F9 or a held Select opens every Mirage Link feature in the game's own
   window, steered with the game's buttons (RE-NOTES §15).
 
@@ -109,18 +109,23 @@ and the **group commands** (Group Cure, Healing Light, joining Trinity Limit, Un
 medals and MVP, and Taunt/Group Esuna (removed from the HD medal shop; their data comes back with Phase 6).
 
 ## Phase 4: Versus mode (up to 6)
-Restore the cut entry (`CNetGameVSMode` ctor `0x14035A0C0`), the team/solo setup UI (`p10vsteam` / `p10vssolo`),
-preset decks, time limit and damage scoring, and the six stages. Player-vs-player damage is authoritative on the
-victim's machine.
+* 🧪 **Versus for two or three with their own decks** (built 2026-12-25, not yet played). The PC kept the whole mode
+  (`CNetGameVSMode`): preparation screen, six stages, clock, points, results, rematch (RE-NOTES §26). MirageNet adds a way
+  in (Mirage Link → *Play together*), the player sync of the arena, and what makes others opponents. Every game decides the hits on
+  its own player. `tests/VersusTests.cs` plays the mode's own network code, ported, between two and three simulated games.
+  Next: a match with two copies on one PC.
+* ⏳ **Ready-made decks, and with them up to six players**: they replace the deck in the player's save status and need the
+  prize sync that MirageNet skips so far.
 
 ## Phase 5: Command Board (3) and Rumble Racing (6)
-* 🧪 **Command Board** (built 2026-12-25, not yet played online). The PC kept all of the PSP's online board: the launch from
-  the lobby, `CBdNetwork` with its start, and the lockstep with a fixed step (RE-NOTES §24). MirageNet adds what was cut:
-  creating a board match (Mirage Link in the game), joining it at the circle or terminal, and carrying the buffers
-  (payload kind 6). `tests/BoardTests.cs` plays the board's own network code, ported, between two and three simulated games
-  with late and lost packets. Next: a game with two copies on one PC.
-* ⏳ **Rumble Racing**: `CNetGameRace` is still built by the lobby's launcher for match type 3 (`0x140359010`), with
-  `CMgRrNetCar` for the others' cars.
+* ✅ **Command Board** (built and played 2026-12-25). The PC kept all of the PSP's online board: the launch from the lobby,
+  `CBdNetwork` with its start, and the lockstep with a fixed step (RE-NOTES §24). MirageNet adds what was cut: joining a
+  board match at the circle or terminal, and carrying the buffers (payload kind 6); it is created at the terminal or in
+  Mirage Link. `tests/BoardTests.cs` plays the board's own network code, ported, between two and three simulated games with late
+  and lost packets. Eleventh test: a whole game between two copies, the same board throughout. Next: three players.
+* 🧪 **Rumble Racing** (built 2026-12-25, not yet played online). Just as complete: `CNetGameRace` starts the race, and
+  `CMgRrNetCar` shows the others' cars (RE-NOTES §25). Two to six racers, the computer drives the free ones.
+  `tests/RaceTests.cs` runs its start, race and drop-outs between up to six simulated games. Next: a race with two copies.
 
 ## Phase 6: PSP Mirage Arena content (data from your own PSP dump)
 The HD version re-tuned the arena for solo play. It replaced MVP/ranking with per-match bonus challenges and removed

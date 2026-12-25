@@ -19,11 +19,20 @@ must update.
 - A player whose game hangs for a moment keeps their place for 30 seconds (it was the PSP's 10, meant for a lost ad-hoc
   connection). After a longer hang the game catches up with the others by itself, without going through the lobby.
 - *Leave the match* in Mirage Link, in the game (F9, or a held Select) and in the window.
-- **Command Board together** (experimental, not yet played online): in the online lobby choose *Command Board together* in
-  Mirage Link (arena terminal or F9), a length and one of the seven boards; the others join at their centre circle or
-  terminal as for an arena match, and the circle asks you when to start. Computer players take the free places. The
-  game's own online mode for the board was still in the PC version, complete but without a way in; MirageNet opens it and
-  carries what it sends. The log says at the end whether every game had the same board all along.
+- **Command Board together**: in the online lobby choose *Command Board* at the arena terminal as always, or in Mirage
+  Link under *Play together* (arena terminal or F9), with a length and one of the seven boards; the others join at their
+  centre circle or terminal as for an arena match, and the circle asks you when to start. Computer players take the free
+  places. The game's own online mode for the board was still in the PC version; MirageNet opens it and carries what it
+  sends. Played between two copies of the game: a whole game with the same board and results in both. The log says at
+  the end whether every game had the same board all along. (The terminal's own page is new here and not yet tried
+  together.)
+- **Rumble Racing together** (experimental, not yet played online): *Rumble Racing* at the arena terminal, or in Mirage Link
+  under *Play together*: four courses, one to nine laps, two to six racers. Up to six players; the computer drives the
+  rest. Whoever quits is taken out of the race and the others race on.
+- **Versus** (experimental, not yet played online): in Mirage Link under *Play together*, for two or three players with their own
+  command decks, everyone for themselves or in teams, 1 to 15 minutes. The game's own preparation screen (team, stage,
+  ready), points, results and next match, which the PC version has but offers no way to. Opponents can be locked on to
+  and hit again; the port had taken that out of the player sync.
 - **Everyone sees the whole finisher.** The discs, the ring and the last disc of Rhythm Mixer's finisher, the glow and the
   release of Shotlocks, and most of what D-Link finishers show existed only in the game of the player doing the move, on
   the PSP as well. The others' games show them too now, and a player who vanishes for a move vanishes for everyone.

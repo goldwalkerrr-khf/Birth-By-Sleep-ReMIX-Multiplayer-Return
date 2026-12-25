@@ -22,7 +22,6 @@ namespace MirageNet.Game
         private const long RvaStart = 0x10FA0790;     // NetGame::CNetGameRace: the start in the lobby, gone with it
         private const long RvaArenaRace = 0x10FB48D4; // int: a race of the Mirage Arena (sub_1403AA050); set by the start, cleared when it is over
         private const long RvaFactory = 0x10FB48F0;   // int: the race room's CMgRrFactory (handle)
-        private const long RvaFind = 0x112870;        // sub_140112870: object by handle
         private const int FactoryManager = 0x264;     // its CMgRrManager (handle)
         private const int State = 0x1CD8, Racers = 0x1CBC, Me = 0x1D10, Laps = 0x1D44, MyLap = 0x1D48, Places = 0x948;
         private const int StartState = 0x58, StartFailed = 0x270;
@@ -40,15 +39,9 @@ namespace MirageNet.Game
         public const float LeftAge = 3700f;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr FindFn(int handle);
-        private static FindFn _find;
+        private static FindFn _find; // sub_140112870: object by handle
 
-        public static void Install()
-        {
-            byte* p = (byte*)Native.Rva(RvaFind);
-            byte[] want = { 0x48, 0x83, 0xEC, 0x28, 0x8B, 0xD1, 0x48, 0x8B, 0x0D, 0xC3, 0xAC, 0xE5, 0x08, 0x48, 0x85, 0xC9 };
-            for (int i = 0; i < want.Length; i++) if (p[i] != want[i]) throw new InvalidOperationException("code at RVA 0x112870 does not match");
-            _find = (FindFn)Marshal.GetDelegateForFunctionPointer(Native.Rva(RvaFind), typeof(FindFn));
-        }
+        public static void Install() { _find = MatchNet.Bind<FindFn>(0x112870, "48 83 EC 28 8B D1 48 8B 0D C3 AC E5 08 48 85 C9"); }
 
         /// <summary>A race is being started or runs: from the lobby's start to the way back.</summary>
         public static bool Running { get { return Start != null || *(int*)Native.Rva(RvaArenaRace) != 0; } }

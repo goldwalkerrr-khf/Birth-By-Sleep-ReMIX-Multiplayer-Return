@@ -160,6 +160,14 @@ namespace MirageNet.Game
             }
             try
             {
+                if (MatchNet.Installed) VersusMatch.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("VersusMatch: not available (" + ex.Message + "); versus matches can't be created");
+            }
+            try
+            {
                 if (GameUi.Available) InGameLink.Install();
             }
             catch (Exception ex)
@@ -196,7 +204,8 @@ namespace MirageNet.Game
         private static string Describe(IntPtr lobby, int state)
         {
             if (MatchNet.Active) return MatchNet.IsBoard ? "At the Command Board with the other players." :
-                MatchNet.IsRace ? "In a race with the other players." : "In an arena match with the other players.";
+                MatchNet.IsRace ? "In a race with the other players." : MatchNet.IsVersus ? "In a versus match with the other players." :
+                "In an arena match with the other players.";
             if (lobby == IntPtr.Zero) return "Not in the Mirage Arena lobby.";
             NetView v = NetService.View;
             bool session = v.InSession && v.Joined;
@@ -710,14 +719,15 @@ namespace MirageNet.Game
         /// <summary>Whether the sender of a buffer is in the kind of match that runs here.</summary>
         private static bool IsMatchPayload(byte[] buffer)
         {
-            return MatchNet.IsBoard ? buffer[1] == BoardMatch.Kind : MatchNet.IsRace ? buffer[1] == RaceMatch.Kind : PlayerSync.IsArenaPayload(buffer);
+            return MatchNet.IsBoard ? buffer[1] == BoardMatch.Kind : MatchNet.IsRace ? buffer[1] == RaceMatch.Kind :
+                MatchNet.IsVersus ? VersusMatch.IsPayload(buffer) : PlayerSync.IsArenaPayload(buffer);
         }
 
         /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer(byte[], bool)"/> takes it, else null (logged once per slot).</summary>
         private static byte[] AcceptMatch(int net, byte[] buffer, bool fromHost)
         {
             if (buffer == null || (MatchNet.IsBoard ? BoardMatch.Accepts(buffer, fromHost) : MatchNet.IsRace ? RaceMatch.Accepts(buffer, fromHost) :
-                PlayerSync.AcceptMatchBuffer(buffer, fromHost))) return buffer;
+                MatchNet.IsVersus ? VersusMatch.Accepts(buffer, fromHost) : PlayerSync.AcceptMatchBuffer(buffer, fromHost))) return buffer;
             if (!IsMatchPayload(buffer)) return null; // not (or no longer) in the match: expected, not logged
             if (!RejectLogged[net])
             {
@@ -754,9 +764,20 @@ namespace MirageNet.Game
                 TickOwnNetcode();
                 return;
             }
-            DropLeavers();
-            MatchNet.BeforeUpdate(Peers());
-            KeepFigures();
+            bool versus = MatchNet.IsVersus, visible;
+            if (versus)
+            {
+                DropVersusLeavers();
+                MatchNet.BeforeVersusUpdate();
+                visible = VersusMatch.Visible(VersusMatch.Object, MatchNet.NetworkOn);
+            }
+            else
+            {
+                DropLeavers();
+                MatchNet.BeforeUpdate(Peers());
+                KeepFigures();
+                visible = MatchReturn.Visible(MatchArena.Object);
+            }
 
             bool sync = PlayerSync.Enabled;
             byte* mine = NetLib.SlotA(0);
@@ -768,7 +789,8 @@ namespace MirageNet.Game
             mine[0x05] = 1;
             if (EnemySync.Installed) EnemySync.Stamp(mine);
             byte[] buffer = NetLib.Copy(mine, NetLib.SlotBytes);
-            if (!MatchReturn.Visible(MatchArena.Object))
+            if (versus) VersusMatch.Wish.Keep(buffer, MatchNet.IsHost);
+            if (!visible)
             {
                 buffer[MatchArena.BufKind] = 0; // nobody may wait for this player
                 effects = null;
@@ -868,6 +890,38 @@ namespace MirageNet.Game
                 if (!MatchReturn.CountsAsLeft(arena, net, AwayFrames[net], NetPlayers.GroupCommandRuns)) continue;
                 NetLib.CountAsSilent(net);
                 Log.Info("LobbyNet: net slot " + net + " is not in the match any more; nobody waits for them");
+            }
+        }
+
+        /// <summary>
+        /// The same for a versus match: someone who left is gone after a second. If it can't go on without them, it stops and
+        /// says who left, where the game would report a lost connection ten seconds later. The character of a player who is gone goes.
+        /// </summary>
+        private static void DropVersusLeavers()
+        {
+            NetView view = NetService.View;
+            foreach (Member m in view.Members) if (MatchMembers.Contains(m.Slot)) MemberNames[m.Slot] = m.Name;
+            byte* versus = VersusMatch.Object;
+            foreach (KeyValuePair<int, int> kv in NetSlotOfSession)
+            {
+                int net = kv.Value;
+                if (!MatchMembers.Contains(kv.Key)) continue;
+                bool inSession = false;
+                foreach (Member m in view.Members) inSession |= m.Slot == kv.Key;
+                bool away = versus != null && MatchReturn.IsAway(LastMatchBuffer[net] != null, LeftArena[net], inSession);
+                AwayFrames[net] = away ? AwayFrames[net] + 1 : 0;
+                if (AwayFrames[net] == MatchReturn.LeaveFrames && !VersusMatch.IsGone(versus, net)) // (gone already: on the next stage it was said before)
+                {
+                    NetLib.CountAsSilent(net);
+                    bool ends = VersusMatch.EndsWithout(versus, net, slot => NetLib.SlotA(slot)[VersusMatch.BufTeam]);
+                    Log.Info("LobbyNet: net slot " + net + " is not in the versus match any more; " + (ends ? "it ends" : "the others go on"));
+                    string name;
+                    MemberNames.TryGetValue(kv.Key, out name);
+                    name = GameUi.Name(name) + " left the match.";
+                    if (ends) MatchNet.StopWith(name);
+                    else GameUi.Info(name);
+                }
+                if (NetPlayers.Available && VersusMatch.IsGone(versus, net) && NetPlayers.CharacterHandle(net) != 0) NetPlayers.RemoveCharacter(net);
             }
         }
 

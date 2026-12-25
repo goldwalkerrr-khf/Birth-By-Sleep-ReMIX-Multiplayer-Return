@@ -11,8 +11,9 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 > The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
 > restored per-frame player sync moves them: two copies of the game see each other in the lobby. Two copies on
 > one PC have played whole arena matches together, also with different characters: shared enemies, health, group
-> commands, Command Styles and matching results. Rejoining a match and reviving each other are built but not yet tested in
-> the game, and nothing has been tested between two PCs ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come after. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> commands, Command Styles, reviving, rejoining and matching results, and a whole Command Board game. Rumble Racing and Versus
+> are built but not yet played, and nothing has been tested between two PCs ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)).
+> See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
 
@@ -37,8 +38,8 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Mirage Link in the game (and as a window); sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
 | Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC), with shared health, group commands, reviving, Command Styles and rejoining; two PCs and three players are still to be tested |
-| Command Board matches | Built on the game's own online code, tested outside the game; first game between two players pending |
-| Rumble Racing and Versus matches | Not started |
+| Command Board matches | On the game's own online code; a whole game between two copies on one PC, the same in both; three players still to be tested |
+| Rumble Racing and Versus matches | Built on the game's own online code and tested outside the game; first games between two players pending. Versus: two or three players with their own decks so far |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
 ## Requirements

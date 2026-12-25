@@ -17,10 +17,10 @@ namespace MirageNet.Game
     /// (0x140271440, and the call at 0x14027115C). Remote players therefore never move.
     ///
     /// <see cref="Pack"/> and <see cref="Unpack"/> are line-by-line ports of the two routines with PC field offsets
-    /// (PSP offsets in the comments), complete except for three fields nothing on PC reads (the packed model colour
-    /// +0xD8, the deck's command count +0x132 and the versus teams). Since the combat fields are in (docs/RE-NOTES.md
+    /// (PSP offsets in the comments), complete except for two fields nothing on PC reads (the packed model colour
+    /// +0xD8, the deck's command count +0x132) and the target gauge's shake. Since the combat fields are in (docs/RE-NOTES.md
     /// §19) the others see a player's health, the attack data of every swing, spells and thrown keyblades, targets,
-    /// group commands and calls for help.
+    /// group commands and calls for help. Whose side a player is on in a versus match: <see cref="VersusMatch.KeepSide"/>.
     /// </summary>
     public static unsafe class PlayerSync
     {
@@ -101,7 +101,7 @@ namespace MirageNet.Game
         private const int Field742 = 0x742;          // PSP +0x5FA: revive presses of a helper, or a fallen player's gauge
         private const int Field744 = 0x744;          // PSP +0x5FC
         private const int Field745 = 0x745;          // PSP +0x5FD
-        private const int Colour = 0x749;            // PSP +0x601
+        private const int Defence = 0x749;           // PSP +0x601 (sub_14021A110; a copy of the save status' +0x34)
         public const int StateBlock = 0x750;         // PSP +0x608: pointer to the sender's buffer + 0x94
         private const int TargetPos = 0x760;         // PSP +0x610: received position + velocity
         private const int TargetRotY = 0x770;        // PSP +0x620
@@ -332,7 +332,7 @@ namespace MirageNet.Game
             slot[0xE3] = (byte)*(ushort*)(pl + Field696);
             *(short*)(slot + 0x140) = S16(pl, Field314);
             if (AttackStrength != null) slot[0xBE] = (byte)AttackStrength((IntPtr)pl);
-            slot[0xC0] = pl[Colour];
+            slot[0xC0] = pl[Defence];
             *(short*)(slot + 0x10A) = S16(pl, Attack5D4);
             *(short*)(slot + 0x10C) = S16(pl, Attack5D8);
             slot[0x10E] = (byte)*(ushort*)(pl + Attack5D6);
@@ -543,15 +543,9 @@ namespace MirageNet.Game
             *(uint*)(pl + Flags2) = (*(uint*)(pl + Flags2) & 0x7FFFFFFFu) | (*(uint*)(slot + 0xCC) & 0x80000000u);
             *(uint*)(pl + Flags3) = (*(uint*)(pl + Flags3) & 0x1CC000u) | (*(uint*)(slot + 0xD0) & 0xFFE33FFFu);
 
-            if (slot[0x01] != 2)
-            {
-                // not in a match: friendly (PSP LAB_0898AE44)
-                *(uint*)(pl + Flags) &= 0xDFFFFFFFu;
-                uint f = *(uint*)(pl + Flags130);
-                *(uint*)(pl + Flags130) = (f & 0xFFFEFFFDu) | 0x20000u;
-            }
-            // In a match the PSP compared teams and set the hostile flags: not ported yet.
-            pl[Colour] = slot[0xC0];   // PSP 0x0892AF38 side effect for remote players
+            pl[Defence] = slot[0xC0];   // PSP 0x0892AF38 side effect for remote players
+            if (kind == 4 && slot[0x01] == VersusMatch.StageKind) VersusMatch.KeepSide(pl, NetInfo == null ? (byte)0 : NetInfo[0x0A], slot[VersusMatch.BufTeam], slot[0xC0]);
+            else VersusMatch.SetSide(pl, true); // friends everywhere else (PSP LAB_0898AE44)
             return true;
         }
 

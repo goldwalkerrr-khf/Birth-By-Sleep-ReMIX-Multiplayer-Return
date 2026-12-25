@@ -532,7 +532,7 @@ internal static unsafe class BoardTests
         odd[4] = 1; Check(!MatchWire.ValidSettings(odd), "or for one");
         odd = MatchWire.BoardSettings(1, 0);
         odd[4] = 3; Check(!MatchWire.ValidSettings(odd), "or for three where two fit");
-        Check(MatchWire.What(new byte[] { 1, 1, 1, 0, 3, 0, 0, 0 }) == "arena match" && MatchWire.What(null) == "arena match" && !MatchWire.IsShared(0) && !MatchWire.IsShared(4), "the other kinds");
+        Check(MatchWire.What(new byte[] { 1, 1, 1, 0, 3, 0, 0, 0 }) == "arena match" && MatchWire.What(null) == "arena match" && !MatchWire.IsShared(4), "the other kinds");
         for (int board = 0; board < MatchWire.BoardNames.Length; board++)
             for (int joined = 0; joined < 3; joined++)
                 foreach (string line in MatchRules.StartQuestion(MatchWire.BoardSettings(board, 0), joined).Split('\n')) Check(line.Length <= 46, "fits the game's box: " + line);

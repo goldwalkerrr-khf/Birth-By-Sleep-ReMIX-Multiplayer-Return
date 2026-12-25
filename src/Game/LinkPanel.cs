@@ -6,7 +6,7 @@ using MirageNet.Net;
 namespace MirageNet.Game
 {
     /// <summary>The pages of the in-game Mirage Link.</summary>
-    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin, ConfirmLeaveMatch, Games, Board, Race }
+    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin, ConfirmLeaveMatch, Games, Board, Race, Versus }
 
     /// <summary>What a choice in the in-game Mirage Link asks the game side to do.</summary>
     public enum LinkCommand
@@ -42,11 +42,12 @@ namespace MirageNet.Game
         public int OfferSlot = -1;          // a player recruiting for an arena match (session slot), -1 none
         public bool OfferRejoin;            // ... whose match already runs, and this player has a seat in it to go back to
         public string OfferName = "";
-        public string OfferWhat = "arena match"; // or "game of Command Board", "game of Rumble Racing"
+        public string OfferWhat = "arena match"; // or "versus match", "game of Command Board", "game of Rumble Racing"
         public bool CanJoinMatch;
         public bool InMatch, HostsMatch;    // a match runs that this player can leave; it is their own
+        public bool NoWayBack;              // ... and nobody can come back into it (versus)
         public string MatchStatus = "";
-        public bool LobbyAvailable, Online, Ghost, Sync;
+        public bool LobbyAvailable, Online, Ghost, Sync, VersusAvailable;
         public string[] Recent = new string[0];
         public int LanPort = 7777;
     }
@@ -73,8 +74,8 @@ namespace MirageNet.Game
     /// the Mirage Link window offers: name, character and ready; hosting on Steam (friends or public) or on the LAN or
     /// internet; joining a Steam lobby, a LAN session or an address; inviting Steam friends; the players with their
     /// ping and where they are; chat (quick lines with the pad, any text with the keyboard); joining another player's
-    /// match, or leaving a running one; recruiting for a game of Command Board or a race; leaving; and the testing
-    /// switches. The game side shows <see cref="Render"/> in one of the game's own windows and feeds it the game's buttons.
+    /// match, or leaving a running one; recruiting for a versus match, a game of Command Board or a race; leaving; and the
+    /// testing switches. The game side shows <see cref="Render"/> in one of the game's own windows and feeds it the game's buttons.
     /// </summary>
     public sealed class LinkPanel
     {
@@ -109,10 +110,12 @@ namespace MirageNet.Game
         private readonly int[] _address = { 127, 0, 0, 1, 7777 };
         private int _field;
         private LinkSession _joining;   // the session the join question is about
-        private enum Setting { None, Length, Laps, Racers }
+        private enum Setting { None, Length, Laps, Racers, Rules, Time }
         private int _length = 1;        // of a board game
         private int _laps = 5, _racers = MatchWire.MostRacers; // of a race; the game's own choice at the terminal
         private static readonly string[] Lengths = { "short", "normal", "long" };
+        private bool _teams;
+        private int _time = 2;          // of a versus match, as the game had it: 5 minutes
 
         public LinkPage Page { get { return _page; } }
         public int Cursor { get { return _cursor; } }
@@ -186,6 +189,7 @@ namespace MirageNet.Game
                 case LinkPage.Games:
                     items.Add(Go("Command Board", LinkPage.Board));
                     items.Add(Go("Rumble Racing", LinkPage.Race));
+                    if (s.VersusAvailable) items.Add(Go("Versus (up to " + MatchWire.MaxMembers + " players)", LinkPage.Versus));
                     items.Add(new Item { Label = "Arena matches: at the terminal", Inert = true });
                     items.Add(Back());
                     break;
@@ -199,6 +203,12 @@ namespace MirageNet.Game
                     items.Add(new Item { Label = "Laps: " + _laps, Turns = Setting.Laps });
                     items.Add(new Item { Label = "Racers: " + _racers + " (free places: computer)", Turns = Setting.Racers });
                     for (int i = 0; i < MatchWire.CourseNames.Length; i++) items.Add(Recruit(MatchWire.CourseNames[i], MatchWire.RaceSettings(i, _laps, _racers)));
+                    items.Add(Back());
+                    break;
+                case LinkPage.Versus:
+                    items.Add(new Item { Label = "Rules: " + (_teams ? "teams" : "everyone for themselves"), Turns = Setting.Rules });
+                    items.Add(new Item { Label = "Time: " + MatchWire.VersusMinutes[_time] + (_time == 0 ? " minute" : " minutes"), Turns = Setting.Time });
+                    items.Add(Recruit("Create the match", MatchWire.VersusSettings(_teams, _time)));
                     items.Add(Back());
                     break;
                 case LinkPage.Host:
@@ -288,6 +298,12 @@ namespace MirageNet.Game
 
         private static string OnOff(bool on) { return on ? "on" : "off"; }
 
+        /// <summary>What leaving a running match means, before the player does it (here and in the Mirage Link window).</summary>
+        public static string LeaveQuestion(bool host, bool noWayBack)
+        {
+            return "Leave the match? " + (host ? "It ends for everyone." : noWayBack ? "There is no way back in." : "You can rejoin it later.");
+        }
+
         public static string CharacterName(byte c) { return c >= 1 && c <= 3 ? Characters[c - 1] : "Ventus"; }
 
         /// <summary>The next character in Terra, Ventus, Aqua order (wrapping), <paramref name="step"/> = +1 or -1.</summary>
@@ -334,6 +350,8 @@ namespace MirageNet.Game
             if (what == Setting.Length) _length = Wrap(_length + step, 0, Lengths.Length - 1);
             if (what == Setting.Laps) _laps = Wrap(_laps + step, 1, MatchWire.MostLaps);
             if (what == Setting.Racers) _racers = Wrap(_racers + step, MatchWire.FewestRacers, MatchWire.MostRacers);
+            if (what == Setting.Rules) _teams = !_teams;
+            if (what == Setting.Time) _time = Wrap(_time + step, 0, MatchWire.VersusMinutes.Length - 1);
         }
 
         private static int Wrap(int v, int min, int max) { return v < min ? max : v > max ? min : v; }
@@ -465,6 +483,7 @@ namespace MirageNet.Game
                 case LinkPage.Games: head.Add("Play together:"); break;
                 case LinkPage.Board: head.Add("Choose a board:"); break;
                 case LinkPage.Race: head.Add("Choose a course:"); break;
+                case LinkPage.Versus: head.Add("Fight each other (stage: chosen later):"); break;
                 case LinkPage.Join: head.Add("Join a session:"); break;
                 case LinkPage.SteamList: head.Add(s.SteamLobbies.Length == 0 ? (s.SteamBusy ? "Looking for Steam lobbies..." : "No Steam lobbies found.") : "Steam lobbies:"); break;
                 case LinkPage.LanList: head.Add(s.LanSessions.Length == 0 ? (s.Scanning ? "Looking on the LAN..." : "No LAN sessions found.") : "LAN sessions:"); break;
@@ -476,7 +495,7 @@ namespace MirageNet.Game
                 case LinkPage.Testing: head.Add("Testing options (as in the Mirage Link window):"); break;
                 case LinkPage.ConfirmLeave: head.Add("Leave the session? Everyone else stays in it."); break;
                 case LinkPage.ConfirmLeaveMatch:
-                    head.Add(!s.InMatch ? "The match is over." : s.HostsMatch ? "Leave the match? It ends for everyone." : "Leave the match? You can rejoin it later.");
+                    head.Add(!s.InMatch ? "The match is over." : LeaveQuestion(s.HostsMatch, s.NoWayBack));
                     break;
                 case LinkPage.ConfirmJoin:
                     head.Add("This session can't be joined from here:");

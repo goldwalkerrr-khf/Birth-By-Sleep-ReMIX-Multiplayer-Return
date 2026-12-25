@@ -194,6 +194,27 @@ internal static class LinkPanelTests
         Select(link, lobby, "Grand Spree");
         LinkAction race = link.Confirm(lobby);
         Check(race.Command == LinkCommand.CreateMatch && BitConverter.ToString(race.Settings) == BitConverter.ToString(MatchWire.RaceSettings(2, 9, 2)), "the third course, nine laps, two racers");
+        // versus: rules and time, and only where the game has it
+        link.Cancel();
+        Check(!Everything(link, lobby).Contains("Versus"), "no page for a versus match that can't be made");
+        lobby.VersusAvailable = true;
+        Select(link, lobby, "Versus (up to 3 players)");
+        link.Confirm(lobby);
+        string rules = Everything(link, lobby);
+        Check(link.Page == LinkPage.Versus && rules.Contains("Rules: everyone for themselves") && rules.Contains("Time: 5 minutes"), rules);
+        Select(link, lobby, "Create the match");
+        Check(BitConverter.ToString(link.Confirm(lobby).Settings) == BitConverter.ToString(MatchWire.VersusSettings(false, 2)), "as the game starts it");
+        Select(link, lobby, "Rules: everyone");
+        link.Confirm(lobby);
+        Select(link, lobby, "Time: 5 minutes");
+        link.Side(lobby, 1); link.Side(lobby, 1); link.Side(lobby, 1);
+        Check(link.Render(lobby).Contains("Time: 1 minute") && !link.Render(lobby).Contains("1 minutes"), "10, 15, and around to 1 minute");
+        Select(link, lobby, "Create the match");
+        LinkAction fight = link.Confirm(lobby);
+        Check(fight.Command == LinkCommand.CreateMatch && BitConverter.ToString(fight.Settings) == BitConverter.ToString(MatchWire.VersusSettings(true, 0)), "in teams, for a minute");
+        Check(LinkPanel.LeaveQuestion(true, true) == "Leave the match? It ends for everyone." && LinkPanel.LeaveQuestion(false, true) == "Leave the match? There is no way back in." &&
+              LinkPanel.LeaveQuestion(false, false) == "Leave the match? You can rejoin it later.", "what leaving means");
+        Check(LinkPanel.LeaveQuestion(false, true).Length <= LinkPanel.LineChars, "in one line");
         foreach (string status in new[] { LinkPanel.ShortStatus(true, true, "Steam", null), LinkPanel.ShortStatus(true, false, "UDP", new string('W', 16)), LinkPanel.ShortStatus(false, false, "Steam", "") })
             Check(status.Length + " (12/12)".Length <= LinkPanel.LineChars && !status.Contains("..") | status.StartsWith("Connecting"), "a status that is not cut: " + status);
         lobby.OfferSlot = 1; lobby.OfferName = "Aqua"; lobby.OfferWhat = "game of Command Board";
@@ -378,6 +399,21 @@ internal static class LinkPanelTests
             Check(game.Length == text.Length, page + ": plain game text");
             if (page == LinkPage.SteamList) Check(lines[0].Contains("(10/22)"), "a long list says where the cursor is: " + lines[0]);
             s.InSession = true;
+        }
+
+        // what can be played together: every line of every page whole, and no page the player has to scroll without need
+        s.CanJoinMatch = s.VersusAvailable = true;
+        foreach (string game in new[] { "", "Command Board", "Rumble Racing", "Versus" })
+        {
+            var p = new LinkPanel();
+            Select(p, s, "Play together"); p.Confirm(s);
+            if (game.Length > 0) { Select(p, s, game); p.Confirm(s); }
+            for (int i = 0; i < 14; i++, p.Down(s))
+            {
+                string text = p.Render(s);
+                Check(text.Split('\n').Length <= LinkPanel.MaxLines && !text.Contains("..."), "Play together, " + game + ":\n" + text);
+                if (game.Length == 0 || game == "Versus") Check(!text.Contains("/"), "it all fits: " + text);
+            }
         }
     }
 

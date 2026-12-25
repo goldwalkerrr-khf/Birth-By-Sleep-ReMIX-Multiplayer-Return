@@ -14,9 +14,10 @@ the messages MirageNet shows.
 
 * **Matches run, but only between two copies on one PC so far.** Two players have played whole matches together,
   Ventus with Ventus, Aqua and Terra: shared enemies, both HP rings right, Trinity Limits joined on both sides, helping
-  each other up, Command Styles, leaving and rejoining, and matching results (tenth test, 2026-12-25). Not yet tested in
-  the game: three players, two PCs, and the effects of the others' finishers, D-Links and Shotlocks. Prizes drop separately
-  for each player ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+  each other up, Command Styles, leaving and rejoining, the effects of Rhythm Mixer's finisher, and matching results
+  (tenth and eleventh test, 2026-12-25). Not yet tested in the game: three players, two PCs, and the effects of other
+  finishers, D-Links and Shotlocks. Prizes drop separately for each player
+  ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
 * **Voices of the others' Shotlocks and D-Links** are not heard: like the effects before, they exist only in the game of
   whoever does the move.
 * **Rejoining a match has limits:** the same character as at the start and no command that wasn't in your deck then (the
@@ -27,10 +28,16 @@ the messages MirageNet shows.
   everyone, because the recruiter's game runs them.
 * **The in-game Mirage Link opens from the arena terminal or with F9.** Holding Select (Back) works only where the
   game maps that button; through Steam Input (PS5 controllers) it may not.
-* **Command Board together has never been played online.** The game's own code for it is complete and MirageNet's part is
-  tested outside the game ([TESTING.md](TESTING.md#experimental-command-board-together)). When one player drops out, the
-  board ends for everyone, as on PSP.
-* **Versus and Rumble Racing** are not started ([ROADMAP.md](ROADMAP.md), Phases 4 and 5).
+* **Command Board** has been played by two, a whole game on the board for two, started from Mirage Link. Not yet tried: three
+  players, and starting it at the terminal's own *Command Board* page. When one player drops out, the board ends for
+  everyone, as on PSP.
+* **Rumble Racing has never been played online.** The game's own code for it is complete and MirageNet's part is tested
+  outside the game ([TESTING.md](TESTING.md#experimental-rumble-racing-together)).
+* **Versus has never been played on PC.** The game's own mode is complete, but nothing in the PC version ever opened its
+  preparation and results screens, so how they look is unknown. Three players at most, each with their own command deck: the
+  PSP's ready-made decks, and with them six players, are not in yet. Nobody can come back into a versus match, and it ends
+  for everyone when its creator leaves. The effects of others' finishers are shown but don't hurt; their blows do
+  ([TESTING.md](TESTING.md#experimental-versus)).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or
   over Steam yet. For a match on your own, untick the lobby boxes first

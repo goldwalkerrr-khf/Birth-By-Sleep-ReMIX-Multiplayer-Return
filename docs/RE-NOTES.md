@@ -866,14 +866,23 @@ at the end, an explosion.
 
 ## 24. Command Board between players
 
-Mapped 2026-12-25, statically; nothing of it has run online yet. **The PC kept the whole online Command Board**: the launch from
-the lobby, the network class with its handshake, the exchange of everyone's cards, and the lockstep itself. What is missing is
-what MirageNet already has for the arena (someone to recruit and join, and the buffers' way to the others).
+Mapped and first played 2026-12-25 (eleventh test, two copies on one PC: a whole game on the Royal Board, 52,233 steps in 15
+minutes, the board the same in both games throughout and the same results). **The PC kept the whole online Command Board**: the
+launch from the lobby, the network class with its handshake, the exchange of everyone's cards, and the lockstep itself. What is
+missing is what MirageNet already has for the arena (someone to recruit and join, and the buffers' way to the others). A win
+counts for the game's own Command Board achievement.
 
 * **Match types.** The lobby's launcher `sub_14034C7A0` starts by settings byte `+0xB8`: 0 versus (`sub_14035B180`, `sub_14035F880`),
   1 arena, **2 Command Board** (`sub_1401ECC70(1, 0, 1)`: a jump to world 0x10 room 1, with "from the Mirage Arena" set, bit 1 of
-  `0x150FB43EC`, read by `sub_1403643D0`), 3 Rumble Racing (`sub_140359010`). The terminal's menu machine `sub_14034BE20` still
-  writes the settings for each (`+0x72` = 8, 0xB, 0xE, 0x11; most players 6, 3, 3, 6); only its pages lead nowhere but the arena.
+  `0x150FB43EC`, read by `sub_1403643D0`), 3 Rumble Racing (`sub_140359010`).
+* **The arena terminal has an entry for three of them**: ARENA MODE, COMMAND BOARD and RUMBLE RACING. `sub_14034BE20` state 2
+  opens `sub_1403EF370(4, 0, 0)`, that is `CTermMenu` (`sub_140436410`) in mode 0 with the list `CTermNewTop` and the settings page
+  `CTermNewVSTop` (constructor `sub_140437C20(page, entry + 1)`, frame `sub_140437C70`). On OK `sub_140436A00` puts the settings at
+  `0x14081E6C8`, `sub_140436AF0` copies them to the lobby (`+0xB8`), and `sub_14034B9A0` makes the match: state 2 (recruiting) when
+  the library is in the online lobby. So the terminal's own pages create matches for several players as they are. For the board
+  the page writes 3 players (2 on the Royal Board), or 2 if chosen; for a race 2 to 6 racers. Mode 0 of the settings page is
+  versus (§26): the code is there, but no entry of the list leads to it. The other modes of `CTermMenu` are 1 the versus
+  preparation (`CVSPrepTop`), 2 the versus results, 3 the arena's results, 4 and 5 questions.
 * **Settings** (`+0xB8`…; copied to the match info `0x150FA0550`): `+0` type 2, `+4` players the board is for, `+5` the board, `+6`
   how long (0…2). Boards: table `0x14081B690`, 7 rows of 0x18 bytes: `+1` world, `+2` variant, `+3` players (2 for the second, else 3),
   `+4` three goals in hundreds, `+0x14` name (message `0x30000700` + board): Land of Departure, Castle of Dreams, Deep Space, Disney
@@ -908,11 +917,107 @@ what MirageNet already has for the arena (someone to recruit and join, and the b
   base step `0x14080E150`, however long it took; bit 0 lets the lockstep set the step itself, 0 while waiting. The library's
   clock must therefore not run on `0x14086A400` here, but on the real time `0x14086A404`.
 * **Nothing else may write into the buffers:** MirageNet's enemy count and world clock (`+0x20C`, §16) lie inside the recorded buttons.
-* **What MirageNet adds** (`MatchNet`, `LobbyNet.TickBoard`, `BoardMatch`): the settings of a board match and the terminal's own
-  `sub_14034B9A0` create it; from there on recruiting, joining and the start are the arena's. The start question is
+* **What MirageNet adds** (`MatchNet`, `LobbyNet.TickOwnNetcode`, `BoardMatch`): the terminal's page or, from Mirage Link, the same
+  settings and the terminal's own `sub_14034B9A0` create it; from there on recruiting, joining and the start are the arena's. The start question is
   MirageNet's (the game's names the board from a text that need not be loaded in the lobby) and sets lobby flag 0x200 like
   the game's. While the board loads the network-game flag is held at 1, and it is cleared once `CBdNetwork` is gone, before
   the next lobby copies it. Behind the recorded buttons, at `+0x3D8`, every game notes a checksum of the turn and the score
   blocks at the last four steps divisible by 64; the others compare it with their own.
 * Unlike in the arena nothing can be made up for here: the PSP ended the board for everyone when a player's packets were 600
   frames old. MirageNet's 30 s of patience for a hanging game (§22) applies before that.
+
+## 25. Rumble Racing between players
+
+Mapped 2026-12-25; built, not yet played online. **Complete on PC as well**, from the start in the lobby to the results. Again the
+game's own code fills and reads channel A, and MirageNet only recruits, numbers the players and carries the buffers.
+
+* **Settings** (`+0xB8`...): `+0` type 3, `+4` racers (2 to 6; free places go to the computer), `+5` the course (0 to 3: Country Chase, Disney
+  Drive, Grand Spree, Castle Circuit), `+6` laps - 1 (up to 9). The terminal starts at 6 racers and 5 laps.
+* **The start**: the launcher calls `sub_140359010`, which makes `NetGame::CNetGameRace` (0x290 bytes, `*0x150FA0790`) and sets the age a
+  packet may have to 96 frames (`0x14081B650`). Its update `sub_140359B60` runs the start `sub_140359230` (`+0x58` step 0 to 10, `+0x268`
+  racers, `+0x26C` players, `+0x270` the step that failed; 3600 frames at most for all of it) and then changes the map to
+  world 0x0C, room 0x33 to 0x36. The steps everyone waits for go through `sub_140359D90(step, limit)`.
+* **On the course**: `0x150FB48D4` an arena race (`sub_1403AA050`), `0x150FB48D0` I am the host, `0x150FB4864` racers, `0x150FB4868` players,
+  `0x150FB4870` the racers (16 bytes: driver, human, 0 computer / 1 me / 2 someone else, number). `*0x150FB48F0` is the handle of
+  `CMgRrFactory`, its `+0x264` that of `CMgRrManager` (objects by handle: `sub_140112870`): `+0x1CD8` state (5 countdown, 6 racing, 7
+  finished, 8 results, 9 connection lost, 10 leaving), `+0x1CBC` racers, `+0x1D10` me, `+0x1D44` laps, `+0x1D48` my lap, `+0x948 + 4i` places.
+* **Cars.** Every game drives its own car and packs it (`sub_1403DA850`), the host the computer's too; the others' cars are
+  `CMgRrNetCar` (`sub_1403D17F0`), which follow the buffers. Whose packets stop for 96 frames is taken out by the host once anyone
+  noticed (`sub_1403CA0C0`), and the race goes on without them; without the host it is over.
+* **Buffers** (payload kind 7):
+
+  | Offset | Meaning |
+  |---|---|
+  | `+0x00`, `+0x0C`, `+0x10` | number (0xFE nobody yet), colour, name |
+  | `+0x44`, `+0x46` | host: the steps it has reached and those everyone agreed on (bit 0x40: the race is over) |
+  | `+0x48`, `+0x49`, `+0x4C + 2i`, `+0x58 + 8i` | host: computer racers, players, driver and number of each computer racer (0x0A, 0x14 to 0x16, 0x1E to 0x20; 10 and up), placing (0x4000: taken out) |
+  | `+0x94`, `+0x96`, `+0x97`, `+0x98` | steps, "I am here", character, the steps at which everyone was seen |
+  | `+0xA0`, `+0xA4`, `+0xA8` | number, time, my car (0x68 bytes) |
+  | `+0x110 + 0x74n` | host: the computer's cars |
+  | `+0x3B4 + i` | "car i has stopped sending" |
+
+  Nothing else may write into `+0x44` to `+0x3B9`.
+* **What MirageNet adds** (`RaceMatch`, `LobbyNet.TickOwnNetcode`): checks on received buffers (numbers and counts are used as
+  indexes and loop limits), six members for a race (`MatchWire.MostMembers`), and the leaver rule: whose game says it is not in
+  the race any more is counted as silent after 60 frames, with an age (3700) that also ends the start's waits. Not checked yet:
+  the contents of a car record (its waypoint and branch numbers are taken as they come).
+
+## 26. Versus
+
+Mapped 2026-12-25; built, not yet played. **The PC kept versus as a whole, too**: `NetGame::CNetGameVSMode` with its handshake, the
+preparation screen, the change to the stage, the clock, the points, the results and the next match. The only thing gone is the
+terminal's entry (§24). The players themselves need what the arena needs (§10, §12, §19), so the arena's player sync runs here
+as it is, plus one part the port cut out: whose side somebody is on.
+
+* **Settings** (`+0xB8`...): `+0` type 0, `+1` 0 everyone for themselves / 1 teams, `+2` 0 a ready-made deck (up to six players) / 1 one's own
+  (up to three), `+3` the time limit (1, 3, 5, 10, 15 minutes: words at `0x14081B5D0`), `+4` players, `+5` the stage (0 to 5: Olympus
+  Coliseum, Mirage Arena, The Badlands, Disney Town, Deep Space, Castle of Dreams; rooms 2 to 7 of world 0x0F, bytes at
+  `0x14081B658`). In teams the launcher deals the players out by number: `(number & 1) + 1`.
+* **The object** (0x2E0 bytes, `*0x150FA0860`): made by `sub_14035B180`, set up in the lobby by `sub_14035F880` and on the stage by
+  `sub_14035ED40`. The arena room's player manager does the latter by itself once the network is on (§12), and is in mode 7
+  instead of 8.
+
+  | Offset | Meaning |
+  |---|---|
+  | `+0x60` | flags: 2 host, 4 teams, 8 own decks, 0x10 not the first match, 0x80 I am ready, 0x100 everyone is, 0x2000 nobody in one of the teams, 0x20000 back to the lobby, 0x40 the map changes, 0x100000 the presence rules apply |
+  | `+0x68`, `+0x6C` | how long the current step still waits (3600 frames), the time left on the screen or in the fight |
+  | `+0x70`, `+0x72`... | phase (1 handshake, 2 preparation, 3 on the stage, 4 fight, 5 results, 7 stopped) and a step for each |
+  | `+0x98 + i` | net slot i: 1 there, 2 quiet for 300 frames, 3 gone (600), 4 gone for good (3600). Nobody comes back from 3 |
+  | `+0x9E`, `+0x9F`, `+0xA0`, `+0xA1` | players expected, there, gone; the host's net slot |
+  | `+0xA4` | payload kind: 1 until the stage, 2 on it |
+  | `+0xAD`...`+0xB2`, `+0xB4`, `+0xB5`, `+0xB6` | the settings (`+0xB2` the stage), my team (1 red, 2 blue), deck, number |
+  | `+0xBC + 12i`, `+0xFC + 8t` | points of the player in slot i, of team t |
+
+* **How it runs** (`sub_14035D220`): handshake `sub_14035B360`; preparation `sub_14035C710`, which opens the screen `CVSPrepTop`
+  (`sub_1403EF370(6, 1, 0)`; its frame `sub_140441AC0` also reads and writes the buffers), loads what everyone brings (`sub_14035E600`) and
+  changes the map (`sub_14035E1C0`); on the stage `sub_14035BE10` makes the others' characters; fight `sub_14035B590`; results
+  `sub_14035C200` with `CVSResultTop` (`sub_1403EF370(6, 2, 0)`). Then the preparation screen opens again, on the stage, until somebody
+  goes back (`sub_14035EB10`: network off, map 0x010F). Who is there: `sub_14035ADB0`; without the host, without anyone else, or
+  in a team fight without opponents it stops with "connection lost". Steps everyone waits at: `sub_14035AAA0(obj, n)`, ten
+  half-byte counters in `+0xB3`...`+0xB7` of the buffers. They are never cleared, so from the second match on these steps pass at once;
+  the readiness flags and `+0x98`/`+0x99` still hold everyone together.
+* **Hits.** Each game decides the hits on its own player only: `sub_140241310` and its neighbours skip characters of other
+  players (`+0x318` bit 0x40000000). A blow of the others hurts because their characters repeat it here with their attack data
+  (§19). Points: `sub_14035A230(points)`, for the damage one's own blows do on one's own screen (`sub_140231900`), and extras.
+* **Sides.** The PSP told opponents apart when it set a player up (`0x08989878`) and every frame (`0x0898A580`). Flags: `+0x318` bit
+  0x20000000 and `+0x190` = `| 0x10002 & ~0x20000` for an opponent, the reverse for a friend. The PC still acts on them everywhere
+  (an opponent's attacks go to group 2 from their first swing on: `sub_14021D830`, `sub_14021D980`), but nothing set them. Nor the rest of it:
+  what can be hit on them belongs to group 2 (`sub_1401F8190(player+0x90, 2)`; group: body `+0x64` bits 3 and 4), carries their
+  defence (`sub_1401F8270`, body `+0xAC`), their attacks are in group 2 (`sub_1401F5B90(player+0x88, 2)`), and without teams `+0x0C` of
+  `player+0x90` gets bit 2 (healing does not reach them).
+* **What MirageNet adds** (`VersusMatch`, `MatchNet`, `LobbyNet.TickMatch`): creating it from Mirage Link; the start question (the game's
+  asks nothing for this type); the sides, above; following the object from the lobby to stage after stage (the network-game flag
+  stays set until the network is switched off, not until the first stage is gone); checks on received buffers. Someone who
+  leaves is counted as silent after 60 frames, and if the match can't go on without them, it stops with who left instead of
+  "connection lost" ten seconds later.
+* **Three things that don't fit the way buffers travel here**, found by playing the ported code (`tests/VersusTests.cs`):
+  - A guest's choice of stage is in its buffer for one frame (`sub_140441040` sets `+0xB2`, `sub_14035D010` takes it back in the next).
+    With that packet lost nobody saw it. It is repeated until the host has it.
+  - The host takes over any stage in a guest's buffer (`+0x9F`) that differs from what the guest believes the host has (`+0x4D`).
+    MirageNet sends between receiving and the game's update, so right after the host changed the stage the two differ, and the
+    host went back to the old one. What goes out is made consistent.
+  - The preparation screen's minute and the match's patience (`+0x68`) are started together, and nothing renews the latter: if
+    nobody got ready, the match ended with "connection lost" as the screen closed. It is held while the screen is open.
+* **Left out so far**: ready-made decks and with them more than three players. They replace the player's deck in the save status
+  (`sub_14035E400` writes to `0x150F9EEB0`) and need the prize sync that is skipped (§12: its buffer went to address 0). The
+  intro `vs00_ms000s.exa` is not in the PC's files; the game goes on without it.

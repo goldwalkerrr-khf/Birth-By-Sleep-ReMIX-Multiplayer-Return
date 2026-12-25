@@ -337,7 +337,7 @@ namespace MirageNet.Game
                         OpenTerminalSoon(); // after the box has closed, as if the player had used the terminal
                     })) return 0;
                 }
-                if ((match == 2 || match == 4) && HasOwnNetcode && !GameUi.Asking)
+                if ((match == 2 || match == 4) && AsksItself && !GameUi.Asking)
                 {
                     // The terminal's own page about the current match only knows arena matches on PC.
                     string what = MatchWire.What(_settings);
@@ -444,7 +444,7 @@ namespace MirageNet.Game
                 if (lobby == IntPtr.Zero || ReactionTaken) return 0;
                 int match = Match(lobby);
                 Log.Info("MatchNet: centre circle used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
-                if (match == 2 && HasOwnNetcode) return AskToStart();
+                if (match == 2 && AsksItself) return AskToStart();
                 if (match == 1 || match == 2) return _enterCircle(lobby); // the start question follows and releases the lock
                 if (match == 4) return EnterCircleAsJoiner(lobby);
                 if (match == 0 && _phase == Phase.Idle && _offered >= 0) OfferJoin((byte)_offered);
@@ -644,7 +644,7 @@ namespace MirageNet.Game
             return GameUi.Name(m == null ? null : m.Name);
         }
 
-        // ---------------------------------------------------------------- Command Board (BoardMatch) and Rumble Racing (RaceMatch)
+        // ---------------------------------------------------------------- Command Board (BoardMatch), Rumble Racing (RaceMatch), versus (VersusMatch)
 
         private static byte[] _matchRequest;        // the settings of a match chosen in the in-game Mirage Link
         private static long _gameGoneSinceMs = -1;  // the board or the race is over; the lobby comes back
@@ -663,13 +663,22 @@ namespace MirageNet.Game
         /// </summary>
         public static bool HasOwnNetcode { get { return IsBoard || IsRace; } }
 
+        /// <summary>The match being set up or running is a versus match: the arena's player sync, but another object that runs it.</summary>
+        public static bool IsVersus { get { return IsType(MatchWire.VersusType); } }
+
+        /// <summary>
+        /// The terminal's page about a match and the question at the centre circle only know arena matches on PC (the circle asks
+        /// for a board and a race too, but not who is there; for versus it asks nothing): for the others MirageNet asks.
+        /// </summary>
+        private static bool AsksItself { get { return IsBoard || IsRace || IsVersus; } }
+
         private static bool IsType(byte type)
         {
             byte[] s = _settings;
             return _phase != Phase.Idle && s != null && s[0] == type;
         }
 
-        /// <summary>Mirage Link: recruit for a match with these settings (<see cref="MatchWire.BoardSettings"/>, <see cref="MatchWire.RaceSettings"/>). Any thread.</summary>
+        /// <summary>Mirage Link: recruit for a match with these settings (<see cref="MatchWire.BoardSettings"/>, <see cref="MatchWire.RaceSettings"/>, <see cref="MatchWire.VersusSettings"/>). Any thread.</summary>
         public static void RequestMatch(byte[] settings)
         {
             System.Threading.Interlocked.Exchange(ref _matchRequest, settings);
@@ -702,13 +711,19 @@ namespace MirageNet.Game
         }
 
         /// <summary>
-        /// The recruiter at the centre circle, for a board or a race. MirageNet's own question, because it says who is there and
-        /// that the computer fills in; Yes does what the game's does (lobby flag 0x200).
+        /// The recruiter at the centre circle, for anything but an arena match. MirageNet's own question, because it says who is
+        /// there and that the computer fills in; Yes does what the game's does (lobby flag 0x200).
         /// </summary>
         private static int AskToStart()
         {
+            bool alone = IsVersus && Members.Count == 0;
             GameUi.Ask(MatchRules.StartQuestion(_settings, Members.Count), yes =>
             {
+                if (alone)
+                {
+                    if (yes) CallOff();
+                    return;
+                }
                 IntPtr lobby = LobbyNet.Lobby;
                 if (yes && _phase == Phase.Recruiting && lobby != IntPtr.Zero && Match(lobby) == 2) *(uint*)((byte*)lobby + LobbyFlags) |= 0x200u;
             });
@@ -718,7 +733,7 @@ namespace MirageNet.Game
         private static void CallOff()
         {
             IntPtr lobby = LobbyNet.Lobby;
-            if (lobby == IntPtr.Zero || !HasOwnNetcode || (Match(lobby) != 2 && Match(lobby) != 4)) return;
+            if (lobby == IntPtr.Zero || !AsksItself || (Match(lobby) != 2 && Match(lobby) != 4)) return;
             _callOffMatch(lobby); // match state 0: the recruiter's or joiner's tick sees it and tells the others
         }
 
@@ -780,7 +795,7 @@ namespace MirageNet.Game
             {
                 _settings = settings;
                 Status = !MatchWire.IsShared(settings[0])
-                    ? "Arena matches, Command Board and Rumble Racing can be played together; this one starts solo."
+                    ? "This kind of match can't be played together; it starts solo."
                     : "Not in a session: this match starts solo.";
                 Log.Info("MatchNet: match type " + settings[0] + " created at the terminal; it will start solo");
                 return;
@@ -826,6 +841,12 @@ namespace MirageNet.Game
             }
             // The recruiter confirmed in the circle (sub_14034CD40 sets 0x200); PSP state 2 then sent the member list.
             if ((Flags(lobby) & 0x200) == 0) return;
+            if (IsVersus && (!online || Members.Count == 0))
+            {
+                *(uint*)((byte*)lobby + LobbyFlags) &= ~0x200u; // whoever had joined is gone again
+                GameUi.Info("There is nobody to play against.");
+                return;
+            }
             if (online) StartAsRecruiter(lobby, view);
             else StartSolo(lobby, "not a match for several players, or no session");
         }
@@ -1119,7 +1140,8 @@ namespace MirageNet.Game
                 return;
             }
 
-            IntPtr arena = *(IntPtr*)Native.Rva(RvaArena);
+            bool versus = IsVersus;
+            IntPtr arena = versus ? new IntPtr(VersusMatch.Object) : *(IntPtr*)Native.Rva(RvaArena);
             if (_phase == Phase.Starting)
             {
                 if (arena != IntPtr.Zero)
@@ -1143,6 +1165,13 @@ namespace MirageNet.Game
             if (arena != _arenaSeen) ArenaChanged(arena);
             _arenaGoneSinceMs = -1;
             KeepHost();
+            if (versus)
+            {
+                VersusMatch.LogState((byte*)arena, (int*)Native.Rva(NetLib.RvaPlayerWords));
+                VersusMatch.KeepPatience((byte*)arena, GameUi.MenuOpen);
+                RepairMatchPlayers();
+                return;
+            }
             LogArena(arena);
             RepairMatchPlayers();
             if (EnemySync.Installed) EnemySync.Tick();
@@ -1158,6 +1187,13 @@ namespace MirageNet.Game
             byte* a = (byte*)arena;
             _arenaSeen = arena;
             _arenaKind = a[0xA9]; // set by its setup: 4 = sub_140354E60 (lobby), 5 = sub_140354D90 (arena room), 0 = offline
+            if (IsVersus)
+            {
+                // The same two set-ups under other numbers: 1 = sub_14035F880 (lobby), 2 = sub_14035ED40 (stage).
+                byte kind = a[VersusMatch.Kind];
+                _arenaKind = (byte)(kind == VersusMatch.StageKind ? 5 : kind == VersusMatch.LobbyKind ? 4 : 0);
+                if (!_reachedArenaRoom) VersusMatch.Begin();
+            }
             if (_arenaKind == 5)
             {
                 _reachedArenaRoom = true;
@@ -1170,7 +1206,7 @@ namespace MirageNet.Game
                 *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 1;
                 Log.Warn("MatchNet: an arena object was built after the arena room (another room?); it runs offline");
             }
-            Log.Info("MatchNet: arena object " + Native.Hex(arena) + (_arenaKind == 4 ? " (set up in the lobby)" :
+            Log.Info("MatchNet: " + (IsVersus ? "versus" : "arena") + " object " + Native.Hex(arena) + (_arenaKind == 4 ? " (set up in the lobby)" :
                 _arenaKind == 5 ? " (in the arena room)" : " (OFFLINE, payload kind " + _arenaKind + ": the network-game flag was clear)") +
                 ", host flag " + NetLib.GameMaster + ", scripts' host answer " + (_scriptMaster == IntPtr.Zero ? -1 : *(int*)_scriptMaster) +
                 ", input mask 0x" + GameUi.InputMask.ToString("X") + " -> " + NetLib.Describe());
@@ -1182,7 +1218,8 @@ namespace MirageNet.Game
         /// sub_140354D90); and at the end, when the player leaves the arena room for the lobby. Ending the match at
         /// the first gap stopped the network during the map change, and each player then ran their own match
         /// (2026-12-22 test). The match ends when the lobby is back, when the player left the Mirage Arena, or when no
-        /// arena came back at all.
+        /// arena came back at all. A versus match also goes from one stage to the next; its way home is where the game has
+        /// switched the network off (sub_14035EB10: sub_1401AD9D0).
         /// </summary>
         private static void ArenaGone(GameSnapshot g, IntPtr lobby)
         {
@@ -1190,7 +1227,7 @@ namespace MirageNet.Game
             if (_arenaGoneSinceMs < 0)
             {
                 _arenaGoneSinceMs = now;
-                bool leaving = _arenaKind == 5;
+                bool leaving = IsVersus ? !NetworkOn : _arenaKind == 5;
                 Log.Info("MatchNet: the arena object is gone (" + (leaving ? "leaving the arena room" : "the map change into the arena") +
                          "); the match keeps running -> " + NetLib.Describe());
                 if (leaving)
@@ -1282,8 +1319,8 @@ namespace MirageNet.Game
 
         /// <summary>
         /// The PSP's match branch of the player network setup (0x08989878, modes 7/8), which the PC reduced to the
-        /// number/colour call: local player kind 3; remote players kind 4, the remote flag, the sender's name, and
-        /// co-op (ally) flags. Runs for players the arena created since the last frame.
+        /// number/colour call: local player kind 3; remote players kind 4, the remote flag, the sender's name, and whose
+        /// side they are on. Runs for players the arena created since the last frame.
         /// </summary>
         internal static void RepairMatchPlayers()
         {
@@ -1325,18 +1362,9 @@ namespace MirageNet.Game
                 for (int i = 0; i < NetLib.ProfileBytes; i++) pl[0x710 + i] = a[0x10 + i];
                 PlayerSync.TerminateNickname(pl + 0x710);
                 // The body colour (A[net] +0x0C) follows with the first unpacked packet (PlayerSync.TakeColour).
-                bool ally = a[0x01] == 5 || (info[0xA] != 0 && info[0xA] == a[0x9D]);
-                if (ally)
-                {
-                    *(uint*)(pl + 0x318) &= 0xDFFFFFFFu;
-                    uint f = *(uint*)(pl + 0x190);
-                    *(uint*)(pl + 0x190) = (f & 0xFFFEFFFDu) | 0x20000u;
-                }
-                else
-                {
-                    *(uint*)(pl + 0x318) |= 0x20000000u;
-                    *(uint*)(pl + 0x190) = (*(uint*)(pl + 0x190) & 0xFFFDFFFFu) | 0x10002u;
-                }
+                bool ally = a[0x01] == 5 || VersusMatch.IsAlly(info[0xA], a[0x9D]);
+                VersusMatch.SetSide(pl, ally); // and every frame with their state
+                if (!ally) VersusMatch.ArmOpponent(pl);
                 if (!Repaired[net])
                 {
                     Repaired[net] = true;
@@ -1474,6 +1502,28 @@ namespace MirageNet.Game
         }
 
         private static int _orphans;
+
+        /// <summary>The same for a versus match, which has less to do: nobody comes back, and there are no enemies.</summary>
+        internal static void BeforeVersusUpdate()
+        {
+            byte* versus = VersusMatch.Object;
+            _canLeave = _phase == Phase.Launched && VersusMatch.CanLeave(versus);
+            if (_leaveRequested)
+            {
+                _leaveRequested = false;
+                if (CanLeave) { _left = true; _stopText = "You left the match."; }
+            }
+            if (versus == null || _stopText == null) return;
+            Log.Info("MatchNet: stopping the match for this player");
+            VersusMatch.Stop(versus, StopMessage, GameUi.KeepText(_stopText));
+            _stopText = null;
+        }
+
+        /// <summary>The game's network library is in a match: what it switches off when a versus match or a race goes back to the lobby.</summary>
+        internal static bool NetworkOn { get { return NetLib.ConnState == ConnMatch; } }
+
+        /// <summary>Stops the running match for this player with <paramref name="why"/> in the game's message box.</summary>
+        internal static void StopWith(string why) { if (_stopText == null) _stopText = why; }
 
         /// <summary>This player created the running match.</summary>
         public static bool IsHost { get { return Active && _myNumber == 0; } }
@@ -1908,7 +1958,8 @@ namespace MirageNet.Game
         private static string Hexes(byte[] b) { return BitConverter.ToString(b).Replace('-', ' '); }
         private static string Join(byte[] b) { return string.Join(",", Array.ConvertAll(b, x => x.ToString())); }
 
-        private static T Bind<T>(long rva, string expected) where T : class
+        /// <summary>The game function at <paramref name="rva"/>, if its code starts with <paramref name="expected"/>; throws otherwise.</summary>
+        internal static T Bind<T>(long rva, string expected) where T : class
         {
             Verify(rva, expected);
             return (T)(object)Marshal.GetDelegateForFunctionPointer(Native.Rva(rva), typeof(T));
@@ -1935,9 +1986,17 @@ namespace MirageNet.Game
     /// <summary>Decisions of the match flow that need no game memory: unit-tested (tests/MatchTests.cs).</summary>
     public static class MatchRules
     {
-        /// <summary>The question at the centre circle for the recruiter of a board game or a race, in lines that fit the game's box.</summary>
+        /// <summary>
+        /// The question at the centre circle for the recruiter of anything but an arena match, in lines that fit the game's box. A
+        /// versus match needs someone to play against, so alone it is whether to call it off.
+        /// </summary>
         public static string StartQuestion(byte[] settings, int joined)
         {
+            if (settings[0] == MatchWire.VersusType)
+            {
+                if (joined == 0) return "Nobody has joined your versus match yet.\nCall it off?";
+                return (joined == 1 ? "1 player has joined." : joined + " players have joined.") + (settings[1] != 0 ? "\nStart the match, in teams?" : "\nStart the match, everyone for themselves?");
+            }
             bool race = settings[0] == MatchWire.RaceType;
             string where = race ? MatchWire.CourseNames[settings[5]] : "the " + MatchWire.BoardNames[settings[5]];
             if (joined == 0) return "Nobody has joined yet.\n" + (race ? "Race on " : "Play ") + where + " against the computer?";

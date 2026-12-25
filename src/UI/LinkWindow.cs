@@ -537,7 +537,7 @@ namespace MirageNet.UI
         /// <summary>The same button during a match: leave it, after a question.</summary>
         private void LeaveMatch()
         {
-            string question = MatchNet.IsHost ? "Leave the match? It ends for everyone." : "Leave the match? You can rejoin it later.";
+            string question = LinkPanel.LeaveQuestion(MatchNet.IsHost, MatchNet.IsVersus);
             if (MessageBox.Show(this, question, "Mirage Link", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 MatchNet.LeaveMatch();
         }

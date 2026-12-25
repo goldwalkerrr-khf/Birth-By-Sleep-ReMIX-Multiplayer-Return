@@ -59,11 +59,23 @@ namespace MirageNet.Net
         /// <summary>The longest match message: a ReturnGo with <see cref="MaxMembers"/> members (only arena matches have one).</summary>
         public const int MaxMessageBytes = 3 + SettingsBytes + 2 * MaxMembers + (MaxMembers - 1) * PlayerDataBytes;
 
+        /// <summary>settings[0], the game's own numbers: versus, an arena match, a Command Board game and a race.</summary>
+        public const byte VersusType = 0, ArenaType = 1, BoardType = 2, RaceType = 3;
+
+        /// <summary>The time limits of a versus match in minutes (the game's table 0x14081B5D0), and its stages in the game's order.</summary>
+        public static readonly int[] VersusMinutes = { 1, 3, 5, 10, 15 };
+        public const int VersusStages = 6;
+
         /// <summary>
-        /// settings[0] of what players can start together: an arena match, a Command Board game and a race. The game knows 0
-        /// (versus) as well.
+        /// The settings of a versus match: type, teams, everyone's own command deck, time limit, players, stage (the first; the
+        /// game's preparation screen changes it). The PC's terminal has no page that writes them, only the code for one.
+        /// The PSP also had ready-made decks, for up to six players; those are not in yet (docs/RE-NOTES.md §26).
         /// </summary>
-        public const byte ArenaType = 1, BoardType = 2, RaceType = 3;
+        public static byte[] VersusSettings(bool teams, int time)
+        {
+            if (time < 0 || time >= VersusMinutes.Length) throw new ArgumentException("no such time limit");
+            return new byte[] { VersusType, (byte)(teams ? 1 : 0), 1, (byte)time, MaxMembers, 0, 0, 0 };
+        }
 
         /// <summary>The Command Boards (the game's table 0x14081B690) in its order, and the goals each has: short, normal, long.</summary>
         public static readonly string[] BoardNames =
@@ -101,13 +113,13 @@ namespace MirageNet.Net
         }
 
         /// <summary>Whether players can start a match of this type together.</summary>
-        public static bool IsShared(byte type) { return type == ArenaType || type == BoardType || type == RaceType; }
+        public static bool IsShared(byte type) { return type <= RaceType; }
 
-        /// <summary>What a match is called in a sentence: "arena match", "game of Command Board" or "game of Rumble Racing".</summary>
+        /// <summary>What a match is called in a sentence: "arena match", "versus match", "game of Command Board" or "game of Rumble Racing".</summary>
         public static string What(byte[] settings)
         {
             byte type = settings != null && settings.Length > 0 ? settings[0] : ArenaType;
-            return type == BoardType ? "game of Command Board" : type == RaceType ? "game of Rumble Racing" : "arena match";
+            return type == BoardType ? "game of Command Board" : type == RaceType ? "game of Rumble Racing" : type == VersusType ? "versus match" : "arena match";
         }
 
         public sealed class Message
@@ -330,7 +342,8 @@ namespace MirageNet.Net
         /// True if <paramref name="settings"/> are ones a recruiter sends (MatchNet.BeginRecruiting): an arena match
         /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3), a
         /// Command Board game (type 2) on one of the game's boards, for at most as many as it is made for, of one of its
-        /// lengths, or a race (type 3) of 2 to 6 on one of the game's courses over 1 to 9 laps.
+        /// lengths, a race (type 3) of 2 to 6 on one of the game's courses over 1 to 9 laps, or versus (type 0) for 2 or 3
+        /// with their own decks, on one of its stages with one of its time limits.
         /// The match index (+5) picks one of the arena's 16 battles: the game reads two tables with it unchecked
         /// (docs/RE-NOTES.md §18). The other bytes (options and the rest) are the terminal's own, copied unchanged;
         /// no range is known for them, so any value a terminal can write is passed on.
@@ -342,6 +355,9 @@ namespace MirageNet.Net
                 return settings[5] < BoardNames.Length && settings[6] < BoardLengths && settings[4] >= 2 && settings[4] <= BoardPlayers(settings[5]);
             if (settings[0] == RaceType)
                 return settings[5] < CourseNames.Length && settings[6] < MostLaps && settings[4] >= FewestRacers && settings[4] <= MostRacers;
+            if (settings[0] == VersusType)
+                return settings[1] <= 1 && settings[2] == 1 && settings[3] < VersusMinutes.Length && settings[4] >= 2 && settings[4] <= MaxMembers &&
+                       settings[5] < VersusStages && settings[6] == 0 && settings[7] == 0;
             return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers && settings[5] < ArenaBattles;
         }
 

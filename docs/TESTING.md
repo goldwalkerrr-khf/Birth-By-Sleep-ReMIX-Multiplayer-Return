@@ -13,8 +13,9 @@ discovery, player sync, rejoin and packed lobby buffers, the checks on arena mat
 (`tests/LongFrameTests.cs`: the patched machine code run on made-up frames), dropping out of a match and coming back
 (`tests/ReturnTests.cs`: whole matches of two and three simulated games by the arena's own rules, with a player leaving,
 hanging or returning in every round), the effects of the others' moves (`tests/EffectTests.cs`: Rhythm Mixer's finisher
-from one stand-in game to another, also with lost packets, and the hook's machine code), Command Board
-(`tests/BoardTests.cs`: the board's own network code, ported, between simulated games), the settings file
+from one stand-in game to another, also with lost packets, and the hook's machine code), Command Board, Rumble Racing and
+Versus (`tests/BoardTests.cs`, `RaceTests.cs`, `VersusTests.cs`: each mode's own network code, ported, between simulated
+games that load slowly, lose packets, hang and quit), the settings file
 (saving, kept comments, the delayed save written once on a test clock, a failed write kept and tried again with each
 change getting its own retries, updates from older versions, safe mode), the native hook and code-patch machinery
 executed for real, and the third-party
@@ -401,8 +402,7 @@ matches together, from the start to the results and back to the lobby. What is n
 
 Different characters can play together: the arena loads every player's character by itself, and in the lobby
 MirageNet loads another player's character when they arrive (`[Arena] LoadOtherCharacters`; the log says when). If
-nobody has joined when the recruiter confirms, or the match is not an arena match, it starts solo (that part worked
-in the 2026-12-22 tests). Mirage Link's *Mirage Arena* box shows the same steps in words and still has a *Join*
+nobody has joined when the recruiter confirms, it starts solo (that part worked in the 2026-12-22 tests). Mirage Link's *Mirage Arena* box shows the same steps in words and still has a *Join*
 button as a fallback. To call a match off, use the terminal as usual.
 
 **Then, in the arena, on each side in turn** (the log lines are in the *other* game's log, for net slot 1):
@@ -446,9 +446,16 @@ lines show `enemy records mine` above 0 (the other game's show them in `A1`).
 
 ### Experimental: Command Board together
 
+A whole game between two copies on one PC was the same in both (eleventh test). Still to try: starting it at the terminal's
+own page, and three players.
+
 1. Connect the two games and walk into the Mirage Arena lobby in both, as for an arena match.
-2. **One player recruits:** arena terminal → *Mirage Link* (or F9) → *Command Board together*. Confirm on *Length* changes it
-   (short, normal, long); choosing a board starts recruiting. The banner says so and the centre circle lights up.
+2. **One player recruits**, either way:
+   * arena terminal → *Terminal* → *Command Board*, with the board, the length and the number of players as on your own, or
+   * arena terminal → *Mirage Link* (or F9) → *Play together* → *Command Board*. Confirm on *Length* changes it (short, normal,
+     long); choosing a board starts recruiting.
+
+   The banner says so and the centre circle lights up.
 3. **The other player joins** at their centre circle or terminal (*Join ...'s game of Command Board?*).
 4. **The recruiter starts** at the centre circle: the question says how many have joined. Computer players take the free
    places. With nobody there you play against the computer, which is a good first test of its own.
@@ -460,6 +467,43 @@ What the logs say: `BoardMatch: state ..., host step ...` while it connects, `Bo
 game stands still for two seconds, `the board of net slot 1 differs from this one since step N` if the two ever play
 different steps (they must not), and at the end `the board game took N steps; the boards were the same in every game`.
 Please send both logs and say on which turn something looked different.
+
+### Experimental: Rumble Racing together
+
+1. Connect and go to the online lobby, as above.
+2. **One player recruits:** arena terminal → *Terminal* → *Rumble Racing* (course, laps, racers), or *Mirage Link* → *Play together* →
+   *Rumble Racing*. The others join at their centre circle or terminal, and the recruiter starts at the centre circle.
+   With more racers than players the computer drives the rest.
+3. Both games load the course and wait for each other; the countdown should start at the same moment. Each player drives their
+   own car. On the other screen it should drive where you drive, with your character and colour, and hits, items and places
+   should agree. Finish the race: the results should be the same, and both go back to the lobby.
+4. Race once more and quit on one side in the middle of it: the other player's race should go on after about two seconds
+   without that car. If the recruiter quits, the race ends for everyone.
+
+The log follows it: `RaceMatch: start step ...`, `on the course, state 6 (racing), 6 racers, lap 2 of 5, place 1`, and at the end
+`the race is over; last seen ...`.
+
+### Experimental: Versus
+
+Nothing in the PC version ever opened these screens, so please look closely and send a clip of the first try.
+
+1. Connect and go to the online lobby, as above.
+2. **One player recruits:** arena terminal → *Mirage Link* (or F9) → *Play together* → *Versus*: the rules (everyone for themselves, or
+   teams), the time, *Create the match*. Up to three players; the others join as always, and the recruiter starts at the
+   centre circle once somebody is there.
+3. **The preparation screen** should open in both games: the stage (either player can change it and both should see it), in
+   teams also the team, and *ready*. It goes on when everyone is ready, or by itself after a minute.
+4. **The fight:** both on the same stage. Check in turn, from both sides: you can lock on to the other player, your blows,
+   magic and thrown keyblade hit them, they lose health and stagger **in their own game**, your points go up on both
+   screens, and a player without health comes back after a moment. Each game decides the hits on its own player, so with a
+   slow connection a blow can miss there that seemed to hit here.
+5. **The end:** when the time is up, the same results in both games. Then the preparation screen comes back for the next
+   match, on another stage if you like, until somebody chooses to go back to the lobby.
+6. Quit once in the middle of a fight (Mirage Link → *Leave the match*): the other player should read who left and be back
+   in the lobby shortly after.
+
+The log lines start with `VersusMatch:`: `phase 4 (fight) step 6, ..., players 2 of 2, ... points 120/85/0, 143 s left`. `MatchNet: remote match player
+in net slot 1 set up (... opponent)` says that the other player counts as an opponent.
 
 ### The in-game Mirage Link
 

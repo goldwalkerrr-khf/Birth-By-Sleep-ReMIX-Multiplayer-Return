@@ -53,6 +53,10 @@ internal static class NetTests
         Add("Rumble Racing: the start for two to six players, also late ones and with lost packets", RaceTests.Start);
         Add("Rumble Racing: hanging, and quitting at any time", RaceTests.Leaving);
         Add("Rumble Racing: settings, and which buffers reach the game", RaceTests.Accepted);
+        Add("Versus: from the lobby into the fight, also with late players and lost packets", VersusTests.Start);
+        Add("Versus: match after match on other stages, and home", VersusTests.Rematch);
+        Add("Versus: quitting at any time", VersusTests.Leaving);
+        Add("Versus: settings, sides, and which buffers reach the game", VersusTests.Accepted);
         Add("Move effects: the message, and what is refused", EffectTests.Message);
         Add("Move effects: turns arrive as they were", EffectTests.TurnsRoundTrip);
         Add("Move effects: the hook catches the listed calls and no other", EffectTests.Hook);
