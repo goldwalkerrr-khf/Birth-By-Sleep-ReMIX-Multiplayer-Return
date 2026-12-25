@@ -149,6 +149,12 @@ internal static class LinkPanelTests
         p = new LinkPanel();
         Select(p, s, "Character: Ventus");
         Check(p.Side(s, 1).Value == 3 && p.Side(s, -1).Value == 1 && p.Confirm(s).Value == 3, "Ventus -> Aqua / Terra");
+        LinkState known = InSteamSession();
+        known.CharacterKnown = true;
+        var page = new LinkPanel();
+        string all = "";
+        for (int i = 0; i < 12; i++) { all += page.Render(known) + "\n"; page.Down(known); }
+        Check(all.Contains("Ready: no") && !all.Contains("Character:"), "once the game says who they play there is nothing to choose");
         Check(LinkPanel.NextCharacter(3, 1) == 1 && LinkPanel.NextCharacter(1, -1) == 3 && LinkPanel.NextCharacter(0, 1) == 3, "wraps");
         Select(p, s, "Ready: no");
         a = p.Confirm(s);

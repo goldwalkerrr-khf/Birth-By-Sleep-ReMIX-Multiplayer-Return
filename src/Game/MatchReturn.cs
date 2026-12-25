@@ -56,8 +56,13 @@ namespace MirageNet.Game
         /// </summary>
         internal static bool Visible(byte* arena)
         {
-            return !CatchingUp && (arena == null || arena[MatchArena.Phase] != MatchArena.PhaseStopped);
+            if (arena != null && arena[MatchArena.Phase] == MatchArena.PhaseStopped) _stopped = true;
+            return !CatchingUp && !_stopped;
         }
+
+        // Remembered: on the way from the stopped arena to the lobby there is no arena object for a few seconds, and the
+        // last buffer went out again as if the player were still there. Everyone else's wait for them began anew.
+        private static bool _stopped;
 
         /// <summary>Longest time to catch up before giving up: loading the arena takes a few seconds, each missed wave a few more.</summary>
         public const long LimitMs = 120000;
@@ -101,6 +106,7 @@ namespace MirageNet.Game
         {
             Current = Stage.None;
             Failed = null;
+            _stopped = false;
             _others = null;
             _settings = null;
             _players = _fallbacks = _me = 0;
@@ -348,6 +354,24 @@ namespace MirageNet.Game
             *state = 1;
             back = true;
             return true;
+        }
+
+        /// <summary>Frames a player's game must have been saying that it is not in the match before nobody waits for it.</summary>
+        public const int LeaveFrames = 60;
+
+        /// <summary>
+        /// Whether the player in net slot <paramref name="net"/>, whose game has said for <paramref name="awayFrames"/> frames
+        /// that it is not in the match (they left, or it stopped), is to be gone for this arena now. The rule for a lost
+        /// connection, 600 frames without a packet, had everyone wait for them at the end of the round (12 s in the tenth
+        /// test). Not during a group command: they may be part of it, and it ends by itself. Not at the end of a match
+        /// either, where whoever is a little faster is through with it first.
+        /// </summary>
+        internal static bool CountsAsLeft(byte* arena, int net, int awayFrames, bool groupCommand)
+        {
+            if (arena == null || awayFrames < LeaveFrames || groupCommand) return false;
+            if (arena[MatchArena.Phase] != MatchArena.PhaseRounds || arena[MatchArena.RoundStep] > MatchArena.StepOver) return false;
+            byte state = arena[MatchArena.SlotStates + net];
+            return state == 1 || state == 2;
         }
 
         internal enum Figure { Keep, Remove, Create }

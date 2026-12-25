@@ -12,7 +12,8 @@ discovery, player sync, rejoin and packed lobby buffers, the checks on arena mat
 (`tests/MatchChecksTests.cs`: settings, buffers, the message queue, banner pacing, window text), long frames
 (`tests/LongFrameTests.cs`: the patched machine code run on made-up frames), dropping out of a match and coming back
 (`tests/ReturnTests.cs`: whole matches of two and three simulated games by the arena's own rules, with a player leaving,
-hanging or returning in every round), the settings file
+hanging or returning in every round), the effects of the others' moves (`tests/EffectTests.cs`: Rhythm Mixer's finisher
+from one stand-in game to another, also with lost packets, and the hook's machine code), the settings file
 (saving, kept comments, the delayed save written once on a test clock, a failed write kept and tried again with each
 change getting its own retries, updates from older versions, safe mode), the native hook and code-patch machinery
 executed for real, and the third-party
@@ -414,14 +415,18 @@ button as a fallback. To call a match off, use the terminal as usual.
 * **Reviving:** let one player run out of health while the other is up. The other gets the game's banner, walks over,
   uses the command that appears and presses the button until the gauge is full (`can be helped up`, `is up again`).
 * **Dropping out and rejoining:** in the copy that joined, open Mirage Link in the match (F9) and choose *Leave the
-  match*. The other copy plays on; after 10 seconds the figure and the HP ring of the player who left should be gone. Back
-  in the lobby the centre circle, the terminal and Mirage Link offer *Rejoin*: your game should load the arena, go
+  match*. The other copy plays on; after about a second the figure and the HP ring of the player who left should be gone,
+  and a banner says so. Back in the lobby the centre circle, the terminal and Mirage Link offer *Rejoin*: your game should load the arena, go
   straight to the round the other is in, and both should see each other again (`MatchReturn: ... back in the match`, on the
   other side `is back in the match` and `has a character again`). Try it in different rounds, also between two rounds, and
   once by closing the copy altogether, starting it again and joining the session again.
 * **A long match:** neither copy should stutter or freeze any more, also while the other one's window covers it. Every
   frame of half a second or more is logged (`FrameWatch: ...`), and the frame rate at the end of the match.
 * **Command Styles on both sides at once:** neither change should end the other's effects.
+* **Finishers, seen from the other screen:** Rhythm Mixer's finisher should show its three coloured discs, the ring on the
+  disc to press and the last disc, and the player should be invisible in the air meanwhile. Try other finishers,
+  D-Link finishers and Shotlocks the same way. The log of the game that watches says what it showed
+  (`EffectSync: net slot 1 shows effect 7 of p_st_20_rmr`), or that a file was not loaded there.
 * **Other characters:** Terra and Aqua, against each other and with Ventus, each with their own keyblade. In the lobby
   the log says `KeybladeModels: loading keyblade ...` and `is loaded`. Change your keyblade there too.
 

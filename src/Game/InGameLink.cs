@@ -399,6 +399,7 @@ namespace MirageNet.Game
             {
                 Name = NetService.Local.Name,
                 Character = NetService.Local.Character >= 1 && NetService.Local.Character <= 3 ? NetService.Local.Character : (byte)2,
+                CharacterKnown = NetService.CharacterKnown,
                 InSession = v.InSession,
                 IsHost = v.IsHost,
                 Status = v.InSession ? v.Status : "Not connected",

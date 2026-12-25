@@ -53,6 +53,8 @@ LoadOtherCharacters=true ; in the lobby, load the model of another player's char
 KeepStyleResources=true ; in matches, a player's Command Style change leaves the files of the others' styles loaded, so
                      ; their effects and moves stay; false = every change unloads them, as the PC game does
 StyleWaitMs=1500     ; how long a Command Style change waits for the other players to confirm it (250-10000)
+ShowMoveEffects=true ; show the effects of the others' finishers, D-Links and Shotlocks that the game itself only shows
+                     ; to whoever does them; false = as on PSP
 
 [UI]
 ShowWindow=false     ; open the Mirage Link window with the game; not needed, the same is in the game itself

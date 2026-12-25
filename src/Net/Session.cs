@@ -291,6 +291,13 @@ namespace MirageNet.Net
             }
         }
 
+        /// <summary><see cref="UpdateSelf"/> with this player as ready as they were.</summary>
+        public void UpdateCharacter(byte character)
+        {
+            Member me = Members[LocalSlot];
+            UpdateSelf(character, me != null && me.Ready);
+        }
+
         public void UpdateSelf(byte character, bool ready)
         {
             _local.Character = character;

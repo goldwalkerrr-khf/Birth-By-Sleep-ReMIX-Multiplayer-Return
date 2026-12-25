@@ -108,6 +108,9 @@ namespace MirageNet.Net
         public int ACount;
         /// <summary>Revive presses in the A packets since the game last took them (<see cref="NetService.TakePresses"/>).</summary>
         public int Presses;
+        /// <summary>What their game last told about the effects of their moves, and when; null: nothing yet.</summary>
+        public EffectWire.Message Effects;
+        public long EffectsMs;
     }
 
     /// <summary>Immutable picture of the network state for the UI thread.</summary>
@@ -181,8 +184,11 @@ namespace MirageNet.Net
         public static volatile GameSnapshot LatestGame;
 
         // Network-library buffer exchange (game thread <-> network thread).
-        /// <summary>2/3: raw 0x400-byte buffers (protocol 1); 4/5: <see cref="SlotCodec"/>-packed (protocol 2+).</summary>
-        public const byte PayloadPresence = 1, PayloadSlotA = 2, PayloadSlotB = 3, PayloadSlotAPacked = 4, PayloadSlotBPacked = 5;
+        /// <summary>
+        /// 2/3: raw 0x400-byte buffers (protocol 1); 4/5: <see cref="SlotCodec"/>-packed (protocol 2+); 6: the effects of
+        /// the player's moves (<see cref="EffectWire"/>).
+        /// </summary>
+        public const byte PayloadPresence = 1, PayloadSlotA = 2, PayloadSlotB = 3, PayloadSlotAPacked = 4, PayloadSlotBPacked = 5, PayloadEffects = 6;
         /// <summary>
         /// [Network] SendRate: how many times a second the game's own buffers go out, at most once per game frame. The
         /// PSP sent one per frame, and the game's movement smoothing is made for that.
@@ -192,23 +198,40 @@ namespace MirageNet.Net
         private const int SlotPaceSlackMs = 3; // frames are not exactly 1/60 s apart; without it every other one would wait
         private const long RemoteSlotsFreshMs = 5000;
         private static readonly object SlotLock = new object();
-        private static byte[] _pendingLocalA, _pendingLocalB;
+        private static byte[] _pendingLocalA, _pendingLocalB, _pendingEffects;
         private static long _nextSlotSendMs;
         private static readonly Dictionary<int, RemoteSlots> Remote = new Dictionary<int, RemoteSlots>();
 
         /// <summary>
         /// Game thread: hands over this frame's local buffers A[0]/B[0] for sending, which starts right away. Buffers
         /// that did not go out yet are replaced; their revive presses, each in one frame only, move into the new one.
+        /// <paramref name="effects"/>, if there are any to tell about, go along with them.
         /// </summary>
-        public static void PublishLocalSlots(byte[] a, byte[] b)
+        public static void PublishLocalSlots(byte[] a, byte[] b, EffectWire.Message effects = null)
         {
+            byte[] packed = effects == null ? null : EffectWire.Write(effects);
             lock (SlotLock)
             {
                 PlayerSync.CarryPresses(_pendingLocalA, a);
                 _pendingLocalA = a;
                 _pendingLocalB = b;
+                _pendingEffects = packed ?? _pendingEffects; // the last words must go out, too
             }
             SlotsReady.Set();
+        }
+
+        /// <summary>How long what a player's game told about their effects holds without anything new.</summary>
+        public const long EffectsFreshMs = 500;
+
+        /// <summary>Game thread: what a player's game told last about the effects of their moves, null for nothing or nothing lately.</summary>
+        public static EffectWire.Message EffectsOf(int sessionSlot)
+        {
+            lock (SlotLock)
+            {
+                RemoteSlots r;
+                if (!Remote.TryGetValue(sessionSlot, out r) || r.Effects == null) return null;
+                return Clock.ElapsedMilliseconds - r.EffectsMs <= EffectsFreshMs ? r.Effects : null;
+            }
         }
 
         /// <summary>
@@ -249,6 +272,11 @@ namespace MirageNet.Net
 
         private static void OnStateReceived(byte slot, byte[] payload)
         {
+            if (payload.Length > 0 && payload[0] == PayloadEffects)
+            {
+                TakeEffects(slot, payload);
+                return;
+            }
             byte[] data;
             if (!TryDecodeSlot(payload, out data)) return;
             bool isA = payload[0] == PayloadSlotA || payload[0] == PayloadSlotAPacked;
@@ -259,6 +287,22 @@ namespace MirageNet.Net
                 if (isA) { r.A = data; r.ACount++; r.Presses = Math.Min(255, r.Presses + PlayerSync.Presses(data)); }
                 r.LastMs = Clock.ElapsedMilliseconds;
                 if (!isA) { r.B = data; r.LastPresenceMs = r.LastMs; }
+            }
+        }
+
+        private static void TakeEffects(byte slot, byte[] payload)
+        {
+            EffectWire.Message m;
+            if (!EffectWire.TryRead(payload, 1, out m)) return;
+            lock (SlotLock)
+            {
+                RemoteSlots r;
+                if (!Remote.TryGetValue(slot, out r)) return; // their player comes first
+                long now = Clock.ElapsedMilliseconds;
+                // An older message that arrives late is dropped. After a pause anything goes: their game may have restarted.
+                if (r.Effects != null && now - r.EffectsMs <= EffectsFreshMs && !EffectWire.IsNewer(m.Sequence, r.Effects.Sequence)) return;
+                r.Effects = m;
+                r.EffectsMs = now;
             }
         }
 
@@ -286,16 +330,17 @@ namespace MirageNet.Net
         private static void SendLocalSlots(long now)
         {
             if (_session == null || _session.State != SessionState.Joined || now < _nextSlotSendMs) return;
-            byte[] a, b;
+            byte[] a, b, effects;
             lock (SlotLock)
             {
-                a = _pendingLocalA; b = _pendingLocalB;
-                _pendingLocalA = null; _pendingLocalB = null;
+                a = _pendingLocalA; b = _pendingLocalB; effects = _pendingEffects;
+                _pendingLocalA = null; _pendingLocalB = null; _pendingEffects = null;
             }
             if (a == null && b == null) return;
             _nextSlotSendMs = now + 1000 / SlotRateHz - SlotPaceSlackMs;
             if (a != null) _session.BroadcastState(Tag(PayloadSlotAPacked, SlotCodec.Encode(a)));
             if (b != null) _session.BroadcastState(Tag(PayloadSlotBPacked, SlotCodec.Encode(b)));
+            if (effects != null) _session.BroadcastState(Tag(PayloadEffects, effects));
         }
 
         private static byte[] Tag(byte type, byte[] data)
@@ -552,6 +597,26 @@ namespace MirageNet.Net
         {
             Local.Character = character;
             if (_session != null) _session.UpdateSelf(character, ready);
+        }
+
+        private static volatile byte _playsAs;
+
+        /// <summary>The game has said which character this player plays: it counts, whatever was chosen in Mirage Link.</summary>
+        public static bool CharacterKnown { get { return _playsAs != 0; } }
+
+        /// <summary>
+        /// Game thread, every frame with a player: the character they play (1 Terra, 2 Ventus, 3 Aqua). The player list
+        /// shows it from then on; before, everyone was there as the one last chosen in Mirage Link (tenth test).
+        /// </summary>
+        public static void PlaysAs(byte character)
+        {
+            if (character < 1 || character > 3 || character == _playsAs) return;
+            _playsAs = character;
+            Enqueue(() =>
+            {
+                Local.Character = character;
+                if (_session != null) _session.UpdateCharacter(character);
+            });
         }
 
         // ------------------------------------------------------------------ thread

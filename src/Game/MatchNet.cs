@@ -1229,13 +1229,13 @@ namespace MirageNet.Game
             }
             byte* a0 = NetLib.SlotA(0), a1 = NetLib.SlotA(1), a2 = NetLib.SlotA(2);
             int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
-            string s = string.Format("phase {0} steps {1}/{2}/{3}{25} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
+            string s = string.Format("phase {0} steps {1}/{2}/{3}{23} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
                 "host block phase mine {11} A1 {12}; A1 payload {13} number {14} (word {15}) class {16} handle {17}; A2 payload {18}; " +
-                "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
+                "count {19}, {20}; {21}; host flag {22}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
                 a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
                 a0[0x44], a1[0x44], a1[1], a1[0x9A], words[1], a1[0x9B], *(int*)(a1 + 0x94) > 0 ? "yes" : "no", a2[1],
                 *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local, NetLib.GameMaster,
-                EnemyRecords(a0), EnemyRecords(a1), a[MatchArena.Phase] != MatchArena.PhaseRounds ? "" :
+                a[MatchArena.Phase] != MatchArena.PhaseRounds ? "" :
                 string.Format(" round {0} of {1} step {2}, {3} done (A1: step {4}, {5} done)", a[MatchArena.NextRound], a[MatchArena.Rounds],
                     a[MatchArena.RoundStep], a[MatchArena.RoundsDone], a1[MatchArena.BufStep], a1[MatchArena.BufRoundsDone]));
             // In the arena room the match preload (sub_14034F270) has loaded every class in the match's class mask;
@@ -1251,9 +1251,10 @@ namespace MirageNet.Game
                     "NOT loaded in the arena room (match class mask 0x" + ((byte*)Native.Rva(RvaNetInfo))[0x1D1].ToString("X") +
                     "), so the arena will stop the match"));
             }
+            // (The numbers of enemies change several times a second in a fight: told, but no reason for a line.)
             if (s == _lastArenaState) return;
             _lastArenaState = s;
-            Log.Info("MatchNet: arena " + s);
+            Log.Info("MatchNet: arena " + s + ", enemy records mine " + EnemyRecords(a0) + " A1 " + EnemyRecords(a1));
         }
 
         /// <summary>
@@ -1348,7 +1349,7 @@ namespace MirageNet.Game
 
         /// <summary>
         /// Leaves the running match: the arena stops for this player as it does after a lost connection, in other words. The
-        /// others go on without them (after the PSP's 600 frames), and they can come back. Any thread.
+        /// others go on without them (LobbyNet.DropLeavers), and they can come back. Any thread.
         /// </summary>
         public static void LeaveMatch() { _leaveRequested = true; }
 

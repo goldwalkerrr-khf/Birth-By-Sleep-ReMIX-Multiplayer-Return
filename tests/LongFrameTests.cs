@@ -92,6 +92,10 @@ internal static unsafe class LongFrameTests
         Check(FrameWatch.Summary(3600, 60000, 340, 7) == "this match ran at " + (60.0).ToString("0.0") + " frames a second here; the longest took " + (0.34).ToString("0.00") + " s, 7 over 0.1 s",
             FrameWatch.Summary(3600, 60000, 340, 7));
         Check(FrameWatch.Summary(0, 0, 0, 0).Contains((0.0).ToString("0.0") + " frames"), "a match without frames is no division by zero");
+        Check(FrameWatch.Behind(5400, 100000, 2400, 50000) == "; behind another window (50% of the time) at " + (48.0).ToString("0.0") + ", in front at " + (60.0).ToString("0.0"),
+            FrameWatch.Behind(5400, 100000, 2400, 50000));
+        Check(FrameWatch.Behind(5400, 100000, 5400, 100000).EndsWith((54.0).ToString("0.0")) && FrameWatch.Behind(600, 10000, 40, 700) == "" && FrameWatch.Behind(0, 0, 0, 0) == "",
+            "always behind, hardly ever, no time at all");
         // what stands before a return address
         Check(FrameWatch.AfterCall(new byte[] { 0x90, 0x90, 0xE8, 1, 2, 3, 4 }), "call rel32");
         Check(FrameWatch.AfterCall(new byte[] { 0x90, 0x90, 0x90, 0x90, 0x90, 0xFF, 0xD0 }), "call rax");

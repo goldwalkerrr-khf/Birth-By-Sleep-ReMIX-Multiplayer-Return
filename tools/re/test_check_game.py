@@ -295,11 +295,41 @@ class AddressesParserTests(unittest.TestCase):
         names = set(c['source'].split(':')[0] for c in facts['inline_checks'])
         self.assertTrue(names, 'no inline code checks found')
         self.assertNotIn('Addresses.cs', names)
+        # Every place in a list checked with VerifyCalls is a call to the same function.
+        calls = [c for c in facts['inline_checks'] if c['source'].startswith('EffectSync.cs') and len(c['bytes']) == 5]
+        self.assertEqual(len(calls), 40)
+        targets = set(c['rva'] + 5 + struct.unpack('<i', c['bytes'][1:])[0] for c in calls)
+        self.assertEqual(targets, {0x131DC0, 0x12FEE0})
         # No two checks claim different bytes for the same address.
         seen = {}
         for s in all_signatures():
             for i, b in enumerate(s['bytes']):
                 self.assertEqual(seen.setdefault(s['rva'] + i, b), b, hex(s['rva'] + i))
+
+
+class CallListTests(unittest.TestCase):
+    SAMPLE = '''
+        private const long RvaMake = 0x2000;
+        public static readonly int[] Places =
+        {
+            0x1000,          // not 0x9999
+            0x3000, 0x3010,
+        };
+        void F() { VerifyCalls(Places, RvaMake); }
+    '''
+
+    def test_places_and_target(self):
+        checks = cg.parse_inline_checks('x/Some.cs', self.SAMPLE)
+        self.assertEqual([c['rva'] for c in checks], [0x1000, 0x3000, 0x3010])
+        self.assertEqual([c['source'] for c in checks], ['Some.cs:5', 'Some.cs:6', 'Some.cs:6'])
+        self.assertEqual(checks[0]['bytes'], b'\xE8' + struct.pack('<i', 0x2000 - 0x1005))
+        self.assertEqual(checks[2]['bytes'], b'\xE8' + struct.pack('<i', 0x2000 - 0x3015))
+
+    def test_a_list_that_is_gone(self):
+        with self.assertRaises(ValueError):
+            cg.parse_inline_checks('x/Some.cs', self.SAMPLE.replace('int[] Places', 'int[] Others'))
+        with self.assertRaises(ValueError):
+            cg.parse_inline_checks('x/Some.cs', self.SAMPLE.replace('long RvaMake =', 'long RvaOther ='))
 
 
 class InstallerConstantsTests(unittest.TestCase):

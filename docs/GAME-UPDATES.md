@@ -108,6 +108,7 @@ a table of addresses per build, chosen at start-up, and a list of builds in the 
   MirageNet calls (`Bind(0x..., "...")`), the code it checks before a patch (`Verify(0x..., "...")` in
   `StyleSync.cs` and `EnemySync.cs`) and the sites it patches (`CodePatch.Install` or `Replace` with `Hex("...")`).
   Each result names its source file and line.
+* The lists of calls in `EffectSync.cs` (`VerifyCalls`): every place in a list must call the list's function.
 
 Not checked: the weapon creator in `PlayerSync.cs` (its bytes are written as an array), the research vtables, the
 vtables in `LobbyNet.cs` and `GameState.cs`, and data addresses, which have no bytes to compare: those in

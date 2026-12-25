@@ -44,6 +44,15 @@ internal static class NetTests
         Add("Back into a match: too late is said in words", ReturnTests.TooLate);
         Add("Back into a match: messages, and what is refused", ReturnTests.Messages);
         Add("Back into a match: who may take which seat", ReturnTests.Answers);
+        Add("Leaving a match: nobody waits for a player who left", ReturnTests.LeaversAreGone);
+        Add("Move effects: the message, and what is refused", EffectTests.Message);
+        Add("Move effects: turns arrive as they were", EffectTests.TurnsRoundTrip);
+        Add("Move effects: the hook catches the listed calls and no other", EffectTests.Hook);
+        Add("Move effects: every call is listed once", EffectTests.CallsAreListedOnce);
+        Add("Move effects: Rhythm Mixer's finisher, also with lost packets", EffectTests.RhythmMixer);
+        Add("Move effects: attached, following, growing and fading ones", EffectTests.AttachedAndMoving);
+        Add("Move effects: short ones, missing files, players who leave", EffectTests.OddCases);
+        Add("Move effects: a body is hidden for a move, not for its own camera", EffectTests.OnlyWhatIsMeant);
         Add("Wire format round trip", WireRoundTrip);
         Add("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
         Add("UDP: a segment lost 5 times while the retransmit timeout is at its maximum still arrives", UdpRetransmitAtMaxRto);
@@ -864,6 +873,12 @@ internal static class NetTests
         g1.Session.UpdateSelf(1, true);
         PumpUntil(() => g2.Session.Members[g1.Session.LocalSlot] != null && g2.Session.Members[g1.Session.LocalSlot].Ready, 4000, all);
 
+        // the game says which character they play: everyone sees that one, and they stay ready
+        g1.Session.UpdateCharacter(3);
+        host.Session.UpdateCharacter(1);
+        PumpUntil(() => g2.Session.Members[g1.Session.LocalSlot].Character == 3 && g2.Session.Members[0].Character == 1, 4000, all);
+        Check(g2.Session.Members[g1.Session.LocalSlot].Ready && !g2.Session.Members[0].Ready, "a player's character changes nothing else");
+
         g2.Session.Leave("bye");
         PumpUntil(() => CountMembers(host.Session) == 2 && CountMembers(g1.Session) == 2, 4000, host.Poll, g1.Poll);
 
@@ -935,6 +950,38 @@ internal static class NetTests
             Check(counted == 7, "7 presses sent in a burst, " + counted + " counted");
             Check(NetService.TakePresses(from) == 0, "and only once");
             Check(NetService.TakePresses(5) == 0, "nobody there");
+
+            // the effects of a player's moves travel next to the buffers, both ways
+            EffectWire.Message shown = null;
+            guest.Session.StateReceived += (slot, payload) => { if (payload[0] == NetService.PayloadEffects) EffectWire.TryRead(payload, 1, out shown); };
+            var fx = new EffectWire.Message { Sequence = 7, Opacity = 12 };
+            EffectWire.Effect disc = EffectWire.Effect.Plain();
+            disc.Number = 7; disc.X = 3.5f;
+            fx.Effects.Add(disc);
+            NetService.PublishLocalSlots(new byte[0x400], null, fx);
+            PumpUntil(() => shown != null, 3000, guest.Poll);
+            Check(shown.Sequence == 7 && shown.Opacity == 12 && shown.Effects.Count == 1 && shown.Effects[0].X == 3.5f, "the guest gets this player's effects");
+            Check(NetService.EffectsOf(from) == null, "nothing from the guest yet");
+            Action<ushort, byte> say = (sequence, opacity) =>
+            {
+                byte[] m = EffectWire.Write(new EffectWire.Message { Sequence = sequence, Opacity = opacity });
+                var p = new byte[m.Length + 1];
+                p[0] = NetService.PayloadEffects;
+                Buffer.BlockCopy(m, 0, p, 1, m.Length);
+                guest.Session.BroadcastState(p);
+            };
+            say(65535, 1);
+            PumpUntil(() => NetService.EffectsOf(from) != null, 3000, guest.Poll);
+            say(65534, 2); // came late: older than the last one
+            guest.Session.BroadcastState(tagged);
+            PumpUntil(() => NetService.SnapshotRemoteSlots().TryGetValue(from, out remote) && remote.ACount >= 8, 3000, guest.Poll);
+            Check(NetService.EffectsOf(from).Opacity == 1, "one that comes late is not used");
+            say(3, 3);
+            PumpUntil(() => NetService.EffectsOf(from) != null && NetService.EffectsOf(from).Sequence == 3, 3000, guest.Poll);
+            Check(NetService.EffectsOf(from).Opacity == 3, "the newest counts");
+            guest.Session.BroadcastState(new byte[] { NetService.PayloadEffects, 1, 2, 3 }); // malformed: ignored
+            PumpUntil(() => NetService.EffectsOf(from) == null, 3000, guest.Poll);
+            Check(NetService.EffectsOf(5) == null, "half a second later it does not hold any more, and nobody else has any");
             guest.Session.Leave("done");
         }
         finally

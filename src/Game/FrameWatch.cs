@@ -31,6 +31,16 @@ namespace MirageNet.Game
         private static int _frames, _over100;
         private static long _longest;
 
+        // the same, apart for the time another program's window was in front (two games on one PC)
+        private const int LookEvery = 15; // frames
+        private static bool _behind;
+        private static int _behindFrames;
+        private static long _behindMs;
+
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
+
         /// <summary>Every frame on the game thread.</summary>
         public static void Frame()
         {
@@ -44,7 +54,13 @@ namespace MirageNet.Game
             }
             if (last < 0) return;
             long took = now - last;
-            _frames++;
+            if (_frames++ % LookEvery == 0)
+            {
+                uint process;
+                GetWindowThreadProcessId(GetForegroundWindow(), out process);
+                _behind = process != GetCurrentProcessId();
+            }
+            if (_behind) { _behindFrames++; _behindMs += took; }
             if (took > 100) _over100++;
             if (took > _longest) _longest = took;
             if (took >= SlowMs) Line("FrameWatch: one frame took " + (took / 1000.0).ToString("0.0") + " s");
@@ -53,12 +69,25 @@ namespace MirageNet.Game
         public static void BeginMatch()
         {
             _matchSinceMs = Clock.ElapsedMilliseconds;
-            _frames = _over100 = 0;
-            _longest = 0;
+            _frames = _over100 = _behindFrames = 0;
+            _longest = _behindMs = 0;
         }
 
         /// <summary>How smoothly the match ran on this computer.</summary>
-        public static string EndMatch() { return Summary(_frames, Clock.ElapsedMilliseconds - _matchSinceMs, _longest, _over100); }
+        public static string EndMatch()
+        {
+            long ms = Clock.ElapsedMilliseconds - _matchSinceMs;
+            return Summary(_frames, ms, _longest, _over100) + Behind(_frames, ms, _behindFrames, _behindMs);
+        }
+
+        /// <summary>How much slower the game was while its window was not the one in front; "" if that was hardly ever.</summary>
+        internal static string Behind(int frames, long ms, int behindFrames, long behindMs)
+        {
+            if (behindMs < 1000 || ms <= 0) return "";
+            long front = ms - behindMs;
+            return "; behind another window (" + (100 * behindMs / ms) + "% of the time) at " + (behindFrames * 1000.0 / behindMs).ToString("0.0") +
+                   (front < 1000 ? "" : ", in front at " + ((frames - behindFrames) * 1000.0 / front).ToString("0.0"));
+        }
 
         internal static string Summary(int frames, long ms, long longest, int over100)
         {

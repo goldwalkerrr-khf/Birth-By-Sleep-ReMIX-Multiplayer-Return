@@ -77,6 +77,23 @@ def parse_inline_checks(path, text):
     for m in re.finditer(r'0x([0-9A-Fa-f]+)\s*,\s*(?:Hex\(\s*)?"(' + _HEX_BYTES + r')"', text):
         line = text.count('\n', 0, m.start()) + 1
         checks.append({'rva': int(m.group(1), 16), 'bytes': _hex_bytes(m.group(2)), 'source': '%s:%d' % (name, line)})
+    return checks + parse_call_lists(name, text)
+
+
+def parse_call_lists(name, text):
+    """Lists of places that must call one function, checked with VerifyCalls(List, RvaFunction): each place holds a
+    near call (E8) to it."""
+    checks = []
+    for use in re.finditer(r'VerifyCalls\((\w+)\s*,\s*(\w+)\)\s*;', text):
+        target = re.search(r'\b%s\s*=\s*0x([0-9A-Fa-f]+)' % use.group(2), text)
+        block = re.search(r'\bint\[\]\s+%s\s*=\s*\{(.*?)\};' % use.group(1), text, re.S)
+        if not target or not block:
+            raise ValueError('%s: the list %s or its target %s was not found' % (name, use.group(1), use.group(2)))
+        for m in re.finditer(r'0x([0-9A-Fa-f]+)', re.sub(r'//[^\n]*', lambda c: ' ' * len(c.group()), block.group(1))):
+            rva = int(m.group(1), 16)
+            line = text.count('\n', 0, block.start(1) + m.start()) + 1
+            call = b'\xE8' + struct.pack('<i', int(target.group(1), 16) - (rva + 5))
+            checks.append({'rva': rva, 'bytes': call, 'source': '%s:%d' % (name, line)})
     return checks
 
 

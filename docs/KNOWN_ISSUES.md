@@ -13,10 +13,12 @@ the messages MirageNet shows.
 ## Multiplayer gameplay isn't there yet
 
 * **Matches run, but only between two copies on one PC so far.** Two players have played whole matches together,
-  Ventus with Ventus and Ventus with Aqua: shared enemies, both HP rings right, a Trinity Limit joined on both sides, Command
-  Styles and matching results (ninth test, 2026-12-24). Not yet tested in the game: reviving each other, Terra, three
-  players, and everything about rejoining. Prizes drop separately for each player
-  ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+  Ventus with Ventus, Aqua and Terra: shared enemies, both HP rings right, Trinity Limits joined on both sides, helping
+  each other up, Command Styles, leaving and rejoining, and matching results (tenth test, 2026-12-25). Not yet tested in
+  the game: three players, two PCs, and the effects of the others' finishers, D-Links and Shotlocks. Prizes drop separately
+  for each player ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+* **Voices of the others' Shotlocks and D-Links** are not heard: like the effects before, they exist only in the game of
+  whoever does the move.
 * **Rejoining a match has limits:** the same character as at the start and no command that wasn't in your deck then (the
   others' games loaded exactly those); not in the thirteenth battle, which changes rooms between its rounds; and with
   three players, not while someone plays who came back when you were already gone. When the match's creator leaves or

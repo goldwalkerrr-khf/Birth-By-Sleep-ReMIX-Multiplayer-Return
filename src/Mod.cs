@@ -110,6 +110,9 @@ LoadOtherCharacters=true
 KeepStyleResources=true
 ; How long (milliseconds) a Command Style change waits for the other players to confirm it before going on.
 StyleWaitMs=1500
+; Show the effects of the others' finishers, D-Links and Shotlocks that the game itself only shows to whoever does
+; them, such as the discs of Rhythm Mixer's finisher. false = as on PSP.
+ShowMoveEffects=true
 
 [UI]
 ; Open the Mirage Link window with the game. You don't need it: the same is in the game itself, at the Mirage Arena's
@@ -184,6 +187,7 @@ VerboseLog=false
                 GameState.Init();
                 FrameHook.Install();
                 FrameHook.Frame += snapshot => NetService.LatestGame = snapshot;
+                FrameHook.Frame += snapshot => { if (snapshot.HasLocalPlayer) NetService.PlaysAs((byte)snapshot.LocalPlayer.Character); };
                 FrameHook.Frame += snapshot => BackgroundSpeed.Keep(NetService.View.InSession);
                 try
                 {
@@ -243,6 +247,7 @@ VerboseLog=false
             CharacterModels.LoadOthers = Settings.GetBool("Arena.LoadOtherCharacters", true);
             StyleSync.KeepResources = Settings.GetBool("Arena.KeepStyleResources", true);
             StyleSync.WaitLimitMs = Math.Max(250, Math.Min(10000, Settings.GetInt("Arena.StyleWaitMs", 1500)));
+            EffectSync.ShowOthers = Settings.GetBool("Arena.ShowMoveEffects", true);
             InGameLink.Enabled = Settings.GetBool("UI.InGameLink", true);
         }
 

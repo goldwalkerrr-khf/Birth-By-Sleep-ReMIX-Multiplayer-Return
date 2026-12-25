@@ -44,6 +44,9 @@ namespace MirageNet.Game
 
         public static byte* Manager { get { return *(byte**)Native.Rva(RvaManager); } }
 
+        /// <summary>A group command runs here, this player's or one they can see (docs/RE-NOTES.md §19).</summary>
+        public static bool GroupCommandRuns { get { byte* m = Manager; return m != null && *(byte**)(m + 0x1B8) != null; } }
+
         public static uint ManagerFlags
         {
             get { return *(uint*)Native.Rva(RvaManagerFlags); }

@@ -790,6 +790,9 @@ the thirteenth battle has such a list and changes rooms between its rounds.
 *(runtime, ninth test)* Both games had each wave on screen within 0.2 s of each other, and a wave takes 0.1…0.7 s to
 appear. The 3…6 s between the last kill of a wave and the next one are the game's own.
 
+*(runtime, tenth test)* The slow motion after the last hit is one of the game's scripted scenes (step 12 waits for
+`sub_140297010` to say it is over): 9.06 s in both matches, on both sides, whoever strikes.
+
 **What MirageNet adds** (none of it existed on PSP):
 
 * **A pause is not a loss** (`PlayerHold`): while a player's MirageNet still answers in the session, their slot's clock is
@@ -802,6 +805,11 @@ appear. The 3…6 s between the last kill of a wave and the next one are the gam
   fights in the same round as everyone else the game goes out with payload kind 0, so nobody waits for it. A player more
   than one round behind takes the host's number of finished rounds at step 8, where the game would otherwise wait for a
   number that never comes again.
+* **Leaving is not a lost connection** (`MatchReturn.CountsAsLeft`). In the tenth test the host stood at step 8 for 12 s after
+  the other player had left: the 600 frames, and more, because in the 2 s between the stopped arena and the lobby that game
+  has no arena object, and its last buffer went out again as if the player were there. A stopped match is remembered now,
+  and a player whose game has said for 60 frames that it is not in the match (payload kind 0) is gone at once: their last
+  packet counts as 610 frames old, and the game does the rest. Not during a group command, nor from step 12 on.
 * **Taking a player back** (`MatchReturn.TakesBack`): a slot that is gone goes back to "there" only while both sides are at step
   7 of the same round, the one step where nobody waits for anybody.
 * **Their character** (`MatchReturn.FigureOf`): removed when they are gone, as on PSP, and created again with the arena room's
@@ -815,3 +823,43 @@ appear. The 3…6 s between the last kill of a wave and the next one are the gam
   exactly those. Not the battle that changes rooms. Not without the host. With three players, one who came back while
   another was missing has an arena without that player, so that seat stays closed (`MatchRules.SeatsTaken`); two such players
   would wait for each other's agreement for good.
+
+## 23. Moves whose effects only their player saw
+
+Mapped 2026-12-25 after the tenth test: Rhythm Mixer's finisher showed the other player a figure hovering in the air and,
+at the end, an explosion.
+
+* **Actions and commands.** The local player's update (`sub_140220550`) calls one function per action state (`+0x304`): 0x10
+  `sub_140224310` commands, 0x14 `sub_140253A50` finishers, 0x18 `sub_14027E460` Shotlocks, 0x19 `sub_140286380` style changes,
+  0x1A `sub_14028A6C0` D-Link changes, 0x1D `sub_140273990` joining a group command, 0x1F `sub_14024E760`. State 0x14 goes on by
+  the command at `+0x312`: 0x1D is Rhythm Mixer's finisher, `sub_1402885E0`. In the command table (`0x140814900`, 0x18 bytes a
+  row: `+0` category, `+1` type, `+3` action state, `+4` level, `+7` style token) rows 0x11…0x20 are the finishers of Command
+  Styles, 0x21…0x3C other finishers, among them the D-Links', 0xF8…0x108 the Command Styles, 0x11C…0x12D Shotlocks.
+* **What a remote copy replays.** `sub_14026DF60` (PSP `0x0898C560`) plays the motion, everything `sub_140217AA0` makes (the
+  projectiles of a move: every place that makes one counts `+0x638` up) and special cases for the commands 0x50, 0x59, 0x82,
+  0xA6, 0xAB, 0xAE, 0xD3…0xD6, 0xD9 and 0xDD…0xDF. A plain effect made in a local handler is in none of that: the PSP had the
+  same gap. Of all calls that make an effect, 43 are reached by the local player's update and not by a remote player's
+  (`sub_1402710F0`); three of them are none of the others' business (a prize, after-images that a remote copy makes itself,
+  leaving the lobby).
+* **Rhythm Mixer's finisher** (step at `+0x314`): 0 three discs, `p_st_20_rmr` 7, 3.5 away from the player at a third of a turn
+  each, colours at `0x14081B100`; 2 the player rises by 3 and fades out over 8 frames, ring (effect 0x10) on one disc and a
+  button prompt; 3 a press makes the explosion (projectile kind 0x95 or, on time, 0x96), three times; 5 the discs close in to
+  1.75 over 24 frames; the last disc (effect 8); 6 the last press; 7 back on the ground with the big explosion (0x97), and
+  `sub_140283E40` ends the effects whose handles are at `+0x63C`.
+* **Effects.** `sub_140131DC0(file, number, kind, position, rotation, start, layer)` makes a free one, `sub_14012FEE0(file, number,
+  kind, node, offset, rotation, start, layer)` one on a node (both through `sub_14012F640`); `sub_1401322E0(player + 0x746)` before it
+  marks whose it is. `sub_140130C00(handle)` finds one: `+0x10` size (3 floats), `+0x20` colour (4), `+0x40` its nodes, laid out as a
+  player's at `+0x68` (`+0x10` pointer to the pointer to them, `+0x18` how many, 0x100 bytes each: `+0x00` place relative to the
+  parent, `+0x44` bit 0 it changed, `+0x50` parent, `+0xC0` place in the world), `+0x50` flags (0x10 on a node, 0x8000 killed, 0x10000
+  fading, 0x1000000 running out), `+0x54` kind (a bit number: the game pauses by kind), `+0x58` strength and `+0x5C` its change.
+  `sub_14012B8A0(effect, 0, 0)` lets it run out, `sub_14012B4A0(effect, n, n)` fades it over n frames, `sub_14012B300(effect, -1)` takes
+  it off its node, `sub_1400F2F50(node, 0)` works out a changed place.
+* **The hidden body.** Every frame the local update hides a player whose camera is too close to them (`sub_14021FBF0`, 8
+  frames), unless `+0x318` has one of the bits 0x2002010, `+0x320` one of 0x104000, or the state is 0x0F. Code that hides the
+  player for a move sets one of those, so with them the opacity (model `+0x8C`) is meant for everyone. The PSP's reader passed it
+  on only in versus matches (manager mode 7, `+0xD0` bit 0x4000).
+* **What MirageNet adds** (`EffectSync`, `EffectWire`): the two functions are hooked for 40 of those calls, by return address. What
+  they made is told in every frame while it exists (a list of at most 32: file and number, on which node or where in the
+  world, turn, size, colour, ending or gone), with the body's opacity and size. The other games make the same effects with
+  the same functions, put them where the sender has them, and end them the way they ended. *(not yet confirmed in the game;
+  whether a D-Link's or Shotlock's effect file is loaded for a remote player is said in the log)*

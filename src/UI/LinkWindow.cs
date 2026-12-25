@@ -526,6 +526,7 @@ namespace MirageNet.UI
             try
             {
                 int character = Math.Max(0, Math.Min(2, NetService.Local.Character - 1));
+                _character.Enabled = !NetService.CharacterKnown; // then it is the one they play
                 if (!_character.Focused && !_character.DroppedDown && _character.SelectedIndex != character) _character.SelectedIndex = character;
                 foreach (Member m in v.Members)
                     if (m.Slot == v.LocalSlot && v.InSession && !_ready.Focused && _ready.Checked != m.Ready) _ready.Checked = m.Ready;

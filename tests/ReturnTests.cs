@@ -39,8 +39,9 @@ internal static unsafe class ReturnTests
         public readonly int[] NumberOf = { -1, -1, -1 };  // player number of each slot
         public readonly byte[][] Last = new byte[3][];
         public readonly bool[] New = new bool[3], Left = new bool[3];
-        public readonly int[] Quiet = new int[3];
+        public readonly int[] Quiet = new int[3], Gone = new int[3];
         public bool InMatch, Frozen;
+        public int Leaving;                 // frames until the lobby, after the player chose to leave
         public string Stopped;              // the arena stopped with this
         public int LoadLeft, FramesInStep, RoomIn, Wave, WaveIn, Made; // Made: characters created during the rounds
         public float Timer;
@@ -80,7 +81,7 @@ internal static unsafe class ReturnTests
             for (int i = 0; i < 3; i++)
             {
                 NetLib.Clear(Slot[i], 0x404);
-                Age[i] = 0; Last[i] = null; Left[i] = false; Quiet[i] = 0;
+                Age[i] = 0; Last[i] = null; Left[i] = false; Quiet[i] = Gone[i] = 0;
                 Figure[i] = 0; Misses[i] = Away[i] = false;
                 NumberOf[i] = i == 0 ? Number : i <= others.Length ? others[i - 1] : -1;
             }
@@ -92,6 +93,12 @@ internal static unsafe class ReturnTests
             Timer = 3600;
             for (int i = 0; i < MatchArena.DeckBytes; i++) Slot[0][MatchArena.BufDeck + i] = (byte)(Number * 16 + i % 8);
         }
+
+        /// <summary>
+        /// The player leaves the match: the arena stops with its message, goes, and only then comes the lobby. (Tenth
+        /// test: 0.8 s and 2.1 s; in between the buffer of the last frame is still there and still goes out.)
+        /// </summary>
+        public void Quit() { Arena[0x80] = 7; Leaving = 48 + 125; }
 
         public void Leave()
         {
@@ -394,7 +401,7 @@ internal static unsafe class ReturnTests
         public readonly Dictionary<byte, MatchWire.PlayerData> AtStart = new Dictionary<byte, MatchWire.PlayerData>();
         public int PlayersAtStart, LoadFrames = 60, MapFrames = 90, Frame, ObjectsMade;
         public Func<int, bool> Hits = n => true;  // who hits this frame
-        public bool Hold = true;
+        public bool Hold = true, Drop = true;
         private readonly Queue<byte[][]> _wire = new Queue<byte[][]>();
         private const int Delay = 3;
 
@@ -471,6 +478,7 @@ internal static unsafe class ReturnTests
                 if (g.InMatch && b != null)
                 {
                     g.Left[i] = !PlayerSync.IsArenaPayload(b);
+                    if (!g.Left[i]) g.Gone[i] = 0;
                     g.Away[i] |= g.Left[i] && g.Arena != null && g.Arena[0x80] == 4;
                     bool back;
                     bool take = !g.Left[i] & MatchReturn.TakesBack(g.Arena, i, b, out back);
@@ -484,6 +492,7 @@ internal static unsafe class ReturnTests
                 }
                 if (!g.New[i]) g.Quiet[i]++;
                 if (Hold && g.Last[i] != null && !g.Left[i] && g.Quiet[i] > 30 && PlayerHold.Holds(true, false, g.Quiet[i] * 1000L / 60)) g.Age[i] = 0;
+                if (g.Left[i] && Drop && MatchReturn.CountsAsLeft(g.Arena, i, ++g.Gone[i], false)) g.Age[i] = 610; // LobbyNet.DropLeavers
                 if (g.NumberOf[i] >= 0) peers.Add(new MatchReturn.Peer { Net = i, Number = g.NumberOf[i], Slot = g.Slot[i], Last = g.Last[i] });
             }
             if (g.InMatch)
@@ -506,6 +515,12 @@ internal static unsafe class ReturnTests
             g.Published = mine;
             if (g.Number == 0 && g.Arena != null && g.Arena[0xA9] == 4)
                 for (int i = 0; i < 3; i++) { MatchWire.PlayerData d = MatchReturn.ReadHandshake(g.Slot[i]); if (d != null) AtStart[d.Number] = d; }
+            if (g.Leaving > 0)
+            {
+                if (--g.Leaving == 125) g.Arena = null;
+                if (g.Leaving == 0) g.Leave();
+                return;
+            }
             g.Update(1f);
             if (g.Stopped != null && g.InMatch) g.Leave();
         }
@@ -739,6 +754,70 @@ internal static unsafe class ReturnTests
             s.Hits = n => true;
             s.Until(() => Finished(host) && Finished(second), 60000, "both finish without the third");
         }
+    }
+
+    /// <summary>
+    /// The tenth test: the second player left in round 2, and the host stood at "round over" for 12 s. Whoever stays goes
+    /// on after about a second now, and the player can still come back.
+    /// </summary>
+    public static void LeaversAreGone()
+    {
+        for (int players = 2; players <= 3; players++)
+            foreach (bool drop in new[] { true, false })
+                using (var s = new Sim(players) { Drop = drop })
+                {
+                    Game host = s.Games[0], other = s.Games[1];
+                    s.Hits = n => s.Frame % 8 == 0;
+                    s.Until(() => host.Seen.Contains("fights round 2"), 60000, "round 2 begins");
+                    s.Run(60);
+                    s.Hits = n => true; // the round is over long before 600 frames are
+                    other.Quit();
+                    int frames = s.Until(() => Sees(host, 1) >= 3, 1500, "the player is gone for the host");
+                    if (!drop) { Check(frames > 590, "by the rule for lost connections: " + frames + " frames"); continue; }
+                    Check(frames <= MatchReturn.LeaveFrames + 10, "a player who left is gone after a second, not after " + frames + " frames");
+                    s.Run(3);
+                    Check(host.Figure[1] == 0, "and so is their character");
+                    s.Until(() => host.Seen.Contains("fights round 3"), 900, "the round after comes without waiting");
+                    Check(host.Stopped == null, "the host plays on");
+                    for (int i = 2; i < players; i++) Check(Sees(s.Games[i], 2) >= 3 && s.Games[i].Stopped == null, "so does everyone else");
+                    s.Hits = n => n == 0 && s.Frame % 60 == 0;
+                    Check(!other.InMatch, "they are in the lobby by now");
+                    s.GoBack(other, players == 2 ? new[] { 0, 1 } : new[] { 0, 1, 2 });
+                    s.Until(() => Sees(host, 1) == 1 && Fights(other), 12000, "and can come back");
+                    s.Run(MatchReturn.LeaveFrames + 30);
+                    Check(Sees(host, 1) == 1, "for good");
+                    SeeEachOther(s, "after leaving and coming back");
+                    s.Hits = n => true;
+                    s.Until(() => s.Games.TrueForAll(Finished), 60000, "all finish");
+                }
+
+        // the rule itself
+        byte* a = stackalloc byte[0x200];
+        NetLib.Clear(a, 0x200);
+        a[MatchArena.Phase] = MatchArena.PhaseRounds; a[MatchArena.RoundStep] = MatchArena.StepFight; a[MatchArena.SlotStates + 1] = 1;
+        Check(MatchReturn.CountsAsLeft(a, 1, 60, false) && !MatchReturn.CountsAsLeft(a, 1, 59, false), "after a second");
+        Check(!MatchReturn.CountsAsLeft(a, 1, 600, true), "not during a group command");
+        Check(!MatchReturn.CountsAsLeft(null, 1, 600, false), "not without an arena");
+        a[MatchArena.RoundStep] = MatchArena.StepOver;
+        Check(MatchReturn.CountsAsLeft(a, 1, 60, false), "when a round is over");
+        a[MatchArena.RoundStep] = 12;
+        Check(!MatchReturn.CountsAsLeft(a, 1, 600, false), "not at the end of the match");
+        a[MatchArena.RoundStep] = 7; a[MatchArena.Phase] = MatchArena.PhaseResults;
+        Check(!MatchReturn.CountsAsLeft(a, 1, 600, false), "nor with the results");
+        a[MatchArena.Phase] = MatchArena.PhaseRounds;
+        for (byte state = 0; state < 5; state++)
+        {
+            a[MatchArena.SlotStates + 1] = state;
+            Check(MatchReturn.CountsAsLeft(a, 1, 60, false) == (state == 1 || state == 2), "only one who is there: " + state);
+        }
+        // a stopped arena is seen by nobody, and neither is what comes after it
+        MatchReturn.Begin(1);
+        Check(MatchReturn.Visible(null) && MatchReturn.Visible(a), "as long as it runs");
+        a[MatchArena.Phase] = MatchArena.PhaseStopped;
+        Check(!MatchReturn.Visible(a) && !MatchReturn.Visible(null), "stopped, and on the way to the lobby");
+        MatchReturn.Begin(1);
+        Check(MatchReturn.Visible(null), "the next match starts afresh");
+        MatchReturn.End();
     }
 
     /// <summary>The host finishes while the player is still loading: they get told, and nobody hangs.</summary>

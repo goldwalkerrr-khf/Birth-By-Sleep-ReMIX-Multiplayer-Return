@@ -91,11 +91,15 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   (a Trinity Limit showed only its circles, and only to its owner), and reviving (RE-NOTES §19). Also a packet per frame,
   the others' own keyblades in the lobby, and Command Styles that no longer unload each other (RE-NOTES §20). Ninth test
   (2026-12-24): HP rings, a Trinity Limit joined on both sides and Command Styles worked, and Ventus and Aqua played a whole
-  match. Reviving is still untested. The same change also froze the second copy for half a minute (RE-NOTES §21).
-* 🧪 Milestone 2d — staying together (built 2026-12-25, not yet tested in the game): no more freezes from long frames,
-  30 seconds of patience for a game that hangs, catching up after a longer hang, and rejoining a running match from the
-  lobby (RE-NOTES §22). Next: test that, reviving and Terra, then two PCs. After that come Phases 4 and 5, Command Board
-  first, then Rumble Racing.
+  match. The same change also froze the second copy for half a minute (RE-NOTES §21). Tenth test (2026-12-25): reviving
+  works, and so does Terra.
+* ✅ Milestone 2d — staying together (built and played 2026-12-25): no more freezes from long frames, 30 seconds of
+  patience for a game that hangs, catching up after a longer hang, and rejoining a running match from the lobby
+  (RE-NOTES §22). Tenth test: two whole matches without a hitch, and a player who left in round 2 was back in round 3.
+* 🧪 Milestone 2e — the same picture for everyone (built 2026-12-25, not yet tested in the game): the effects of
+  finishers, D-Links and Shotlocks, which even the PSP showed only to whoever did them, and a body that fades out for a
+  move (RE-NOTES §23). Whoever stays in a match no longer waits for a player who left. Next: two PCs and three players.
+  Phase 5 goes on meanwhile: Command Board first, then Rumble Racing.
 * 🧪 Mirage Link in the game (built 2026-12-22): F9 or a held Select opens every Mirage Link feature in the game's own
   window, steered with the game's buttons (RE-NOTES §15).
 

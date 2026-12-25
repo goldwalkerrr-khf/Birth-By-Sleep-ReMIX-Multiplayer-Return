@@ -19,6 +19,10 @@ must update.
 - A player whose game hangs for a moment keeps their place for 30 seconds (it was the PSP's 10, meant for a lost ad-hoc
   connection). After a longer hang the game catches up with the others by itself, without going through the lobby.
 - *Leave the match* in Mirage Link, in the game (F9, or a held Select) and in the window.
+- **Everyone sees the whole finisher.** The discs, the ring and the last disc of Rhythm Mixer's finisher, the glow and the
+  release of Shotlocks, and most of what D-Link finishers show existed only in the game of the player doing the move, on
+  the PSP as well. The others' games show them too now, and a player who vanishes for a move vanishes for everyone.
+  `[Arena] ShowMoveEffects` turns it off.
 - `share.cmd` makes a ZIP of your MirageNet for another PC or another player: extract it there, double-click `install.cmd`
   and press Enter twice.
 
@@ -84,8 +88,9 @@ must update.
   still needs a typed `y`.
 - A LAN scan lists a session once, however many network adapters its host has.
 - Arena matches: the figure of a player who has dropped out disappears after 10 seconds, with their HP ring, as on PSP.
+  One who *leaves* is gone after one second, and the game's banner says who left or lost the connection.
 - The log records the round and its step, every frame that takes half a second or more and where the game was then, and
-  the frame rate of each match.
+  the frame rate of each match, also apart for the time the game was behind another window.
 - Your player goes out to the others once per frame (it was every other frame) and without waiting for the network
   thread's next turn, as on PSP. That doubles the bandwidth of a match: for each other player about 30 KB/s from the
   recruiter (up to 45 with 12 enemies) and 20 KB/s from the others.
@@ -103,6 +108,9 @@ must update.
 
 ### Fixed
 
+- After a player left a match, whoever stayed stood at the end of the round for up to 13 seconds before the next one came.
+- The player list showed the character last chosen in Mirage Link, not the one you play. The game's own answer counts
+  now, and there is nothing left to choose once it is known.
 - **A short hitch could freeze the game for half a minute** and cost the player their place in the match (a fault of the
   previous change to how other players move). In a long frame the other player's body was thrown beyond its target, five
   times further with every frame, until the game spent seconds testing the way it had "moved" for collisions.

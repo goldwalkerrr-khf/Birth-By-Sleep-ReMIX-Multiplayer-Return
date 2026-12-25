@@ -31,6 +31,7 @@ namespace MirageNet.Game
     {
         public string Name = "Player";
         public byte Character = 2;          // 1 Terra, 2 Ventus, 3 Aqua
+        public bool CharacterKnown;         // it is the one they play: nothing to choose
         public bool InSession, IsHost, Ready, SteamSession, SteamEnabled, SteamReady, SteamBusy, Scanning;
         public string Status = "Not connected";
         public LinkPlayer[] Players = new LinkPlayer[0];
@@ -163,7 +164,7 @@ namespace MirageNet.Game
                     if (s.OfferSlot >= 0 && !s.OfferRejoin)
                         items.Add(Do("Join " + s.OfferName + "'s arena match" + (s.CanJoinMatch ? "" : " (in the online lobby)"),
                                      LinkCommand.JoinMatch, s.OfferSlot));
-                    items.Add(Do("Character: " + CharacterName(s.Character), LinkCommand.SetCharacter, NextCharacter(s.Character, 1)));
+                    if (!s.CharacterKnown) items.Add(Do("Character: " + CharacterName(s.Character), LinkCommand.SetCharacter, NextCharacter(s.Character, 1)));
                     if (s.InSession) items.Add(Do("Ready: " + (s.Ready ? "yes" : "no"), LinkCommand.SetReady, s.Ready ? 0 : 1));
                     items.Add(Go("Chat", LinkPage.Chat));
                     items.Add(Go("Name: " + s.Name, LinkPage.Typing, "name"));

@@ -795,13 +795,13 @@ namespace MirageNet.Game
 
         /// <summary>
         /// A safety net; the arena's invisible bodies came from the body colour (IsBodyColour, docs/RE-NOTES.md §17).
-        /// A body's opacity is its model's +0x8C, which only the game's fade (sub_1401D1FE0) writes. Unless the game is
-        /// fading the player out on purpose, a remote match player's body is kept opaque.
+        /// A body's opacity is its model's +0x8C, which only the game's fade (sub_1401D1FE0) writes. Unless the player's own
+        /// game fades them out for a move (<see cref="EffectSync.FadeBody"/>), a remote match player's body is kept opaque.
         /// </summary>
         private static void KeepMatchPlayerDrawn(byte* pl, int net)
         {
             byte* model = *(byte**)(pl + Model);
-            if (model == null) return;
+            if (model == null || EffectSync.FadeBody(pl, net)) return;
             float alpha = *(float*)(model + ModelAlpha);
             bool fading = (*(uint*)(pl + ObjectFlags) & 2u) != 0;
             if (alpha >= 0.5f || float.IsNaN(alpha) || (fading && *(float*)(pl + FadeTo) < 0.5f)) return;

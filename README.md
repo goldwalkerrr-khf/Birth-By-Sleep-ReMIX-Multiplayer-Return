@@ -36,8 +36,9 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
 | Mirage Link in the game (and as a window); sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
-| Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC), with shared health, group commands and Command Styles; rejoining after a dropped connection and reviving are built, not yet tested in the game |
-| Versus, Command Board, Rumble Racing matches | Not started |
+| Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC), with shared health, group commands, reviving, Command Styles and rejoining; two PCs and three players are still to be tested |
+| Command Board matches | Being studied |
+| Rumble Racing and Versus matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
 ## Requirements
@@ -52,11 +53,11 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 
 ## Install / uninstall
 
-Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md):
+Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md). There is no release yet: until every mode works, use the
+sources, or a ZIP that someone with the sources made for you (below).
 
-* **From a release ZIP:** download `MirageNet-<version>.zip` from the Releases page and follow `INSTALL.txt` inside
-  it: copy three files next to the game exe (`MirageNet.dll`, `BouncyCastle.Cryptography.dll` and the `.exe.config`),
-  or double-click `install.cmd`. Nothing to build.
+* **From a ZIP:** follow `INSTALL.txt` inside it: copy three files next to the game exe (`MirageNet.dll`,
+  `BouncyCastle.Cryptography.dll` and the `.exe.config`), or double-click `install.cmd`. Nothing to build.
 * **From the sources:** clone or download this repository, then double-click `install.cmd`. It builds MirageNet,
   finds the game through your Steam libraries, checks the exe build, backs up a config that belongs to something
   else, and adds `MirageNet.dll`, `BouncyCastle.Cryptography.dll` and
