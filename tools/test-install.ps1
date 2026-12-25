@@ -5,8 +5,11 @@
 #   tools\test-install.ps1 -WorkDir <dir>     work in <dir>, which must not exist yet (default: a new temp folder)
 #   tools\test-install.ps1 -SkipBuildCases    skip the two cases that run the build themselves
 #   tools\test-install.ps1 -Keep              keep the work folder for inspection
+#   tools\test-install.ps1 -Part 1/4          only every fourth case; the four parts can run at the same time...
+#   tools\test-install.ps1 -Part alone        ...and then the two cases that can't share the PC with others: one builds
+#                                             into bin\, one starts a process named like the game
 # The work folder is created by this script and removed at the end (unless -Keep). Exit code 0 = all cases passed.
-param([string]$WorkDir, [switch]$SkipBuildCases, [switch]$Keep)
+param([string]$WorkDir, [switch]$SkipBuildCases, [switch]$Keep, [string]$Part = '1/1')
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -26,12 +29,20 @@ if (Test-Path -LiteralPath $WorkDir) { throw "The work folder $WorkDir already e
 New-Item -ItemType Directory $WorkDir | Out-Null
 $WorkDir = (Resolve-Path -LiteralPath $WorkDir).Path
 
+$script:alone = $Part -eq 'alone'
+if ($script:alone) { $Part = '1/1' }
+if ($Part -notmatch '^([1-9]\d?)/([1-9]\d?)$' -or [int]$Matches[1] -gt [int]$Matches[2]) { throw "-Part must look like 2/4 or be alone, not '$Part'." }
+$script:partNumber = [int]$Matches[1]
+$script:parts = [int]$Matches[2]
+$script:cases = 0
 $script:failed = 0
 $script:passed = 0
 function Check([string]$What, [bool]$Ok, [string]$Detail) {
     if ($Ok) { $script:passed++ } else { $script:failed++; Write-Host "    FAIL: $What $Detail" -ForegroundColor Red }
 }
-function Case([string]$Name, [scriptblock]$Body) {
+function Case([string]$Name, [scriptblock]$Body, [switch]$Alone) {
+    if ($script:alone) { if (-not $Alone) { return } }
+    elseif ($script:parts -gt 1 -and ($Alone -or ($script:cases++ % $script:parts) + 1 -ne $script:partNumber)) { return }
     $before = $script:failed
     Write-Host "- $Name"
     try { & $Body } catch { $script:failed++; Write-Host "    FAIL: unexpected error: $($_.Exception.Message)" -ForegroundColor Red }
@@ -673,7 +684,7 @@ function Guided([string[]]$Answers) {
 function OutputHas([string]$Output, [string]$Text) { return ($Output -replace '\s', '').Contains(($Text -replace '\s', '')) }
 function YesNoAsked($R) { return @($R.Prompts | Where-Object { $_ -match 'y/N' }).Count }
 
-Case 'guided mode: menu, game choice, plan, then y/N' {
+Case 'guided mode: menu, game choice, plan, then yes or no' {
     $s = New-FakeSteam 'guided' @('LibA', 'LibB')
     $env:MIRAGENET_STEAM_ROOT = $s.Root
     try {
@@ -685,10 +696,12 @@ Case 'guided mode: menu, game choice, plan, then y/N' {
         Check 'the plan is shown' ($r.Output -match 'What if: add MirageNet.dll') $r.Output
         Check 'asked y/N once' ((YesNoAsked $r) -eq 1) ($r.Prompts -join ' | ')
         Check '"n" changes nothing' ((Snapshot $s.Games[1]) -eq $before) ''
-        $r = Guided @('1', '2', '')
-        Check 'Enter (the default) changes nothing' ((Snapshot $s.Games[1]) -eq $before) $r.Output
-        $r = Guided @('1', '2', 'y')
-        Check '"y" installs into the chosen game' ((Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll')) -and
+        $r = Guided @('1', '2')
+        Check 'closing the console at the question changes nothing' ((Snapshot $s.Games[1]) -eq $before) $r.Output
+        $r = Guided @('1', '2', 'x')
+        Check 'any other answer changes nothing' ((Snapshot $s.Games[1]) -eq $before) $r.Output
+        $r = Guided @('', '2', '')
+        Check 'Enter in the menu and Enter at the question install into the chosen game' ((Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll')) -and
             -not (Test-Path -LiteralPath (Join-Path $s.Games[0] 'MirageNet.dll'))) $r.Output
         Check 'the summary is shown' ($r.Output -match 'MirageNet installed into') $r.Output
         $installed = Snapshot $s.Games[1]
@@ -697,6 +710,10 @@ Case 'guided mode: menu, game choice, plan, then y/N' {
         Check 'check only reports the install' ($r.Output -match 'MirageNet is installed') $r.Output
         Check 'check only asks no y/N' ((YesNoAsked $r) -eq 0) ($r.Prompts -join ' | ')
         Check 'check only changes nothing' ((Snapshot $s.Games[1]) -eq $installed) ''
+        $r = Guided @('2', '2', '')
+        Check 'Enter does not uninstall' ((Snapshot $s.Games[1]) -eq $installed) $r.Output
+        $r = Guided @('1', '2', 'y')
+        Check '"y" installs again' (-not $r.Error -and $r.Output -match 'MirageNet installed into') $r.Output
         $r = Guided @('2', '2', 'y')
         Check 'uninstall shows its plan' ($r.Output -match 'What if: remove MirageNet.dll') $r.Output
         Check 'uninstall removes it' (-not $r.Error -and -not (Test-Path -LiteralPath (Join-Path $s.Games[1] 'MirageNet.dll'))) $r.Output
@@ -727,7 +744,7 @@ Case 'guided mode: no game found asks for the folder' {
     finally { Remove-Item Env:MIRAGENET_STEAM_ROOT -ErrorAction SilentlyContinue }
 }
 
-Case 'guided mode: an unsupported build stops before the y/N question' {
+Case 'guided mode: an unsupported build stops before the question' {
     $s = New-FakeSteam 'guided-bad' @('LibA')
     $exe = Join-Path $s.Games[0] $exeName
     New-FakeExe $exe ($goodStamp + 1) $goodSize
@@ -777,7 +794,7 @@ Case 'no arguments without an interactive console: no menu and no prompt' {
 }
 
 if (-not $SkipBuildCases) {
-    Case 'install from the sources builds first' {
+    Case -Alone 'install from the sources builds first' {
         $g = New-Game
         $r = Run (Join-Path $scripts 'install.ps1') @{ GameDir = $g }
         Check 'install succeeds' (-not $r.Error) $r.Error
@@ -803,7 +820,7 @@ if (-not $SkipBuildCases) {
 }
 
 if ($env:OS -eq 'Windows_NT') {
-    Case 'install and uninstall refuse while the game runs' {
+    Case -Alone 'install and uninstall refuse while the game runs' {
         $g = New-Game
         $proc = Join-Path $WorkDir 'proc'
         New-Item -ItemType Directory $proc | Out-Null

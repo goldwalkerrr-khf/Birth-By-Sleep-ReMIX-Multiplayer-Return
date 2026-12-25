@@ -6,7 +6,7 @@
 #   MirageNet\install.json   (what was installed, with SHA-256 hashes, and any config backup)
 # A config that belongs to something else is backed up first; uninstall.cmd removes MirageNet and restores it.
 #   install.cmd                       double-clicked (no arguments, in a console window): the guided mode, a menu
-#                                     (install, uninstall, check only), the game found through Steam, the plan, y/N
+#                                     (install, uninstall, check only), the game found through Steam, the plan; Enter twice installs
 #   install.cmd <any option>          no questions: build from the sources, then install (finds the game through Steam)
 #   install.cmd -GameDir "<folder>"   install into that game folder
 #   install.cmd -WhatIf               list every change without making any
@@ -20,7 +20,7 @@ $root = Split-Path -Parent $PSScriptRoot   # the repository (or release package)
 . (Join-Path $PSScriptRoot 'common.ps1')
 # No arguments in a console where someone can answer: the guided mode, which runs this script again with -GameDir.
 # Any argument, CI or redirected input or output: no questions, exactly as before.
-if (Use-GuidedMode ($PSBoundParameters.Count + $args.Count)) { Invoke-Guided -ScriptsDir $PSScriptRoot -RepoRoot $root; return }
+if (Use-GuidedMode ($PSBoundParameters.Count + $args.Count)) { Invoke-Guided -ScriptsDir $PSScriptRoot -RepoRoot $root -Default '1'; return }
 $exeName = $script:GameExeName
 $configName = "$exeName.config"
 
@@ -206,7 +206,8 @@ Write-Host ''
 Write-Host "MirageNet installed into $GameDir" -ForegroundColor Green
 $changes | ForEach-Object { Write-Host "  - $_" }
 if ($backupName) { Write-Host "The previous config is kept as $backupName; uninstall.cmd puts it back. If another mod needs it, its settings must be merged by hand." }
-Write-Host 'Start Birth by Sleep from Steam as usual. The Mirage Link window opens (Ctrl+F12 toggles it).'
+Write-Host 'Start Birth by Sleep from Steam as usual. To play together, go to the Mirage Arena, use the terminal and choose'
+Write-Host 'Mirage Link: one player hosts, the others join. (Ctrl+F12 shows the same as a window.)'
 Write-Host "Logs:     $GameDir\MirageNet\logs\MirageNet.log"
 Write-Host "Settings: $GameDir\MirageNet\MirageNet.ini (created on first start)"
 Write-Host 'If Windows Firewall asks about KINGDOM HEARTS when you host on LAN, allow it on private networks.'

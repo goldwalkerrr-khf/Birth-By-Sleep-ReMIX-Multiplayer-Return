@@ -44,6 +44,19 @@ internal static class ScanListTests
             reply(1000, nonce); // the same endpoint again
             reply(1001, nonce + 1); // another scan's nonce
             Check(list.Count == 1, list.Count + " entries after one session, a duplicate and a foreign nonce");
+            Action<string, int, string, uint> tagged = (address, port, name, tag) =>
+            {
+                byte[] r = LanDiscovery.Reply(nonce, name, "Host", 1, 3, "Lobby", port, "build", tag);
+                onReply.Invoke(null, new object[] { new IPEndPoint(IPAddress.Parse(address), port), r, 0, r.Length });
+            };
+            foreach (string address in new[] { "192.168.68.77", "192.168.75.1", "192.168.56.1", "127.0.0.1" }) tagged(address, 47821, "Arena", 77);
+            Check(list.Count == 2 && ((LanHostInfo)list[1]).EndPoint.Address.ToString() == "192.168.68.77", "one session, answered from four addresses of its PC, is listed once, with the first: " + list.Count);
+            tagged("192.168.68.80", 47821, "Arena", 78);
+            tagged("192.168.68.81", 47821, "Other arena", 77);
+            Check(list.Count == 4, "another host, and one that only copies the number, stay separate entries: " + list.Count);
+            list.Clear();
+            ClearSeen();
+            reply(1000, nonce);
             for (int port = 1001; port < 1001 + 20 * cap; port++) reply(port, nonce);
             Console.Write("[" + (20 * cap + 1) + " distinct replies: " + list.Count + " kept, cap " + cap + "] ");
             Check(list.Count <= cap, list.Count + " sessions listed, more than the cap of " + cap);
@@ -63,9 +76,12 @@ internal static class ScanListTests
     /// <summary>Clears the endpoints the scan has seen, as a new scan does (no such set before the cap).</summary>
     private static void ClearSeen()
     {
-        FieldInfo seen = typeof(NetService).GetField("ScanSeen", Any);
-        if (seen == null) return;
-        object set = seen.GetValue(null);
-        set.GetType().GetMethod("Clear").Invoke(set, null);
+        foreach (string name in new[] { "ScanSeen", "ScanSessions" })
+        {
+            FieldInfo seen = typeof(NetService).GetField(name, Any);
+            if (seen == null) continue;
+            object set = seen.GetValue(null);
+            set.GetType().GetMethod("Clear").Invoke(set, null);
+        }
     }
 }

@@ -10,8 +10,8 @@ example `0.1.0+0123456789ab`. A release ZIP and a copy built from the same tag h
 the same version built from different code don't. The handshake refuses a different build id, and the session lists
 grey such sessions out ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#greyed-sessions)).
 
-* The first line of `<game>\MirageNet\logs\MirageNet.log` shows your build id. The Mirage Link window title shows only
-  the version.
+* The first line of `<game>\MirageNet\logs\MirageNet.log` shows your build id, and so does the name of a ZIP made with
+  `share.cmd`. The Mirage Link window title shows only the version.
 * A section headed "Protocol" in [CHANGELOG.md](../CHANGELOG.md) means the network protocol changed: every player
   must update before playing again.
 * So agree on a release with the people you play with, and all install that same one.
@@ -21,7 +21,7 @@ grey such sessions out ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#greyed-sessions)
 1. Close the game.
 2. Extract the new `MirageNet-<version>.zip` (on Windows, unblock it first if needed: right-click > Properties >
    Unblock).
-3. Run `install.cmd` from the extracted folder and choose *Install or update* (on Linux: `bash scripts/install.sh`).
+3. Run `install.cmd` from the extracted folder and press Enter twice (on Linux: `bash scripts/install.sh`).
    It replaces `MirageNet.dll`, `BouncyCastle.Cryptography.dll` and the config next to the game exe, and rewrites the
    install record.
 
@@ -33,7 +33,7 @@ Then run the installer once anyway when you can, or read the note on the install
 ## Updating from the sources
 
 Close the game, update your clone (`git pull`), then run `install.cmd`. It always builds first; if the build fails,
-nothing in the game folder changes.
+nothing in the game folder changes. `share.cmd` then makes a ZIP of exactly that build for the people you play with.
 
 ## What the installer keeps and changes
 
@@ -65,6 +65,7 @@ The defaults that changed so far:
 | settings_version | Setting | Old default | New default |
 |---|---|---|---|
 | 2 | `[Research] Enabled` | `true` | `false` |
+| 4 | `[UI] ShowWindow` | `true` | `false` |
 
 [SETTINGS.md](SETTINGS.md) describes every setting. Going back to an older MirageNet leaves the file as it is; the
 older version ignores settings it doesn't know.

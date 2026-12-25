@@ -56,13 +56,15 @@ namespace MirageNet
         /// The layout of MirageNet.ini, stamped into it as settings_version. Raise it when a default changes and add
         /// a row to DefaultChanges, so installs still on the old default move to the new one.
         /// </summary>
-        public const string SettingsVersion = "3";
+        public const string SettingsVersion = "4";
 
         /// <summary>Defaults changed by a settings version; only values the player never changed are moved.</summary>
         public static readonly DefaultChange[] DefaultChanges =
         {
             // Research mode writes memory dumps; it is for development runs only.
             new DefaultChange("2", "Research.Enabled", "true", "false"),
+            // Everything the Mirage Link window offers is in the game now; the window opens with Ctrl+F12.
+            new DefaultChange("4", "UI.ShowWindow", "true", "false"),
         };
 
         public const string DefaultSettings =
@@ -110,8 +112,9 @@ KeepStyleResources=true
 StyleWaitMs=1500
 
 [UI]
-; Show the Mirage Link window at startup. Ctrl+F12 toggles it at any time.
-ShowWindow=true
+; Open the Mirage Link window with the game. You don't need it: the same is in the game itself, at the Mirage Arena's
+; terminal. Ctrl+F12 shows or hides the window at any time.
+ShowWindow=false
 ; Mirage Link inside the game, in one of the game's own windows: press F9 or hold Select (Back) to open it.
 InGameLink=true
 
@@ -206,8 +209,7 @@ VerboseLog=false
             }
 
             NetService.Start();
-            if (Settings.GetBool("UI.ShowWindow", true)) LinkWindow.Launch(true);
-            else LinkWindow.Launch(false);
+            LinkWindow.Launch(Settings.GetBool("UI.ShowWindow", false));
 
             AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown();
             Log.Info("MirageNet started");

@@ -35,9 +35,9 @@ PowerShell window here) and paste these two lines; they print 669E3897 for the s
 ----------
 Close the game first. Then either:
 
-  a) Double-click install.cmd and choose 1 (Install). It finds the game through your Steam libraries (you pick
-     one if there are several, or paste the folder if it isn't found), shows what it will do and asks before
-     changing anything. It checks the exe, backs up an existing "...exe.config" that belongs to something else,
+  a) Double-click install.cmd and press Enter twice: once for Install, once for yes. In between it finds the game
+     through your Steam libraries (you pick one if there are several, or paste the folder if it isn't found) and
+     shows what it will do; nothing changes before the second Enter. It checks the exe, backs up an existing "...exe.config" that belongs to something else,
      copies the three files and writes a record of what it did to MirageNet\install.json in the game folder.
      3 (Check only) shows whether the exe is supported and whether MirageNet is installed, and changes nothing.
      From a command prompt, with any option, it asks nothing:
@@ -60,10 +60,12 @@ Close the game first. Then either:
      --force; bash scripts/install.sh --help lists them. Please report how it went with the "Test result" issue
      form on the project's GitHub page.
 
-Start the game from Steam as usual. Ctrl+F12 shows or hides the Mirage Link window.
+Start the game from Steam as usual, go to the Mirage Arena, use the terminal there and choose Mirage Link: one player
+hosts, the others join. (F9 opens it anywhere in the game; Ctrl+F12 shows the same as a window.)
 Settings and logs go to the MirageNet folder inside the game folder.
 
-If Windows blocked the download, right-click the ZIP > Properties > Unblock before extracting it.
+If Windows says it protected your PC when you start install.cmd, choose "More info", then "Run anyway": the file came
+from another PC and is not signed. Or right-click the ZIP > Properties > Unblock before extracting it.
 
 
 3. Remove

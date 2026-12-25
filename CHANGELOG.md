@@ -11,6 +11,17 @@ must update.
 
 ### Added
 
+- **Rejoin a running arena match.** A player who drops out (lost connection, hang, crash, or *Leave the match*) can go
+  back while the match runs: the game asks right after you are thrown out, and the lobby's centre circle, the arena
+  terminal and Mirage Link offer it too. Your game starts the match again, skips to the round the others are in and joins
+  them there; they don't stop for you. It needs the same character and no new commands in your deck, and the match's
+  creator must still be in it. The one battle that changes rooms has no way back.
+- A player whose game hangs for a moment keeps their place for 30 seconds (it was the PSP's 10, meant for a lost ad-hoc
+  connection). After a longer hang the game catches up with the others by itself, without going through the lobby.
+- *Leave the match* in Mirage Link, in the game (F9, or a held Select) and in the window.
+- `share.cmd` makes a ZIP of your MirageNet for another PC or another player: extract it there, double-click `install.cmd`
+  and press Enter twice.
+
 - Mirage Link inside the game: press F9 or hold Select (Back) wherever you have control, and one of the game's own
   windows offers everything the Mirage Link window does: host on Steam (friends or public) or on the LAN/internet,
   join a Steam lobby, a LAN session or an address, invite Steam friends, the players with ping and location, chat
@@ -67,6 +78,14 @@ must update.
 
 ### Changed
 
+- The Mirage Link window no longer opens with the game: everything it offers is in the game now. **Ctrl+F12** still opens
+  it (`[UI] ShowWindow`; a file that never changed the setting moves to the new default).
+- Installing takes two presses of Enter: Enter in the menu installs, and Enter at the question means yes. Uninstalling
+  still needs a typed `y`.
+- A LAN scan lists a session once, however many network adapters its host has.
+- Arena matches: the figure of a player who has dropped out disappears after 10 seconds, with their HP ring, as on PSP.
+- The log records the round and its step, every frame that takes half a second or more and where the game was then, and
+  the frame rate of each match.
 - Your player goes out to the others once per frame (it was every other frame) and without waiting for the network
   thread's next turn, as on PSP. That doubles the bandwidth of a match: for each other player about 30 KB/s from the
   recruiter (up to 45 with 12 enemies) and 20 KB/s from the others.
@@ -84,6 +103,13 @@ must update.
 
 ### Fixed
 
+- **A short hitch could freeze the game for half a minute** and cost the player their place in the match (a fault of the
+  previous change to how other players move). In a long frame the other player's body was thrown beyond its target, five
+  times further with every frame, until the game spent seconds testing the way it had "moved" for collisions.
+- A second copy of the game behind other windows no longer runs slower: Windows 11 cut the timer the game paces its
+  frames with.
+- Arena matches: enemies keep the same number in every game even if one game missed or repeated a wave, so they no longer
+  mix up; an enemy that only one game still had no longer holds up its round.
 - Arena matches: the ally health rings show the other players' real health (they were always full).
 - Arena matches: attacks look right on the other screens. Every combo swing was played with the data of the first entry
   of the game's attack table, and spells, projectiles and thrown keyblades did not appear at all.
@@ -207,8 +233,12 @@ must update.
   out).
 - The session HELLO no longer carries the password; the transport handshake proves it before the session starts.
 - The handshake starts with a stateless cookie round trip (HELLO, COOKIE, HELLO with the cookie).
-- New reliable session events for arena matches (recruit, join, accept, deny, ready, leave, start, cancel). Every
-  player must update; different builds are refused at the handshake anyway.
+- New reliable session events for arena matches (recruit, join, accept, deny, ready, leave, start, cancel; and for
+  rejoining: running, return, return-go, seat). Every player must update; different builds are refused at the handshake
+  anyway.
+- Match buffers carry the low byte of the sender's enemy clock in `+0x06`, which the game leaves 0, and enemy handles are
+  made from the round and the place in its layout.
+- LAN discovery replies end with a random number per hosted session.
 
 ### Security
 

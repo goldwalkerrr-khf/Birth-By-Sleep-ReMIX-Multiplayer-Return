@@ -8,7 +8,7 @@
 #   MirageNet/install.json   (what was installed, with SHA-256 hashes, and any config backup)
 # A config that belongs to something else is backed up first; uninstall.sh (or uninstall.cmd) restores it.
 #   bash scripts/install.sh                     in a terminal, no arguments: the guided mode (a menu, the game found
-#                                               through Steam, the plan, then y/N)
+#                                               through Steam, the plan, then Enter to install)
 #   bash scripts/install.sh --game-dir <dir>    install into that game folder, no questions
 #   bash scripts/install.sh --what-if           list every change without making any
 #   bash scripts/install.sh --force             install even if the exe isn't the supported Steam build
@@ -49,7 +49,7 @@ done
 
 # No arguments in a terminal where someone can answer: the guided mode, which runs this script again with --game-dir.
 # Any argument, CI or redirected input or output: no questions.
-if use_guided "$ARGC"; then guided_main "$SCRIPT_DIR" "$ROOT"; exit 0; fi
+if use_guided "$ARGC"; then guided_main "$SCRIPT_DIR" "$ROOT" 1; exit 0; fi
 
 # Where the files come from: a release package, or a checkout's bin/ (never built here).
 VERSION=''
@@ -218,7 +218,8 @@ echo
 echo "MirageNet installed into $GAME_DIR"
 for c in "${CHANGES[@]}"; do echo "  - $c"; done
 if [[ -n $BACKUP ]]; then echo "The previous config is kept as $BACKUP; uninstall.sh puts it back. If another mod needs it, its settings must be merged by hand."; fi
-echo 'Start Birth by Sleep from Steam as usual. The Mirage Link window opens (Ctrl+F12 toggles it).'
+echo 'Start Birth by Sleep from Steam as usual. To play together, go to the Mirage Arena, use the terminal and choose'
+echo 'Mirage Link: one player hosts, the others join. (Ctrl+F12 shows the same as a window.)'
 echo "Logs:     $GAME_DIR/MirageNet/logs/MirageNet.log"
 echo "Settings: $GAME_DIR/MirageNet/MirageNet.ini (created on first start)"
 echo 'To remove MirageNet, run: bash scripts/uninstall.sh'

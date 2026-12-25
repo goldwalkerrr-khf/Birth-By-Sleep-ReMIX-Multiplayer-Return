@@ -438,10 +438,11 @@ show_game_check() {
 }
 
 # The guided mode (install.sh or uninstall.sh started with no arguments in a terminal): a menu, the game folder found
-# through Steam (a choice if there are several, a typed folder if there are none), the plan (--what-if), then a y/N
-# question before anything changes. $1 is the scripts folder, $2 the repository or package root.
+# through Steam (a choice if there are several, a typed folder if there are none), the plan (--what-if), then a yes/no
+# question before anything changes. $1 is the scripts folder, $2 the repository or package root. Enter alone takes $3 in
+# the menu (1 for install.sh, 2 for uninstall.sh) and means yes to installing, no to uninstalling.
 guided_main() {
-    local scripts=$1 repo=$2 choice='' try run verb
+    local scripts=$1 repo=$2 default=${3:-1} choice='' try run
     echo 'MirageNet (Birth by Sleep multiplayer)'
     echo "$EXPERIMENTAL_NOTE"
     echo
@@ -450,7 +451,8 @@ guided_main() {
     echo '  3  Check only (changes nothing)'
     echo '  Q  Quit'
     for ((try = 0; try < 5; try++)); do
-        ask 'Choose 1, 2, 3 or Q:' || return 0
+        ask "Press Enter for $default, or type 1, 2, 3 or Q:" || return 0
+        ANSWER=${ANSWER:-$default}
         case ${ANSWER^^} in
             1 | 2 | 3) choice=$ANSWER; break ;;
             Q) return 0 ;;
@@ -468,12 +470,14 @@ guided_main() {
         return 0
     fi
     run=install.sh
-    verb=Install
-    if [[ $choice == 2 ]]; then run=uninstall.sh; verb=Uninstall; fi
+    if [[ $choice == 2 ]]; then run=uninstall.sh; fi
     echo 'The plan:'
     if ! "$BASH" "$scripts/$run" --game-dir "$SELECTED" --what-if; then echo 'Nothing was changed.'; return 0; fi
     echo
-    if ! ask "$verb now? [y/N]" || [[ ${ANSWER,,} != y && ${ANSWER,,} != yes ]]; then echo 'Nothing was changed.'; return 0; fi
+    if [[ $choice == 2 ]]; then ask 'Uninstall now? [y/N]' || ANSWER=n
+    elif ask 'Install now? Press Enter for yes, n for no [Y/n]'; then ANSWER=${ANSWER:-y}
+    else ANSWER=n; fi
+    if [[ ${ANSWER,,} != y && ${ANSWER,,} != yes ]]; then echo 'Nothing was changed.'; return 0; fi
     echo
     "$BASH" "$scripts/$run" --game-dir "$SELECTED" || true
 }

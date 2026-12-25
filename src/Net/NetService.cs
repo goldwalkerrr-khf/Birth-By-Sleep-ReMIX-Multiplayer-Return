@@ -22,6 +22,8 @@ namespace MirageNet.Net
         public int MaxPlayers;
         public string Mode;
         public bool Compatible;
+        /// <summary>The same in every reply of one hosted session (0 from hosts that don't send it).</summary>
+        public uint HostTag;
         public string Reason = ""; // why it can't be joined ("" when it can)
 
         public override string ToString()
@@ -46,13 +48,18 @@ namespace MirageNet.Net
             return true;
         }
 
-        public static byte[] Reply(uint nonce, string sessionName, string hostName, int players, int maxPlayers, string mode, int port, string buildId)
+        /// <summary>
+        /// <paramref name="hostTag"/> is a random number per hosted session: a PC with several network adapters answers a scan
+        /// once from each of its addresses, and only the tag shows that they are one session.
+        /// </summary>
+        public static byte[] Reply(uint nonce, string sessionName, string hostName, int players, int maxPlayers, string mode, int port, string buildId, uint hostTag = 0)
         {
             var w = new WireWriter(128);
             w.U8((byte)'R').U32(nonce).U16(Session.ProtocolVersion).U32(GameBuild.Fingerprint)
              .Str(sessionName, 64).Str(hostName, 32).U8((byte)players)
              .U8((byte)maxPlayers).Str(mode, 32).U16((ushort)port)
-             .Str(buildId, 64); // added last: older scanners stop reading before it
+             .Str(buildId, 64)  // added later: older scanners stop reading before it
+             .U32(hostTag);     // and this one after that
             return w.ToArray();
         }
 
@@ -76,6 +83,7 @@ namespace MirageNet.Net
                 };
                 info.EndPoint = new IPEndPoint(from.Address, r.U16());
                 string buildId = r.Remaining > 0 ? r.Str() : ""; // older hosts don't send it
+                info.HostTag = r.Remaining >= 4 ? r.U32() : 0;
                 info.Reason = SessionCompat.WhyNotJoinable(proto, build, buildId);
                 info.Compatible = info.Reason.Length == 0;
                 return info;
@@ -146,6 +154,8 @@ namespace MirageNet.Net
         private static uint _scanNonce;
         private static readonly List<LanHostInfo> ScanResults = new List<LanHostInfo>();
         private static readonly HashSet<IPEndPoint> ScanSeen = new HashSet<IPEndPoint>();
+        private static readonly HashSet<string> ScanSessions = new HashSet<string>(); // host tag, port and names of what is listed
+        private static uint _hostTag;
         /// <summary>Sessions one LAN scan lists at most; further replies are dropped, so the list stays small.</summary>
         internal const int MaxScanResults = 64;
         private static long _nextSteamInitMs;
@@ -411,6 +421,7 @@ namespace MirageNet.Net
                 return;
             }
             _udpHost.UnconnectedReceived += OnHostUnconnected;
+            _hostTag = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0) | 1; // never 0
             StartSession(Session.CreateHost(_udpHost, Local, sessionName, MaxPlayers));
             string hint = " on UDP port " + LanPort + ". LAN players can find it with Scan; " +
                           "internet players need this port forwarded, or use Steam hosting instead.";
@@ -466,6 +477,7 @@ namespace MirageNet.Net
             _scanNonce = BitConverter.ToUInt32(UdpCrypto.RandomBytes(4), 0); // matches replies to this scan; not guessable
             ScanResults.Clear();
             ScanSeen.Clear();
+            ScanSessions.Clear();
             _scanner.UnconnectedReceived += OnScanReply;
             byte[] query = LanDiscovery.Query(_scanNonce);
             foreach (IPAddress target in BroadcastTargets())
@@ -764,12 +776,12 @@ namespace MirageNet.Net
             uint nonce;
             if (_session == null || _session.Role != SessionRole.Host || !LanDiscovery.TryReadQuery(data, offset, count, out nonce)) return;
             byte[] reply = LanDiscovery.Reply(nonce, _session.SessionName, Local.Name, _session.PlayerCount, _session.MaxPlayers,
-                "Lobby", _udpHost.LocalPort, Local.BuildId);
+                "Lobby", _udpHost.LocalPort, Local.BuildId, _hostTag);
             _udpHost.SendUnconnected(from, reply, 0, reply.Length);
         }
 
         /// <summary>
-        /// One reply to the running scan: listed once per endpoint (a set, so each reply costs one lookup), and only
+        /// One reply to the running scan: listed once per endpoint and once per session (sets, so each reply costs one or two lookups), and only
         /// while the list has room (MaxScanResults); names are filtered only for replies that are kept.
         /// </summary>
         private static void OnScanReply(IPEndPoint from, byte[] data, int offset, int count)
@@ -777,6 +789,8 @@ namespace MirageNet.Net
             if (ScanResults.Count >= MaxScanResults) return;
             LanHostInfo info = LanDiscovery.ReadReply(from, data, offset, count, _scanNonce);
             if (info == null || !ScanSeen.Add(info.EndPoint)) return;
+            // The same session through another address of its PC: the first answer is the one that got here fastest.
+            if (info.HostTag != 0 && !ScanSessions.Add(info.HostTag + "|" + info.EndPoint.Port + "|" + info.Name + "|" + info.HostName)) return;
             // Names other players typed go through the word filter; the build id and the join reason are left alone.
             info.Name = Shown(info.Name);
             info.HostName = Shown(info.HostName);

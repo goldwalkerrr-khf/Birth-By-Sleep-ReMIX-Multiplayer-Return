@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot   # the repository (or release package) root; this script lives in scripts\
 . (Join-Path $PSScriptRoot 'common.ps1')
 # No arguments in a console where someone can answer: the guided mode (see install.ps1). Otherwise no questions.
-if (Use-GuidedMode ($PSBoundParameters.Count + $args.Count)) { Invoke-Guided -ScriptsDir $PSScriptRoot -RepoRoot $root; return }
+if (Use-GuidedMode ($PSBoundParameters.Count + $args.Count)) { Invoke-Guided -ScriptsDir $PSScriptRoot -RepoRoot $root -Default '2'; return }
 $GameDir = Find-GameDir -Explicit $GameDir -RepoRoot $root
 $configName = "$($script:GameExeName).config"
 Assert-GameNotRunning 'uninstalling'

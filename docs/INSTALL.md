@@ -18,6 +18,20 @@ timestamp `0x669E3897` and image size `0x111BC000`. Other releases, such as the 
 supported. `install.cmd` reads the exe's header and refuses any other build; on another build MirageNet would only
 log "unsupported build" and stay passive. `INSTALL.txt` in the release ZIP shows how to check the exe by hand.
 
+## On another PC, or for another player
+
+Everyone who plays together needs exactly the same build. In your copy of this repository, double-click `share.cmd`: it
+builds MirageNet and writes `dist\MirageNet-v<version>-<build id>.zip` (about 3 MB: MirageNet, the encryption library and
+the installer; no game file, no settings, no logs). On the other PC:
+
+1. extract the ZIP (right-click, *Extract all*) and close the game;
+2. double-click `install.cmd` in it. If Windows says it protected your PC, choose *More info*, *Run anyway*: the file comes
+   from another PC and is not signed;
+3. press **Enter** twice: once for *Install*, once for *yes*.
+
+Nothing has to be built or installed there. If your own game has another build than the ZIP, `share.cmd` says so: run
+`install.cmd` in your copy too.
+
 ## Install with install.cmd (Steam)
 
 Close the game, then double-click `install.cmd`, either in a clone of this repository or in an extracted release
@@ -68,7 +82,9 @@ Double-clicking `install.cmd` or `uninstall.cmd` (no options, in a console windo
 It then finds the game: Steam's folder comes from the registry (`HKCU\Software\Valve\Steam`, `SteamPath`), and every
 library listed in `steamapps\libraryfolders.vdf` is searched for `steamapps\common\KINGDOM HEARTS -HD 1.5+2.5 ReMIX-`
 holding the Birth by Sleep exe. If the game is in several libraries you pick one; if it isn't found you paste the
-folder. It shows the plan (the same list as `-WhatIf`) and changes nothing until you answer `y`. *Check only* shows
+folder. It shows the plan (the same list as `-WhatIf`) and changes nothing until you answer. Enter takes *Install* in the
+menu of `install.cmd` (*Uninstall* in that of `uninstall.cmd`) and means yes to installing; uninstalling needs a typed `y`.
+*Check only* shows
 whether the exe is the supported build and whether MirageNet is installed, then the plan, and asks nothing.
 
 Any option at all (for example `-GameDir`, `-WhatIf`, `-Force`) turns the guided mode off, and so does a console that
@@ -130,7 +146,7 @@ built on Windows. ZIP files don't keep the executable bit, so start them with
 `bash`. In a terminal, in the extracted folder:
 
 ```
-bash scripts/install.sh            # the guided mode: menu, game found through Steam, plan, then y/N
+bash scripts/install.sh            # the guided mode: menu, game found through Steam, plan, then Enter to install
 bash scripts/uninstall.sh          # the same menu
 ```
 

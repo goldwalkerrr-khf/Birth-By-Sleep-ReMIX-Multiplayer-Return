@@ -208,10 +208,12 @@ function Test-InteractiveConsole {
 }
 
 # The guided mode (install.cmd or uninstall.cmd double-clicked): a menu, the game folder found through Steam (a choice
-# if there are several, a typed folder if there are none), the plan (the -WhatIf output), then a y/N question before
-# anything changes. $Ask reads one answer (Read-Host); $null, meaning no more input, quits.
+# if there are several, a typed folder if there are none), the plan (the -WhatIf output), then a yes/no question before
+# anything changes. $Ask reads one answer (Read-Host); $null, meaning no more input, quits. Enter alone takes $Default
+# in the menu (1 for install.cmd, 2 for uninstall.cmd) and means yes to installing, no to uninstalling: with the game
+# in one place, double-clicking install.cmd and pressing Enter twice is the whole installation.
 function Invoke-Guided {
-    param([string]$ScriptsDir, [string]$RepoRoot, [scriptblock]$Ask = { param([string]$Prompt) Read-Host $Prompt })
+    param([string]$ScriptsDir, [string]$RepoRoot, [string]$Default = '1', [scriptblock]$Ask = { param([string]$Prompt) Read-Host $Prompt })
     $install = Join-Path $ScriptsDir 'install.ps1'
     $uninstall = Join-Path $ScriptsDir 'uninstall.ps1'
     Write-Host 'MirageNet (Birth by Sleep multiplayer)'
@@ -223,9 +225,10 @@ function Invoke-Guided {
     $choice = $null
     for ($try = 0; -not $choice; $try++) {
         if ($try -ge 5) { return }
-        $a = & $Ask 'Choose 1, 2, 3 or Q'
+        $a = & $Ask ('Press Enter for ' + $Default + ', or type 1, 2, 3 or Q')
         if ($null -eq $a) { return }
         $a = $a.Trim().ToUpperInvariant()
+        if ($a -eq '') { $a = $Default }
         if ($a -eq 'Q') { return }
         if (@('1', '2', '3') -contains $a) { $choice = $a } else { Write-Host 'Please type 1, 2, 3 or Q.' }
     }
@@ -242,8 +245,9 @@ function Invoke-Guided {
         return
     }
     $run = $install
-    $verb = 'Install'
-    if ($choice -eq '2') { $run = $uninstall; $verb = 'Uninstall' }
+    $question = 'Install now? Press Enter for yes, N for no [Y/n]'
+    $yes = @('', 'Y', 'YES')
+    if ($choice -eq '2') { $run = $uninstall; $question = 'Uninstall now? [y/N]'; $yes = @('Y', 'YES') }
     Write-Host 'The plan:'
     try { & $run -GameDir $dir -WhatIf }
     catch {
@@ -252,8 +256,8 @@ function Invoke-Guided {
         return
     }
     Write-Host ''
-    $a = & $Ask ($verb + ' now? [y/N]')
-    if ($null -eq $a -or @('Y', 'YES') -notcontains $a.Trim().ToUpperInvariant()) { Write-Host 'Nothing was changed.'; return }
+    $a = & $Ask $question
+    if ($null -eq $a -or $yes -notcontains $a.Trim().ToUpperInvariant()) { Write-Host 'Nothing was changed.'; return }
     Write-Host ''
     try { & $run -GameDir $dir } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
 }

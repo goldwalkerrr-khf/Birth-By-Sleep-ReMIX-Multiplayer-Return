@@ -10,9 +10,9 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 > **Status: early development (v0.1.0). Multiplayer is experimental.**
 > The online Mirage Arena lobby now starts on PC, the game spawns remote players through its own code, and the PSP's
 > restored per-frame player sync moves them: two copies of the game see each other in the lobby. Two copies on
-> one PC have played whole arena matches together, with shared enemies and matching results. Health, attacks, group
-> commands and reviving between players are new and not yet tested in the game, and nothing has been tested
-> between two PCs ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come after. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> one PC have played whole arena matches together, also with different characters: shared enemies, health, group
+> commands, Command Styles and matching results. Rejoining a match and reviving each other are built but not yet tested in
+> the game, and nothing has been tested between two PCs ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)). Versus and the rest come after. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Legal
 
@@ -34,9 +34,9 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Per-frame hook on the game thread; live game-state reader | Done, verified in-game |
 | Networking: reliable/unreliable UDP (LAN, direct IP), LAN discovery, Steam lobbies + relay P2P | Done, unit-tested (Steam needs a two-account test) |
 | Sessions: up to 6 players, roster, chat, heartbeats, version/build checks | Done, tested |
-| Mirage Link companion window; sandboxed second game copy for testing on one PC | Done |
+| Mirage Link in the game (and as a window); sandboxed second game copy for testing on one PC | Done |
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
-| Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC); health, attacks, group commands and reviving between players are built, not yet tested in the game |
+| Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC), with shared health, group commands and Command Styles; rejoining after a dropped connection and reviving are built, not yet tested in the game |
 | Versus, Command Board, Rumble Racing matches | Not started |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
@@ -62,27 +62,33 @@ Two ways, both described in [docs/INSTALL.md](docs/INSTALL.md):
   else, and adds `MirageNet.dll`, `BouncyCastle.Cryptography.dll` and
   `KINGDOM HEARTS Birth by Sleep FINAL MIX.exe.config` next to the game exe.
 
+**For another PC or another player:** double-click `share.cmd` in your copy of this repository. It makes a ZIP of exactly
+your build (everyone needs the same one). On the other PC: extract it, close the game, double-click `install.cmd` and
+press Enter twice. Nothing else has to be installed there.
+
 `uninstall.cmd` removes MirageNet's files and restores a backed-up config. Double-clicked, both show a short menu
-(install, uninstall, check only), find the game, show the plan and ask before changing anything; with any option,
-such as `-WhatIf` for a dry run, they ask nothing. No game file is modified, so Steam's "Verify integrity" won't
+(install, uninstall, check only), find the game, show the plan and ask before changing anything (Enter installs, a typed
+`y` uninstalls); with any option, such as `-WhatIf` for a dry run, they ask nothing. No game file is modified, so Steam's "Verify integrity" won't
 flag anything. On Linux and the Steam Deck (experimental): `bash scripts/install.sh` and `bash scripts/uninstall.sh`.
 
 ## Using it
 
-* **Ctrl+F12** shows or hides the *Mirage Link* window. It never steals focus from the game.
-* **Online (Steam):** *Host (friends only)*, then *Invite friends*. *Host (public)* lists the lobby for everyone
-  running MirageNet. No port forwarding needed.
-* **LAN:** *Host on LAN* on one PC, *Scan* then *Join* on the others. Allow the game through Windows Firewall on
-  private networks when asked.
-* **Direct IP:** the host clicks *Host on LAN*; others enter `IP:port` (default UDP **47821**). Over the internet the
-  host must forward that UDP port.
+* **Everything is in the game:** use the Mirage Arena's terminal and choose **Mirage Link**, or press **F9** (or hold
+  Select) anywhere. There you host or join, chat, choose your character and see the other players. **Ctrl+F12** shows the
+  same as a window beside the game, if you prefer that; you don't need it.
+* **Online (Steam):** host *On Steam, friends only*, then *Invite Steam friends*. *On Steam, public* lists the lobby for
+  everyone running MirageNet. No port forwarding needed.
+* **LAN:** host *On the LAN or internet* on one PC; the others choose *Join a session*, *LAN sessions*. Allow the game
+  through Windows Firewall on private networks when asked.
+* **Direct IP:** the same host; the others choose *Enter an address* (default port UDP **47821**). Over the internet the host
+  must forward that UDP port.
 * Settings: `<game>\MirageNet\MirageNet.ini` (every key is described in [docs/SETTINGS.md](docs/SETTINGS.md); the
   Mirage Link window saves your name and character there). Logs: `<game>\MirageNet\logs\`.
 * **Safe mode:** hold **Shift** while the game starts and MirageNet stays off for that run (no hooks, networking or
   window). `Enabled=false` under `[General]` in `MirageNet.ini` turns it off until you change it back.
 * **Mirage Arena together:** once connected, walk into the Mirage Arena lobby: it goes online by itself and you see
   the other players there. One player creates a match at the lobby terminal; the others walk into the lit centre
-  circle to join (the game asks). Experimental; see [docs/TESTING.md](docs/TESTING.md), which also covers testing
+  circle to join (the game asks). If you drop out, the same circle lets you rejoin while the match runs. Experimental; see [docs/TESTING.md](docs/TESTING.md), which also covers testing
   with two game copies on one PC (`launch-instance2.cmd`).
 
 ## Help
@@ -120,7 +126,7 @@ src/Game/               addresses for the supported build, frame hook, game stat
 src/Net/                wire format, UDP transport, Steam API + transport + lobbies, session, network service
 src/UI/LinkWindow.cs    the Mirage Link window
 tests/                  standalone test-suite
-scripts/                build, install, uninstall and test-copy scripts (the .cmd files at the root run them),
+scripts/                build, install, uninstall, share and test-copy scripts (the .cmd files at the root run them),
                         and the experimental Linux install.sh and uninstall.sh
 loader/                 the .exe.config that makes the game load MirageNet.dll
 tools/release/          release ZIP packaging, its INSTALL.txt, and the version check against CHANGELOG.md

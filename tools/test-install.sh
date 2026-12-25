@@ -763,6 +763,9 @@ case_cross_platform() {
     [[ $? == 0 && $OUT == *'Restored:'* && $(snapshot "$G") == "$before" ]]; check 'uninstall.ps1 undoes install.sh' $? "$OUT"
 }
 
+# How many yes/no questions a guided run asked.
+asked() { echo $(($(count_of "$1" '[Y/n]') + $(count_of "$1" '[y/N]'))); }
+
 # Runs the guided mode with answers on its input (one per line; none = input closed), searching the given Steam root.
 guided() {
     local steam=$1
@@ -785,30 +788,34 @@ case_guided() {
     [[ $OUT == *experimental* ]]; check 'says it is experimental' $? "$OUT"
     [[ $OUT == *"$ga"* && $OUT == *"$gb"* ]]; check 'both games listed' $? "$OUT"
     [[ $OUT == *'What if: add MirageNet.dll'* ]]; check 'the plan is shown' $? "$OUT"
-    [[ $(count_of "$OUT" '[y/N]') == 1 ]]; check 'asked y/N once' $? "$OUT"
+    [[ $(count_of "$OUT" '[Y/n]') == 1 ]]; check 'asked yes or no once' $? "$OUT"
     [[ $(snapshot "$gb") == "$before" ]]; check '"n" changes nothing' $?
-    guided "$root" 1 2 ''
-    [[ $(snapshot "$gb") == "$before" ]]; check 'Enter (the default) changes nothing' $? "$OUT"
-    guided "$root" 1 2 y
-    [[ -f $gb/MirageNet.dll && ! -e $ga/MirageNet.dll ]]; check '"y" installs into the chosen game' $? "$OUT"
+    guided "$root" 1 2
+    [[ $(snapshot "$gb") == "$before" ]]; check 'input closed at the question changes nothing' $? "$OUT"
+    guided "$root" 1 2 x
+    [[ $(snapshot "$gb") == "$before" ]]; check 'any other answer changes nothing' $? "$OUT"
+    guided "$root" '' 2 ''
+    [[ -f $gb/MirageNet.dll && ! -e $ga/MirageNet.dll ]]; check 'Enter in the menu and Enter at the question install into the chosen game' $? "$OUT"
     [[ $OUT == *'MirageNet installed into'* ]]; check 'the summary is shown' $? "$OUT"
     installed=$(snapshot "$gb")
     guided "$root" 3 2
     [[ $OUT == *'supported build'* ]]; check 'check only names the exe build' $? "$OUT"
     [[ $OUT == *'MirageNet is installed'* ]]; check 'check only reports the install' $? "$OUT"
-    [[ $(count_of "$OUT" '[y/N]') == 0 ]]; check 'check only asks no y/N' $? "$OUT"
+    [[ $(asked "$OUT") == 0 ]]; check 'check only asks no yes or no' $? "$OUT"
     [[ $(snapshot "$gb") == "$installed" ]]; check 'check only changes nothing' $?
+    guided "$root" 2 2 ''
+    [[ $(snapshot "$gb") == "$installed" ]]; check 'Enter does not uninstall' $? "$OUT"
     guided "$root" 2 2 y
     [[ $OUT == *'What if: remove MirageNet.dll'* ]]; check 'uninstall shows its plan' $? "$OUT"
     only_exe "$gb"; check 'uninstall removes it' $? "$OUT"
     guided "$root" q
-    ((RC == 0)) && [[ $(count_of "$OUT" 'Choose') == 1 && $OUT != *'Game folder'* && $OUT != *'more than one'* ]]; check 'Q quits after one question' $? "$OUT"
+    ((RC == 0)) && [[ $(count_of "$OUT" 'or type 1, 2, 3 or Q') == 1 && $OUT != *'Game folder'* && $OUT != *'more than one'* ]]; check 'Q quits after one question' $? "$OUT"
     guided "$root"
-    ((RC == 0)) && [[ $(count_of "$OUT" 'Choose') == 1 ]]; check 'no input (closed terminal) quits' $? "$OUT"
+    ((RC == 0)) && [[ $(count_of "$OUT" 'or type 1, 2, 3 or Q') == 1 ]]; check 'no input (closed terminal) quits' $? "$OUT"
     guided "$root" 7 q
-    [[ $(count_of "$OUT" 'Choose') == 2 ]]; check 'an unknown choice asks again' $? "$OUT"
+    [[ $(count_of "$OUT" 'or type 1, 2, 3 or Q') == 2 ]]; check 'an unknown choice asks again' $? "$OUT"
     guided "$root" 1 9 q
-    [[ $(count_of "$OUT" 'Which one') == 2 && $(count_of "$OUT" '[y/N]') == 0 ]]; check 'an unknown game number asks again, then quits' $? "$OUT"
+    [[ $(count_of "$OUT" 'Which one') == 2 && $(asked "$OUT") == 0 ]]; check 'an unknown game number asks again, then quits' $? "$OUT"
 }
 
 case_guided_typed_folder() {
@@ -820,7 +827,7 @@ case_guided_typed_folder() {
     [[ $OUT == *'does not hold'* ]]; check 'refuses a folder without the exe' $? "$OUT"
     [[ -f $G/MirageNet.dll ]]; check 'installs into the folder given (quotes removed)' $? "$OUT"
     guided "$root" 1 ''
-    ((RC == 0)) && [[ $(count_of "$OUT" '[y/N]') == 0 ]]; check 'Enter quits' $? "$OUT"
+    ((RC == 0)) && [[ $(asked "$OUT") == 0 ]]; check 'Enter quits' $? "$OUT"
 }
 
 case_guided_wrong_build() {
@@ -832,7 +839,7 @@ case_guided_wrong_build() {
     guided "$root" 1 y
     [[ $OUT != *'Which one'* ]]; check 'one game: no choice asked' $? "$OUT"
     [[ $OUT == *'not the build MirageNet supports'* ]]; check 'says why' $? "$OUT"
-    [[ $(count_of "$OUT" '[y/N]') == 0 ]]; check 'no y/N asked' $? "$OUT"
+    [[ $(asked "$OUT") == 0 ]]; check 'no yes or no asked' $? "$OUT"
     [[ $(snapshot "$g") == "$before" ]]; check 'nothing changed' $?
 }
 
@@ -847,9 +854,9 @@ case_no_prompt() {
     if script --version 2> /dev/null | grep -q util-linux; then
         out=$(printf 'q\n' | env -u CI -u GITHUB_ACTIONS -u TF_BUILD MIRAGENET_STEAM_ROOT="$WORK/no-steam" timeout 60 \
             script -qec "\"$BASH\" \"$INSTALL\"" /dev/null 2>&1)
-        [[ $out == *'Choose 1, 2, 3 or Q'* ]]; check 'a terminal gets the menu' $? "$out"
+        [[ $out == *'or type 1, 2, 3 or Q'* ]]; check 'a terminal gets the menu' $? "$out"
         out=$(printf 'q\n' | env CI=true MIRAGENET_GAME_DIR="$G" timeout 60 script -qec "\"$BASH\" \"$INSTALL\" --what-if" /dev/null 2>&1)
-        [[ $out != *'Choose'* && $out == *'What if:'* ]]; check 'a terminal with an argument gets no menu' $? "$out"
+        [[ $out != *'or type 1'* && $out == *'What if:'* ]]; check 'a terminal with an argument gets no menu' $? "$out"
     else
         echo '    (terminal check skipped: util-linux script not found)'
     fi
@@ -878,9 +885,9 @@ run_case 'settings and logs are kept unless --purge' case_purge
 run_case '--purge removes a link in MirageNet/ (or MirageNet/ itself as a link), never what it points to' case_purge_links
 run_case 'install and uninstall refuse while the game runs' case_game_running
 run_case 'install records are shared with the PowerShell scripts' case_cross_platform
-run_case 'guided mode: menu, game choice, plan, then y/N' case_guided
+run_case 'guided mode: menu, game choice, plan, then yes or no' case_guided
 run_case 'guided mode: no game found asks for the folder' case_guided_typed_folder
-run_case 'guided mode: an unsupported build stops before the y/N question' case_guided_wrong_build
+run_case 'guided mode: an unsupported build stops before the question' case_guided_wrong_build
 run_case 'no arguments without a terminal: no menu and no prompt' case_no_prompt
 
 if ((KEEP)); then echo "Work folder kept: $WORK"; else rm -rf -- "$WORK"; fi

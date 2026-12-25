@@ -55,7 +55,8 @@ KeepStyleResources=true ; in matches, a player's Command Style change leaves the
 StyleWaitMs=1500     ; how long a Command Style change waits for the other players to confirm it (250-10000)
 
 [UI]
-ShowWindow=true      ; show the Mirage Link window at startup (Ctrl+F12 toggles it at any time)
+ShowWindow=false     ; open the Mirage Link window with the game; not needed, the same is in the game itself
+                     ; (Ctrl+F12 shows or hides the window at any time)
 InGameLink=true      ; Mirage Link inside the game, in the game's own window: the arena terminal or F9 opens it
 
 [Research]
@@ -74,6 +75,7 @@ this page short.
 | settings_version | Setting | Old default | New default |
 |---|---|---|---|
 | 2 | `[Research] Enabled` | `true` | `false` (memory dumps are for development runs only) |
+| 4 | `[UI] ShowWindow` | `true` | `false` (Mirage Link is in the game) |
 
 A file from before the change that still has the old default moves to the new one; a value you set yourself after the
 change is kept. `[Arena] SeparateStyleResources` is gone (`KeepStyleResources` replaced it); a line with it is ignored.

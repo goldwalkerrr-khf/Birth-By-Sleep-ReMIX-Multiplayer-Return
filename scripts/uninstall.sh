@@ -40,7 +40,7 @@ while (($#)); do
 done
 
 # No arguments in a terminal where someone can answer: the guided mode (see install.sh). Otherwise no questions.
-if use_guided "$ARGC"; then guided_main "$SCRIPT_DIR" "$ROOT"; exit 0; fi
+if use_guided "$ARGC"; then guided_main "$SCRIPT_DIR" "$ROOT" 2; exit 0; fi
 
 find_game_dir "$GAME_DIR_ARG" "$ROOT"
 if game_running; then die 'Birth by Sleep is running. Close the game before uninstalling.'; fi
