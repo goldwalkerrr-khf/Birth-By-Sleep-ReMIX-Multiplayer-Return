@@ -212,6 +212,7 @@ Case 'the release ZIP carries BouncyCastle, its licence notice, and both in SHA2
     Check 'BouncyCastle DLL in the ZIP' ($names -contains $bcName) ($names -join ', ')
     Check 'THIRD-PARTY-NOTICES.txt in the ZIP' ($names -contains 'THIRD-PARTY-NOTICES.txt') ($names -join ', ')
     $sums = Zip-Text $zip 'SHA256SUMS.txt'
+    Check 'SHA256SUMS.txt has LF line endings, for sha256sum -c' (-not $sums.Contains("`r")) ''
     Check 'SHA256SUMS.txt lists the DLL' ($sums -match ('(?m)^[0-9a-f]{64}  ' + [regex]::Escape($bcName) + '\r?$')) $sums
     Check 'SHA256SUMS.txt lists the notice' ($sums -match '(?m)^[0-9a-f]{64}  THIRD-PARTY-NOTICES\.txt\r?$') $sums
     $notice = Zip-Text $zip 'THIRD-PARTY-NOTICES.txt'

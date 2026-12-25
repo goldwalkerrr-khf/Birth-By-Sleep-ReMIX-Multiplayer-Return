@@ -82,7 +82,8 @@ $stamp = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
 $sums = New-Object System.Text.StringBuilder
 $names = [string[]]@($contents.Keys)
 [Array]::Sort($names, [StringComparer]::Ordinal)
-foreach ($k in $names) { [void]$sums.Append((Hex $contents[$k])).Append('  ').Append($k).Append("`r`n") }
+# LF, or "sha256sum -c" on Linux looks for names that end in a carriage return.
+foreach ($k in $names) { [void]$sums.Append((Hex $contents[$k])).Append('  ').Append($k).Append("`n") }
 $contents['SHA256SUMS.txt'] = [System.Text.Encoding]::ASCII.GetBytes($sums.ToString())
 $names = [string[]]@($contents.Keys)
 [Array]::Sort($names, [StringComparer]::Ordinal)

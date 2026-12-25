@@ -106,6 +106,7 @@ must update.
 - **A short hitch could freeze the game for half a minute** and cost the player their place in the match (a fault of the
   previous change to how other players move). In a long frame the other player's body was thrown beyond its target, five
   times further with every frame, until the game spent seconds testing the way it had "moved" for collisions.
+- The release ZIP's `SHA256SUMS.txt` works with `sha256sum -c` on Linux (it had Windows line endings).
 - A second copy of the game behind other windows no longer runs slower: Windows 11 cut the timer the game paces its
   frames with.
 - Arena matches: enemies keep the same number in every game even if one game missed or repeated a wave, so they no longer
