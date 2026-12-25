@@ -158,13 +158,18 @@ internal static class MatchChecksTests
         try
         {
             byte[] start = MatchWire.StartMessage(Settings, new byte[] { 0, 2, 4 }, new byte[] { 0, 1, 2 });
-            Check(start.Length == 17 && start.Length == MatchWire.MaxMessageBytes,
-                "the longest match message (a 3-player Start) is " + start.Length + " bytes, the cap " + MatchWire.MaxMessageBytes);
+            var deck = new byte[MatchWire.DeckBytes];
+            byte[] go = MatchWire.ReturnGoMessage(Settings, new byte[] { 0, 2, 4 }, new byte[] { 0, 1, 2 }, new[]
+            {
+                new MatchWire.PlayerData { Number = 0, Class = 4, Deck = deck }, new MatchWire.PlayerData { Number = 1, Class = 5, Deck = deck },
+            });
+            Check(start.Length == 17 && go.Length == 359 && go.Length == MatchWire.MaxMessageBytes,
+                "the longest match message (the way back into a 3-player match) is " + go.Length + " bytes, the cap " + MatchWire.MaxMessageBytes);
             MatchNet.OnEvent(1, start);
             Check(Queued() == 1, "a full Start is queued");
 
-            // Every kind of message with bytes added after it, up to past the length of a full Start, is unreadable
-            // and not queued. So nothing longer than a full Start is ever read, with or without the length cap.
+            // Every kind of message with bytes added after it, up to past the length of the longest one, is unreadable
+            // and not queued. So nothing longer than that is ever read, with or without the length cap.
             byte[][] readable =
             {
                 MatchWire.RecruitMessage(Settings), MatchWire.AcceptMessage(Settings),
@@ -173,6 +178,8 @@ internal static class MatchChecksTests
                 MatchWire.DenyMessage(MatchWire.DenyFull), MatchWire.ReadyMessage(true), MatchWire.ReadyMessage(false),
                 MatchWire.StartMessage(Settings, new byte[] { 0 }, new byte[] { 0 }),
                 MatchWire.StartMessage(Settings, new byte[] { 0, 2 }, new byte[] { 0, 1 }), start,
+                MatchWire.RunningMessage(Settings, 1, new byte[] { 0, 2 }, new byte[] { 0, 1 }, new byte[] { 4, 5 }, new[] { true, false }),
+                MatchWire.ReturnMessage(4, deck), MatchWire.SeatMessage(1, 2), go,
             };
             MatchWire.Message m;
             foreach (byte[] msg in readable)

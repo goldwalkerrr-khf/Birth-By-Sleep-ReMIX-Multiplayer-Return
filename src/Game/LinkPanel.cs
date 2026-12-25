@@ -5,13 +5,13 @@ using System.Text;
 namespace MirageNet.Game
 {
     /// <summary>The pages of the in-game Mirage Link.</summary>
-    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin }
+    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin, ConfirmLeaveMatch }
 
     /// <summary>What a choice in the in-game Mirage Link asks the game side to do.</summary>
     public enum LinkCommand
     {
         None, Close, HostSteamFriends, HostSteamPublic, HostLan, RefreshSteam, ScanLan, JoinSteam, JoinAddress, Invite,
-        Leave, JoinMatch, SetCharacter, SetReady, Say, SetName, ToggleOnline, ToggleGhost, ToggleSync
+        Leave, JoinMatch, LeaveMatch, SetCharacter, SetReady, Say, SetName, ToggleOnline, ToggleGhost, ToggleSync
     }
 
     public struct LinkAction
@@ -37,8 +37,10 @@ namespace MirageNet.Game
         public LinkSession[] SteamLobbies = new LinkSession[0];
         public LinkSession[] LanSessions = new LinkSession[0];
         public int OfferSlot = -1;          // a player recruiting for an arena match (session slot), -1 none
+        public bool OfferRejoin;            // ... whose match already runs, and this player has a seat in it to go back to
         public string OfferName = "";
         public bool CanJoinMatch;
+        public bool InMatch, HostsMatch;    // a match runs that this player can leave; it is their own
         public string MatchStatus = "";
         public bool LobbyAvailable, Online, Ghost, Sync;
         public string[] Recent = new string[0];
@@ -67,7 +69,7 @@ namespace MirageNet.Game
     /// the Mirage Link window offers: name, character and ready; hosting on Steam (friends or public) or on the LAN or
     /// internet; joining a Steam lobby, a LAN session or an address; inviting Steam friends; the players with their
     /// ping and where they are; chat (quick lines with the pad, any text with the keyboard); joining another player's
-    /// arena match; leaving; and the testing switches. The game side shows <see cref="Render"/> in one of the game's
+    /// arena match, or leaving a running one; leaving; and the testing switches. The game side shows <see cref="Render"/> in one of the game's
     /// own windows and feeds it the game's buttons.
     /// </summary>
     public sealed class LinkPanel
@@ -149,13 +151,16 @@ namespace MirageNet.Game
             switch (_page)
             {
                 case LinkPage.Main:
+                    if (s.InMatch) items.Add(Go("Leave the match", LinkPage.ConfirmLeaveMatch));
+                    if (s.OfferSlot >= 0 && s.OfferRejoin)
+                        items.Add(Do("Rejoin " + s.OfferName + "'s match" + (s.CanJoinMatch ? "" : " (in the online lobby)"), LinkCommand.JoinMatch, s.OfferSlot));
                     items.Add(Go("Players (" + s.Players.Length + ")", LinkPage.Players));
                     if (!s.InSession)
                     {
                         items.Add(Go("Host a session", LinkPage.Host));
                         items.Add(Go("Join a session", LinkPage.Join));
                     }
-                    if (s.OfferSlot >= 0)
+                    if (s.OfferSlot >= 0 && !s.OfferRejoin)
                         items.Add(Do("Join " + s.OfferName + "'s arena match" + (s.CanJoinMatch ? "" : " (in the online lobby)"),
                                      LinkCommand.JoinMatch, s.OfferSlot));
                     items.Add(Do("Character: " + CharacterName(s.Character), LinkCommand.SetCharacter, NextCharacter(s.Character, 1)));
@@ -217,6 +222,10 @@ namespace MirageNet.Game
                 case LinkPage.ConfirmLeave:
                     items.Add(Back("No, stay"));
                     items.Add(Do("Yes, leave the session", LinkCommand.Leave, 0));
+                    break;
+                case LinkPage.ConfirmLeaveMatch:
+                    items.Add(Back("No, stay"));
+                    if (s.InMatch) items.Add(Do("Yes, leave the match", LinkCommand.LeaveMatch, 0));
                     break;
                 case LinkPage.ConfirmJoin:
                     items.Add(Back("No, go back"));
@@ -323,8 +332,9 @@ namespace MirageNet.Game
                 case LinkCommand.Say:
                     return new LinkAction { Command = LinkCommand.Say, Text = it.Text };
                 case LinkCommand.Leave:
+                case LinkCommand.LeaveMatch:
                     Home();
-                    return LinkAction.Of(LinkCommand.Leave);
+                    return LinkAction.Of(it.Command);
                 default:
                     return new LinkAction { Command = it.Command, Value = it.Value };
             }
@@ -411,6 +421,9 @@ namespace MirageNet.Game
                     break;
                 case LinkPage.Testing: head.Add("Testing options (as in the Mirage Link window):"); break;
                 case LinkPage.ConfirmLeave: head.Add("Leave the session? Everyone else stays in it."); break;
+                case LinkPage.ConfirmLeaveMatch:
+                    head.Add(!s.InMatch ? "The match is over." : s.HostsMatch ? "Leave the match? It ends for everyone." : "Leave the match? You can rejoin it later.");
+                    break;
                 case LinkPage.ConfirmJoin:
                     head.Add("This session can't be joined from here:");
                     head.Add((_joining == null ? "" : _joining.Reason) + ".");

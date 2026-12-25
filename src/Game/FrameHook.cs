@@ -58,6 +58,7 @@ namespace MirageNet.Game
                 GameThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
                 Log.Info("First frame tick on managed thread " + GameThreadId + " (native " + Native.GetCurrentThreadId() + ")");
             }
+            FrameWatch.Frame();
             long now = Clock.ElapsedMilliseconds;
             if (now - _lastRateMs >= 2000)
             {

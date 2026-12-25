@@ -13,6 +13,7 @@ using MirageNet.Net;
 ///   MirageNet.Tests.exe            run every test
 ///   MirageNet.Tests.exe Session    run only tests whose name contains "Session" (case ignored)
 ///   MirageNet.Tests.exe --list     print the test names (with a filter: the matching ones)
+///   MirageNet.Tests.exe --part 2/6 every sixth test, starting with the second: six of these at once run them all
 /// </summary>
 internal static class NetTests
 {
@@ -28,6 +29,21 @@ internal static class NetTests
 
     private static int Main(string[] args)
     {
+        Add("Long frames: another player ends at their place in any frame, never beyond it", LongFrameTests.NeverBeyondTheTarget);
+        Add("Long frames: a body's walk takes at most 100 steps", LongFrameTests.ShortWalks);
+        Add("Long frames: the watcher finds where a thread is", LongFrameTests.Watcher);
+        Add("Long frames: a hanging player's place is kept for a while", LongFrameTests.Hold);
+        Add("Enemies: the same number in every game, by round and place in the layout", LongFrameTests.EnemiesByPlace);
+        Add("Enemies: one that only this game has dies, no other does", LongFrameTests.OrphansDie);
+        Add("Back into a match: the simulated arena plays normal matches", ReturnTests.NormalMatch);
+        Add("Back into a match: a hang of 24 s does not cost the place", ReturnTests.HangIsHeld);
+        Add("Back into a match: a longer hang catches up without the lobby", ReturnTests.LongHangCatchesUp);
+        Add("Back into a match: rounds the others finished meanwhile are left out", ReturnTests.RoundsAheadAreSkipped);
+        Add("Back into a match: from the lobby, in every round", ReturnTests.BackFromTheLobby);
+        Add("Back into a match: three players", ReturnTests.ThreePlayers);
+        Add("Back into a match: too late is said in words", ReturnTests.TooLate);
+        Add("Back into a match: messages, and what is refused", ReturnTests.Messages);
+        Add("Back into a match: who may take which seat", ReturnTests.Answers);
         Add("Wire format round trip", WireRoundTrip);
         Add("UDP reliable ordered delivery with 20% packet loss (incl. fragmented 200 KB messages)", () => WithLossSeed(UdpReliability));
         Add("UDP: a segment lost 5 times while the retransmit timeout is at its maximum still arrives", UdpRetransmitAtMaxRto);
@@ -151,7 +167,7 @@ internal static class NetTests
         Add("Lobby: another character waits for its model", MatchTests.OtherCharactersWaitForTheirModel);
         Add("Arena match settings are checked against the values a recruiter can send", MatchChecksTests.SettingsAreThoseARecruiterSends);
         Add("Arena match buffers: enemy counts and the host block's phase are in range", MatchChecksTests.MatchBuffersHaveValidEnemyCountsAndHostBlock);
-        Add("Arena match messages: nothing longer than a full Start is readable or queued, and each player's share of the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
+        Add("Arena match messages: nothing longer than the longest kind is readable or queued, and each player's share of the queue is capped", MatchChecksTests.MatchMessageQueueIsBounded);
         Add("Arena match messages: only readable ones are queued, and each player keeps room in the queue", MatchChecksTests.MatchMessageQueueKeepsRoomForEachPlayer);
         Add("Arena match: a joiner gives up when the recruiter goes quiet for over " + MirageNet.Game.MatchRules.RecruiterQuietMs / 1000 + " s", MatchChecksTests.JoinerGivesUpWhenTheRecruiterGoesQuiet);
         Add("Arena match banners: one of each kind per player every few seconds, counted once shown; a new recruitment waits 2 s after one ended", MatchChecksTests.BannersAndRecruitsArePaced);
@@ -209,20 +225,27 @@ internal static class NetTests
 
         bool list = false;
         string filter = null;
-        foreach (string arg in args)
+        int part = 1, parts = 1;
+        for (int i = 0; i < args.Length; i++)
         {
-            if (arg == "--list") list = true;
-            else if (arg.StartsWith("--") || filter != null)
+            if (args[i] == "--list") list = true;
+            else if (args[i] == "--part" && i + 1 < args.Length && ParsePart(args[i + 1], out part, out parts)) i++;
+            else if (args[i].StartsWith("--") || filter != null)
             {
-                Console.WriteLine("usage: MirageNet.Tests.exe [--list] [name filter]");
+                Console.WriteLine("usage: MirageNet.Tests.exe [--list] [--part 1/6] [name filter]");
                 return 1;
             }
-            else filter = arg;
+            else filter = args[i];
         }
         var selected = new List<KeyValuePair<string, Action>>();
         foreach (KeyValuePair<string, Action> t in Tests)
         {
             if (filter == null || t.Key.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0) selected.Add(t);
+        }
+        if (parts > 1)
+        {
+            int n = 0, mine = part;
+            selected = selected.FindAll(t => n++ % parts == mine - 1);
         }
         if (list)
         {
@@ -235,6 +258,7 @@ internal static class NetTests
             return 1;
         }
 
+        HangWatch.Start(System.Threading.Thread.CurrentThread);
         foreach (KeyValuePair<string, Action> t in selected) Run(t.Key, t.Value);
         Console.WriteLine();
         Timings.Sort((a, b) => b.Value.CompareTo(a.Value));
@@ -248,10 +272,19 @@ internal static class NetTests
         return _failures == 0 ? 0 : 1;
     }
 
+    /// <summary>"2/6": the second of six parts.</summary>
+    private static bool ParsePart(string text, out int part, out int parts)
+    {
+        string[] two = text.Split('/');
+        part = parts = 1;
+        return two.Length == 2 && int.TryParse(two[0], out part) && int.TryParse(two[1], out parts) && parts >= 1 && part >= 1 && part <= parts;
+    }
+
     private static void Run(string name, Action test)
     {
         var sw = Stopwatch.StartNew();
         Console.Write("- " + name + " ... ");
+        HangWatch.Begin();
         try
         {
             test();
@@ -266,6 +299,7 @@ internal static class NetTests
         }
         finally
         {
+            HangWatch.End();
             Timings.Add(new KeyValuePair<string, long>(name, sw.ElapsedMilliseconds));
             UdpTransport.TestDropRate = 0;
             UdpTransport.TestDropSeed = null;
@@ -329,8 +363,17 @@ internal static class NetTests
         }
     }
 
-    private static int _nextPort = 47930;
+
+    /// <summary>Parts of the suite that run at the same time (--part) use ports 2500 apart, below the usual ranges.</summary>
+    internal static readonly int PortShift = Part(Environment.GetCommandLineArgs()) * -2500;
+    private static int _nextPort = 47930 + PortShift; // (after PortShift: fields are set in this order)
     private static int FreshPort() { return _nextPort++; }
+
+    private static int Part(string[] args)
+    {
+        int at = Array.IndexOf(args, "--part"), part, parts;
+        return at >= 0 && at + 1 < args.Length && ParsePart(args[at + 1], out part, out parts) ? part - 1 : 0;
+    }
 
     // ------------------------------------------------------------------ tests
 

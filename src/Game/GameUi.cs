@@ -275,6 +275,9 @@ namespace MirageNet.Game
             return p;
         }
 
+        /// <summary>A text for a game routine that reads it later (valid until <see cref="Buffers"/> more were shown).</summary>
+        internal static IntPtr KeepText(string text) { return Put(text); }
+
         /// <summary>
         /// Text the game's renderer can draw: printable ASCII and line breaks, anything else replaced (other players'
         /// names can contain any character), at most <see cref="MaxText"/> bytes. '%' becomes '?' as well, since

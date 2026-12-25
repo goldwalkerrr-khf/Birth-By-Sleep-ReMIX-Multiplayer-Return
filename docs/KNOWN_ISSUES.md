@@ -13,16 +13,19 @@ the messages MirageNet shows.
 ## Multiplayer gameplay isn't there yet
 
 * **Matches run, but only between two copies on one PC so far.** Two players have played whole matches together,
-  with shared enemies, visible characters and matching results (eighth test, 2026-12-24). In that test the ally health
-  ring stayed full, and a Trinity Limit could be neither seen in full nor joined by the other player. Health, attack
-  data, spells, group commands and reviving are sent since then, **not yet tested in the game**. Different characters
-  (Ventus, Aqua, Terra) are meant to work together; that is untested too. Prizes drop separately for each player
+  Ventus with Ventus and Ventus with Aqua: shared enemies, both HP rings right, a Trinity Limit joined on both sides, Command
+  Styles and matching results (ninth test, 2026-12-24). Not yet tested in the game: reviving each other, Terra, three
+  players, and everything about rejoining. Prizes drop separately for each player
   ([TESTING.md](TESTING.md#experimental-an-arena-match-together)).
+* **Rejoining a match has limits:** the same character as at the start and no command that wasn't in your deck then (the
+  others' games loaded exactly those); not in the thirteenth battle, which changes rooms between its rounds; and with
+  three players, not while someone plays who came back when you were already gone. When the match's creator leaves or
+  loses the connection, the match ends for everyone: their game runs the enemies.
 * **The menu stops a player's own game, also in a match.** While the recruiter has it open, the enemies stand still for
   everyone, because the recruiter's game runs them.
 * **The in-game Mirage Link opens from the arena terminal or with F9.** Holding Select (Back) works only where the
   game maps that button; through Steam Input (PS5 controllers) it may not.
-  Versus, Command Board and Rumble Racing are not started ([ROADMAP.md](ROADMAP.md), Phases 3 to 5).
+* **Versus, Command Board and Rumble Racing** are not started ([ROADMAP.md](ROADMAP.md), Phases 4 and 5).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or
   over Steam yet. For a match on your own, untick the lobby boxes first
@@ -33,8 +36,9 @@ the messages MirageNet shows.
   tested between two PCs (Phase 2).
 * **Steam play needs a test with two Steam accounts.** Steam lobbies and Steam networking are unit-tested, not yet
   tested between two players.
-* **No reconnect, no resync.** A dropped connection ends your part of the session; join again. Desync detection,
-  latency tuning, a host leaving mid-match and NAT edge cases on direct IP are later work (Phase 7).
+* **The session does not reconnect by itself.** After a dropped connection join it again; a running arena match then
+  offers to take you back. Desync detection, latency tuning, a host leaving mid-match and NAT edge cases on direct IP are
+  later work (Phase 7).
 
 ## Game build
 

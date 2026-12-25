@@ -94,6 +94,8 @@ namespace MirageNet.Net
         public byte[] B;
         /// <summary>When the last buffer came, on <see cref="NetService"/>'s monotonic clock (milliseconds).</summary>
         public long LastMs;
+        /// <summary>When the last B buffer came: players send those only while they are in the lobby.</summary>
+        public long LastPresenceMs;
         /// <summary>Channel A packets received so far: in a match every packet counts for the arena's clocks.</summary>
         public int ACount;
         /// <summary>Revive presses in the A packets since the game last took them (<see cref="NetService.TakePresses"/>).</summary>
@@ -217,9 +219,11 @@ namespace MirageNet.Net
 
         /// <summary>
         /// Game thread: latest buffers per remote session slot (entries older than 5 s are left out, measured on a
-        /// monotonic clock so a change of the system time doesn't age them).
+        /// monotonic clock so a change of the system time doesn't age them). For the lobby
+        /// (<paramref name="inLobby"/>) only players who still send that they are there: one who went into the arena goes
+        /// on sending match buffers, and their last lobby buffer would keep them standing around.
         /// </summary>
-        public static Dictionary<int, RemoteSlots> SnapshotRemoteSlots()
+        public static Dictionary<int, RemoteSlots> SnapshotRemoteSlots(bool inLobby = false)
         {
             var result = new Dictionary<int, RemoteSlots>();
             long cutoff = Clock.ElapsedMilliseconds - RemoteSlotsFreshMs;
@@ -227,7 +231,7 @@ namespace MirageNet.Net
             {
                 foreach (KeyValuePair<int, RemoteSlots> kv in Remote)
                 {
-                    if (kv.Value.LastMs >= cutoff) result[kv.Key] = kv.Value;
+                    if ((inLobby ? kv.Value.LastPresenceMs : kv.Value.LastMs) >= cutoff) result[kv.Key] = kv.Value;
                 }
             }
             return result;
@@ -243,8 +247,8 @@ namespace MirageNet.Net
                 RemoteSlots r;
                 if (!Remote.TryGetValue(slot, out r)) { r = new RemoteSlots(); Remote[slot] = r; }
                 if (isA) { r.A = data; r.ACount++; r.Presses = Math.Min(255, r.Presses + PlayerSync.Presses(data)); }
-                else r.B = data;
                 r.LastMs = Clock.ElapsedMilliseconds;
+                if (!isA) { r.B = data; r.LastPresenceMs = r.LastMs; }
             }
         }
 

@@ -35,9 +35,13 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/GameUi.cs` | MirageNet's notices and questions in the game's own windows (info banner, OK and Yes/No message box, the in-game Mirage Link's buttonless box); the pad's input lock (menu bit) and whether a menu or box is open |
 | `src/Game/InGameLink.cs` | The in-game Mirage Link: opens with F9 or a held Select, reads the game's pad (and the keyboard for typing), runs the same NetService calls as the window; closes when an arena match starts |
 | `src/Game/LinkPanel.cs` | The in-game Mirage Link's pages, choices, address editor and text, without game memory (unit-tested) |
-| `src/Game/EnemySync.cs` | Enemy network handles in matches (the PC stubbed the enemy manager's handle function), so the host's enemies are shared |
+| `src/Game/EnemySync.cs` | Enemy network handles in matches (the PC stubbed the enemy manager's handle function), so the host's enemies are shared; the number of enemies and the world clock in each buffer; letting enemies die that only this game still has |
 | `src/Game/StyleSync.cs` | Command Styles online: a change leaves the files of the others' styles loaded (getter and loader patches), and the confirmation safety net; `StyleRules` (pure, unit-tested) |
-| `src/Game/MatchNet.cs` | Arena matches: recruit, join and start from the online lobby, the library's match states, player numbers, the host flag and the `IsNowGameMaster` patch, the match through the arena map change until the lobby is back, the match player setup, the prize-sync patch, the input-lock watchdog; `MatchRoster` and `MatchRules` (pure, unit-tested) |
+| `src/Game/MatchNet.cs` | Arena matches: recruit, join and start from the online lobby, the library's match states, player numbers, the host flag and the `IsNowGameMaster` patch, the match through the arena map change until the lobby is back, the match player setup, the prize-sync patch, the input-lock watchdog; rejoining (announcing a running match, answering a player who wants back, the offers) and leaving; `MatchRoster` and `MatchRules` (pure, unit-tested) |
+| `src/Game/MatchArena.cs` | The arena object of a running match and the fields of a match buffer: offsets and their meaning (RE-NOTES §22) |
+| `src/Game/MatchReturn.cs` | Rejoining: catching up with a running match alone and unseen, when the others take a player back, when a character is removed and made again; `PlayerHold` (how long a hanging game keeps its place). No game functions are called, so `tests/ReturnTests.cs` plays whole matches with it |
+| `src/Game/LongFrames.cs` | Three code patches so that one long frame can't throw another player's body far away and freeze the game (RE-NOTES §21) |
+| `src/Game/FrameWatch.cs` | Logs long frames and where the game is during one, and the frame rate of each match; `BackgroundSpeed` keeps Windows from slowing a covered window while in a session |
 | `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |
 | `src/Game/NetPlayers.cs` | Lobby player manager: profile-name and remote-player despawn repairs |
 | `src/Game/PlayerSync.cs` | Restored per-frame pack and unpack of player state into the network buffers: movement, health, attacks, targets, group commands, calls for help; checks on received values, movement smoothing, revive presses |
@@ -58,10 +62,10 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Net/SteamApi.cs` | Thin wrapper over the game's own `steam_api64.dll` flat API |
 | `src/Net/Wire.cs` | `WireWriter` and `WireReader`, little-endian binary format |
 | `src/Net/SlotCodec.cs` | Zero-run packing of the 0x400-byte network-library buffers |
-| `src/Net/MatchWire.cs` | The arena-match session events (recruit, join, accept, ready, start, ...) |
+| `src/Net/MatchWire.cs` | The arena-match session events (recruit, join, accept, ready, start, ...; running, return, return-go and seat for rejoining) |
 | `src/Net/WordFilter.cs`, `WordList.cs` | Masks other players' text that contains listed words or links |
 | `src/UI/LinkWindow.cs` | The Mirage Link window (WinForms, own thread; Ctrl+F12 shows or hides it); saves name and character through `Mod.SaveSetting` |
-| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`, `Hardening2Tests.cs` and `Hardening3Tests.cs`: one regression test per finding of the three protocol checks, over raw sockets; `LostRefuseTests.cs`: a lost REFUSE is sent again, and the recent-refusals table's bounds and size; `KeyWipeTests.cs`: the key and IV arrays a handshake derives are zeroed after a connection and after a failed attempt) |
+| `tests/` | Standalone test program `MirageNet.Tests.exe`; `NetTests.Main` registers every test and runs all of them or those matching a filter (`FuzzTests.cs`: seeded fuzz tests of the network input, the crypto decoders included; `UdpCryptoTests.cs`: published vectors and the handshake and record rules; `HardeningTests.cs`, `Hardening2Tests.cs` and `Hardening3Tests.cs`: one regression test per finding of the three protocol checks, over raw sockets; `LongFrameTests.cs` and `ReturnTests.cs`: long frames, and simulated matches with players dropping out and coming back; `LostRefuseTests.cs`: a lost REFUSE is sent again, and the recent-refusals table's bounds and size; `KeyWipeTests.cs`: the key and IV arrays a handshake derives are zeroed after a connection and after a failed attempt) |
 | `tools/check-repo.ps1` | Repository safety check: no game files, no binaries, no personal data (names read from `git ls-files -z` unquoted, as UTF-8) |
 | `tools/test-check-repo.ps1` | Test for `check-repo.ps1` on fixture folders, in a git work tree and outside one: clean fixtures with dotfiles pass, a planted e-mail address or Windows profile path fails, files with non-ASCII or quoted names are checked |
 | `tools/test-install.ps1` | Install and uninstall round trip against fake game folders and a fake Steam root, including the guided mode with scripted answers |
@@ -78,7 +82,8 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `scripts/common.sh` | Bash versions of the `common.ps1` helpers: the same constants, backup-name rule, `install.json` reader and writer helpers, discovery and guided mode |
 | `scripts/install.sh`, `uninstall.sh` | Experimental Linux and Steam Deck installer and uninstaller (bash and coreutils; never builds), same checks and record as the PowerShell scripts |
 | `scripts/launch-instance2.ps1` | Starts a second, sandboxed copy of the game for two-player tests |
-| `build.cmd`, `install.cmd`, `uninstall.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
+| `scripts/share.ps1` | Builds and packs this copy into `dist\` with `tools/release/make-package.ps1`, for another PC or another player |
+| `build.cmd`, `install.cmd`, `uninstall.cmd`, `share.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
 | `.github/workflows/build.yml` | On push and pull request: check-repo, version check, build and test, install round trip, release tools test (Windows); the Linux install round trip and shellcheck (`linux-install-test`, ubuntu) |
 | `.github/workflows/release.yml` | On a `v*` tag: version check against the tag, the repository check and the test-suite, the ZIP packed from that tested build, then the other checks and an attested draft release with the ZIP (see diagram e) |
 | `.github/release.yml` | Categories for GitHub's generated release notes, protocol changes first |
@@ -262,8 +267,8 @@ flowchart TD
 flowchart TD
     icmd["install.cmd"] --> argq{"no options, in an interactive console?"}
     argq -- "no" --> ips["scripts/install.ps1"]
-    argq -- "yes" --> guided["guided mode: menu, game found in the Steam libraries, plan, y/N"]
-    guided -- "y" --> ips
+    argq -- "yes" --> guided["guided mode: menu, game found in the Steam libraries, plan, question"]
+    guided -- "Enter" --> ips
     ips --> find["find the game, check the exe build, game not running"]
     ish["scripts/install.sh, Linux and Steam Deck, experimental"] --> lfind["same checks; never builds: the ZIP's files or bin/"]
     lfind --> backup
@@ -299,8 +304,8 @@ flowchart TD
   keeps the `MirageNet` folder (settings, logs, research dumps) unless `-Purge`.
 - Double-clicked (no options, an interactive console), `install.cmd` and `uninstall.cmd` run the guided mode: a menu
   (install, uninstall, check only), the game found through the Steam registry key and every library in
-  `libraryfolders.vdf`, the `-WhatIf` plan, then a y/N question. Any option, CI or redirected input or output means
-  no questions.
+  `libraryfolders.vdf`, the `-WhatIf` plan, then a question. Enter alone installs in `install.cmd`; uninstalling needs a
+  typed `y`. Any option, CI or redirected input or output means no questions.
 - `scripts/install.sh` and `uninstall.sh` (experimental) do the same on Linux and the Steam Deck. They search the native
   and Flatpak Steam roots, never build, and write and read the same `install.json`, so either platform's uninstaller
   can undo the other's install.

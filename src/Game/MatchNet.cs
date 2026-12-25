@@ -87,6 +87,7 @@ namespace MirageNet.Game
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int CircleFn(IntPtr lobby);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int SpawnFn(IntPtr name, int param);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ClassFn(int cls);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int StopFn(IntPtr arena, byte type, uint message, IntPtr text);
         private static ClassFn _classLoaded;       // sub_140279850: is this class's model loaded (the arena aborts if not)
         private static readonly bool[] ClassReported = new bool[NetLib.MaxSlots];
 
@@ -100,6 +101,7 @@ namespace MirageNet.Game
         private static LobbyFn _startMatch;        // sub_14034EF90 (PSP 0x08A3ACA0): start from the lobby (state 5 online)
         private static JoinFn _joinMatch;          // sub_14034DD90 (PSP 0x08A3ABD0): join a recruiter (state 3)
         private static PlayerFn _unfreeze;         // sub_1402527A0: release the player from the waiting pose (state 0x1C)
+        private static StopFn _stopArena;          // sub_1403540F0: stop the match with a message box (phase 7)
         private static GimmickFn _gimmick;         // sub_1401D45C0: gimmick object by id
         private static ScriptMessageFn _scriptMessage; // sub_1402C4300: send a script message to a gimmick
         private static ShowMessageFn _showMessage; // sub_14034EAF0: lobby system message
@@ -114,10 +116,25 @@ namespace MirageNet.Game
         {
             public byte Slot;
             public byte[] Settings;
+            /// <summary>Not recruiting any more: the match runs, and this player has a seat in it to go back to.</summary>
+            public bool Running;
         }
 
         /// <summary>Matches other players are recruiting for (session slot and settings). Replaced, never mutated.</summary>
         public static volatile Recruitment[] Recruitments = new Recruitment[0];
+        /// <summary>The match Mirage Link offers to the player in <paramref name="localSlot"/>: one to go back into first, or null.</summary>
+        public static Recruitment Offer(byte localSlot)
+        {
+            Recruitment pick = null;
+            foreach (Recruitment r in Recruitments)
+            {
+                if (r.Slot == localSlot) continue;
+                if (r.Running) return r;
+                if (pick == null || r.Slot < pick.Slot) pick = r;
+            }
+            return pick;
+        }
+
         /// <summary>True while this player could join one (online lobby, nothing else going on).</summary>
         public static volatile bool CanJoin;
         public static volatile string Status = "";
@@ -126,6 +143,10 @@ namespace MirageNet.Game
         private static int _offered = -1;      // recruiter whose match the lit circle offers (-1 none)
         private static bool _litForOffer;      // MatchNet lit the circle for that offer
         private static bool _enterOnAccept;    // the current join came from the circle
+        private static bool _offerBack;        // the offer is to go back into a running match
+        private static bool _returning;        // the current join is
+        private static long _noReturnUntilMs;  // it failed: not offered again until then (a deck can be changed, a seat become free)
+        private const int AskAgainMs = 8000;
 
         // ---- state (game thread)
         private static Phase _phase = Phase.Idle;
@@ -142,6 +163,31 @@ namespace MirageNet.Game
         private static string _lastArenaState = "";
         private static readonly bool[] Repaired = new bool[NetLib.MaxSlots];
         private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+
+        // ---- a running match some of whose players are missing (MatchReturn, docs/RE-NOTES.md §22)
+        private const int RunningRepeatMs = 3000, RunningHeardMs = 10000, AskBackMs = 60000;
+        private const long RvaClass = 0x10F9EE4C;      // sub_14026B7D0: the class code of this player's character
+        private const int StatusDeck = 0x48;           // in the save status (sub_140285550): the command deck
+        private const uint StopMessage = 0x1C008001;   // "Connection with other players lost."
+
+        /// <summary>What every player sent at the match's start, by player number: a returning game needs it for its set-up.</summary>
+        private static readonly Dictionary<byte, MatchWire.PlayerData> AtStart = new Dictionary<byte, MatchWire.PlayerData>();
+
+        private sealed class RunningMatch
+        {
+            public MatchWire.Message Info;
+            public long HeardMs;
+        }
+
+        /// <summary>The matches other players run, by the host's session slot, as they last said.</summary>
+        private static readonly Dictionary<byte, RunningMatch> RunningMatches = new Dictionary<byte, RunningMatch>();
+        private static long _nextRunningMs;
+        private static bool _arenaStopped;             // the match ended with the arena's message (phase 7), not by itself
+        private static int _askBackTo = -1;            // the host of the match this player was thrown out of
+        private static long _askBackUntilMs;
+        private static string _stopText;               // stop the arena with this text as soon as there is one
+        private static volatile bool _leaveRequested;  // the player wants to leave the match (from the game or the window)
+        private static bool _left;                     // and did
 
         public static Phase CurrentPhase { get { return _phase; } }
 
@@ -192,6 +238,7 @@ namespace MirageNet.Game
             _terminal = Bind<CircleFn>(0x34F790, "F6 41 58 80 75 2C 66 83 79 74 00 74 0F B8 1C 00");
             _spawnGimmick = Bind<SpawnFn>(0x1DE840, "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48");
             _classLoaded = Bind<ClassFn>(0x279850, "40 53 48 83 EC 40 8B C1 BA 01 00 00 00 48 8D 0D");
+            _stopArena = Bind<StopFn>(0x3540F0, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30");
             _hubNames = Marshal.AllocHGlobal(32);
             byte[] names = System.Text.Encoding.ASCII.GetBytes("g10vs00\0g11vs00\0g12vs00\0n13ex00\0");
             Marshal.Copy(names, 0, _hubNames, names.Length);
@@ -275,7 +322,8 @@ namespace MirageNet.Game
                 {
                     byte recruiter = (byte)_offered;
                     string name = NameOf(NetService.View, recruiter);
-                    if (GameUi.Ask(name + " is recruiting for an arena match.\nJoin it? (No opens the terminal.)", yes =>
+                    if (GameUi.Ask(_offerBack ? name + "'s arena match is still running.\nRejoin it? (No opens the terminal.)" :
+                        name + " is recruiting for an arena match.\nJoin it? (No opens the terminal.)", yes =>
                     {
                         if (yes)
                         {
@@ -449,6 +497,7 @@ namespace MirageNet.Game
             NetView view = NetService.View;
             GameUi.Tick();
             DropGoneRecruiters(view);
+            DropOldRunning(view);
             ProcessInbox(view, lobby);
 
             switch (_phase)
@@ -478,6 +527,7 @@ namespace MirageNet.Game
             int join = System.Threading.Interlocked.Exchange(ref _joinRequest, -1);
             if (join >= 0) TryJoin(lobby, onlineState, view, (byte)join);
             UpdateOffer(lobby, view);
+            AskToGoBack(view);
             PublishRecruitments(view);
         }
 
@@ -527,10 +577,11 @@ namespace MirageNet.Game
         /// </summary>
         private static void UpdateOffer(IntPtr lobby, NetView view)
         {
-            if (_announced >= 0 && !Recruiting.ContainsKey((byte)_announced)) _announced = -1;
+            if (_announced >= 0 && !((_announced & BackOffer) != 0 ? RunningMatches.ContainsKey((byte)_announced) : Recruiting.ContainsKey((byte)_announced))) _announced = -1;
             if (_refusedBy >= 0 && !Recruiting.ContainsKey((byte)_refusedBy)) _refusedBy = -1;
-            int pick = -1;
-            if (CanJoin)
+            int pick = CanJoin ? MatchToGoBackTo(view) : -1;
+            bool back = pick >= 0; // a seat in a running match comes before new ones
+            if (CanJoin && !back)
             {
                 foreach (byte slot in Recruiting.Keys)
                 {
@@ -538,23 +589,26 @@ namespace MirageNet.Game
                     if (pick < 0 || slot < pick) pick = slot;
                 }
             }
-            if (pick != _offered)
+            if (pick != _offered || (pick >= 0 && back != _offerBack))
             {
                 if (_offered >= 0 && _litForOffer && lobby != IntPtr.Zero && Match(lobby) == 0) DarkenCentre(lobby);
                 _litForOffer = false;
                 _offered = pick;
+                _offerBack = back;
                 if (pick >= 0)
                 {
                     LightCentre(lobby);
                     _litForOffer = true;
-                    Log.Info("MatchNet: offering session slot " + pick + "'s match at the centre circle");
+                    Log.Info("MatchNet: offering " + (back ? "the way back into " : "") + "session slot " + pick + "'s match at the centre circle");
                 }
             }
             // said once per recruitment, not again after a "No" or a failed join; tried again until it is shown
-            MatchRules.Announce(pick, ref _announced, () => InfoFrom((byte)pick, MatchRules.BannerKind.Recruiting,
-                NameOf(view, (byte)pick) + " is recruiting for an arena match: join at the centre circle or the terminal."));
+            MatchRules.Announce(pick < 0 ? -1 : back ? pick | BackOffer : pick, ref _announced, () => InfoFrom((byte)pick, MatchRules.BannerKind.Recruiting,
+                NameOf(view, (byte)pick) + (back ? "'s match is still running: rejoin at the centre circle or the terminal."
+                    : " is recruiting for an arena match: join at the centre circle or the terminal.")));
         }
 
+        private const int BackOffer = 0x100; // in _announced: the banner was about going back
         private static int _announced = -1;  // recruiter whose match the banner announced
         private static int _refusedBy = -1;  // recruiter that turned this player down (full): not offered again
 
@@ -563,7 +617,7 @@ namespace MirageNet.Game
         {
             if (GameUi.Asking) return;
             string name = NameOf(NetService.View, recruiter);
-            GameUi.Ask("Join " + name + "'s arena match?", yes =>
+            GameUi.Ask(_offerBack ? "Rejoin " + name + "'s arena match?" : "Join " + name + "'s arena match?", yes =>
             {
                 if (!yes) return;
                 _joinFromCircle = true;
@@ -712,8 +766,8 @@ namespace MirageNet.Game
 
         private static void TryJoin(IntPtr lobby, int onlineState, NetView view, byte recruiter)
         {
-            byte[] settings;
-            if (!CanJoin || !Recruiting.TryGetValue(recruiter, out settings) || recruiter == view.LocalSlot)
+            bool back = !Recruiting.ContainsKey(recruiter) && SeatIn(recruiter, view) >= 0;
+            if (!CanJoin || (!back && !Recruiting.ContainsKey(recruiter)) || recruiter == view.LocalSlot)
             {
                 Log.Info("MatchNet: join request ignored (phase " + _phase + ", online state " + onlineState + ")");
                 Notice("Can't join right now: stand in the online lobby with nothing else open.");
@@ -732,10 +786,11 @@ namespace MirageNet.Game
             _enterOnAccept = _joinFromCircle;
             _joinFromCircle = false;
             NetLib.ConnState = ConnJoining; // PSP: target selected, waiting to be accepted
-            Send(recruiter, MatchWire.Simple(MatchWire.Join));
+            _returning = back;
+            Send(recruiter, back ? MatchWire.ReturnMessage(OwnClass(), OwnDeck()) : MatchWire.Simple(MatchWire.Join));
             SetPhase(Phase.Joining);
-            Status = "Joining...";
-            Log.Info("MatchNet: asked session slot " + recruiter + " to join its match");
+            Status = back ? "Rejoining the match..." : "Joining...";
+            Log.Info("MatchNet: asked session slot " + recruiter + (back ? " for the seat in its running match" : " to join its match"));
         }
 
         private static void TickJoining(IntPtr lobby, int onlineState, NetView view)
@@ -748,9 +803,9 @@ namespace MirageNet.Game
             if (Clock.ElapsedMilliseconds - _phaseSinceMs > JoinTimeoutMs) FailJoin(lobby, "no answer from the recruiter", true);
         }
 
-        private static void Accepted(IntPtr lobby, byte[] settings)
+        /// <summary>PSP state 3 on 0x15 (0x08A3A670): joined; take the recruiter's settings, light the circle, state 4.</summary>
+        private static void TakeSettings(IntPtr lobby, byte[] settings)
         {
-            // PSP state 3 on 0x15 (0x08A3A670): joined; take the recruiter's settings, light the circle, state 4.
             NetLib.ConnState = ConnJoined;
             NetLib.Flags = (NetLib.Flags & ~FlagInCircle) | FlagInGroup;
             _settings = settings;
@@ -763,6 +818,11 @@ namespace MirageNet.Game
             if (local != IntPtr.Zero) *(uint*)((byte*)local + 0x31C) &= 0x7FFFFFFFu;
             SetPhase(Phase.Joined);
             _recruiterHeardMs = Clock.ElapsedMilliseconds;
+        }
+
+        private static void Accepted(IntPtr lobby, byte[] settings)
+        {
+            TakeSettings(lobby, settings);
             Status = "Joined: wait for the recruiter to start the match.";
             Log.Info("MatchNet: accepted for arena match index " + settings[5] + " -> " + NetLib.Describe());
             string name = NameOf(NetService.View, _recruiter);
@@ -789,7 +849,11 @@ namespace MirageNet.Game
                 _showMessage(lobby, 1, 0x1C008002, 0, 0f); // as sub_14034DD90 does when joining fails
             }
             SetPhase(Phase.Idle);
-            Notice("Could not join: " + why + ".");
+            string text = (_returning ? "Could not rejoin: " : "Could not join: ") + why + ".";
+            Notice(text);
+            if (!_returning) return;
+            _noReturnUntilMs = Clock.ElapsedMilliseconds + AskAgainMs;
+            GameUi.Info(text);
         }
 
         private static void TickJoined(IntPtr lobby, int onlineState, NetView view)
@@ -883,6 +947,14 @@ namespace MirageNet.Game
             _reachedArenaRoom = false;
             _masterLogged = false;
             _startLobby = lobby;
+            _arenaStopped = _left = _leaveRequested = _canLeave = false;
+            _stopText = null;
+            _askBackTo = -1;
+            _nextRunningMs = 0;
+            AtStart.Clear();
+            Returned.Clear();
+            MatchReturn.Begin(_myNumber);
+            FrameWatch.BeginMatch();
             // Match members other than me take net slots 1..n-1 in number order: the arena reads slots 1 and 2.
             var others = new List<int>();
             for (int n = 0; n < MatchWire.MaxMembers; n++)
@@ -939,6 +1011,10 @@ namespace MirageNet.Game
             LogArena(arena);
             RepairMatchPlayers();
             if (EnemySync.Installed) EnemySync.Tick();
+            byte* a = (byte*)arena;
+            if (a[MatchArena.Phase] == MatchArena.PhaseStopped) _arenaStopped = true;
+            if (a[MatchArena.Kind] == 4) KeepStartData();
+            AnnounceRunning(a, view);
         }
 
         /// <summary>A new arena object: the one the lobby's launcher made, or the arena room's own.</summary>
@@ -1031,7 +1107,7 @@ namespace MirageNet.Game
         private static void ApplyRoster(NetView view)
         {
             // Every game counts the match's enemies from here, before the arena spawns any (EnemySync).
-            EnemySync.ResetIndex("match start");
+            EnemySync.Reset("match start");
             // PSP match-mode entry (0x088C48AC -> NetPdpA_Create): every channel-A buffer starts empty and every
             // slot's packet stamps at 0, so nothing from the lobby is mistaken for match data. The arena object does
             // not exist yet (the launcher waits for 0x1B), and the next packets refill the members' slots.
@@ -1074,7 +1150,7 @@ namespace MirageNet.Game
         /// number/colour call: local player kind 3; remote players kind 4, the remote flag, the sender's name, and
         /// co-op (ally) flags. Runs for players the arena created since the last frame.
         /// </summary>
-        private static void RepairMatchPlayers()
+        internal static void RepairMatchPlayers()
         {
             byte* info = (byte*)Native.Rva(RvaNetInfo);
             GameState.ForEachPlayer(p =>
@@ -1153,13 +1229,15 @@ namespace MirageNet.Game
             }
             byte* a0 = NetLib.SlotA(0), a1 = NetLib.SlotA(1), a2 = NetLib.SlotA(2);
             int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
-            string s = string.Format("phase {0} steps {1}/{2}/{3} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
+            string s = string.Format("phase {0} steps {1}/{2}/{3}{25} flags 0x{4:X} host slot {5} slots {6}/{7} present {8}/{9} gone {10}; " +
                 "host block phase mine {11} A1 {12}; A1 payload {13} number {14} (word {15}) class {16} handle {17}; A2 payload {18}; " +
                 "count {19}, {20}; {21}; host flag {22}, enemy records mine {23} A1 {24}", a[0x80], a[0x82], a[0x83], a[0x84], *(uint*)(a + 0x60),
                 a[0xA6] == 0xFF ? "?" : a[0xA6].ToString(), a[0xA1], a[0xA2], a[0xA4], a[0xA3], a[0xA5],
                 a0[0x44], a1[0x44], a1[1], a1[0x9A], words[1], a1[0x9B], *(int*)(a1 + 0x94) > 0 ? "yes" : "no", a2[1],
                 *(int*)Native.Rva(NetLib.RvaPlayerCount), NetLib.Describe(), local, NetLib.GameMaster,
-                EnemyRecords(a0), EnemyRecords(a1));
+                EnemyRecords(a0), EnemyRecords(a1), a[MatchArena.Phase] != MatchArena.PhaseRounds ? "" :
+                string.Format(" round {0} of {1} step {2}, {3} done (A1: step {4}, {5} done)", a[MatchArena.NextRound], a[MatchArena.Rounds],
+                    a[MatchArena.RoundStep], a[MatchArena.RoundsDone], a1[MatchArena.BufStep], a1[MatchArena.BufRoundsDone]));
             // In the arena room the match preload (sub_14034F270) has loaded every class in the match's class mask;
             // phase 3 creates a remote player only if its model is there (else error 0x1C008001). Checking earlier,
             // in the lobby, would only show the lobby's own character.
@@ -1192,7 +1270,15 @@ namespace MirageNet.Game
         {
             Log.Info("MatchNet: match over (" + why + ") -> " + NetLib.Describe());
             *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0; // MirageNet's lobby flow runs with the flag clear
-            EnemySync.ResetIndex("match over");
+            EnemySync.Reset("match over");
+            Log.Info("MatchNet: " + FrameWatch.EndMatch());
+            _canLeave = false;
+            if (_arenaStopped && !_left && HostSessionSlot >= 0)
+            {
+                _askBackTo = HostSessionSlot; // thrown out, not finished: offer the way back once the lobby is there
+                _askBackUntilMs = Clock.ElapsedMilliseconds + AskBackMs;
+            }
+            MatchReturn.End();
             // Undo what the match start filled in, so nothing of this match is read later: the scripts' host answer,
             // the host flag, the player numbers and count, and my number in the match info (a solo start reads it).
             SetScriptMaster(true);
@@ -1213,6 +1299,244 @@ namespace MirageNet.Game
             Status = "";
             LobbyNet.MatchEnded(why);
             if (!GameUi.MenuOpen) GameUi.ReleaseMenuInputLock("match over");
+        }
+
+        // ---------------------------------------------------------------- back into a running match (MatchReturn)
+
+        /// <summary>
+        /// Every match frame before the game's update (LobbyNet): catching up after a return, and enemies that only this
+        /// game still has.
+        /// </summary>
+        internal static void BeforeUpdate(List<MatchReturn.Peer> peers)
+        {
+            byte* arena = MatchArena.Object;
+            long now = Clock.ElapsedMilliseconds;
+            MatchReturn.BeforeUpdate(arena, NetLib.SlotA(0), peers, now);
+            if (MatchReturn.Failed != null) _stopText = MatchReturn.Failed;
+            _canLeave = _phase == Phase.Launched && arena != null && (arena[MatchArena.Phase] == MatchArena.PhaseRoom || arena[MatchArena.Phase] == MatchArena.PhaseRounds);
+            if (_leaveRequested)
+            {
+                _leaveRequested = false;
+                if (CanLeave) { _left = true; _stopText = "You left the match."; }
+            }
+            if (arena == null) return;
+            if (_stopText != null)
+            {
+                Log.Info("MatchNet: stopping the match for this player");
+                _stopArena(new IntPtr(arena), 1, StopMessage, GameUi.KeepText(_stopText));
+                _stopText = null;
+                return;
+            }
+            if (_myNumber == 0 || !EnemySync.Installed) return;
+            foreach (MatchReturn.Peer p in peers)
+            {
+                if (!p.Host || !MatchReturn.AtSameSpot(arena, p.Last)) continue;
+                int added = EnemySync.LetOrphansDie(NetLib.SlotA(0), p.Slot, BitConverter.ToInt32(p.Last, EnemySync.RecordCount), LobbyNet.WorldPassed(p.Net));
+                if (added > _orphans) Log.Info("MatchNet: " + added + " enem" + (added == 1 ? "y" : "ies") + " only this game still had: gone now, as for the host");
+                _orphans = added;
+            }
+        }
+
+        private static int _orphans;
+
+        /// <summary>This player created the running match.</summary>
+        public static bool IsHost { get { return Active && _myNumber == 0; } }
+
+        /// <summary>A match runs, in the arena room or the rounds, that this player can leave. Any thread.</summary>
+        public static bool CanLeave { get { return _canLeave; } }
+        private static volatile bool _canLeave;
+
+        /// <summary>
+        /// Leaves the running match: the arena stops for this player as it does after a lost connection, in other words. The
+        /// others go on without them (after the PSP's 600 frames), and they can come back. Any thread.
+        /// </summary>
+        public static void LeaveMatch() { _leaveRequested = true; }
+
+        /// <summary>
+        /// LobbyNet asks before a match buffer of net slot <paramref name="net"/> reaches the game: a player this arena
+        /// counts as gone is taken back once their game has caught up (<see cref="MatchReturn.TakesBack"/>).
+        /// </summary>
+        internal static bool TakesPacket(int net, int session, byte[] buffer)
+        {
+            bool back;
+            bool take = MatchReturn.TakesBack(MatchArena.Object, net, buffer, out back);
+            if (!back) return take;
+            LobbyNet.NeedsFigure(net);
+            Log.Info("MatchNet: session slot " + session + " is back in the match (net slot " + net + ")");
+            GameUi.Info(NameOf(NetService.View, (byte)session) + " is back in the match.");
+            return take;
+        }
+
+        /// <summary>The arena's handshake (payload kind 4) is only in the buffers for a moment: keep what everyone sent.</summary>
+        private static void KeepStartData()
+        {
+            for (int i = 0; i < MatchWire.MaxMembers; i++)
+            {
+                MatchWire.PlayerData d = MatchReturn.ReadHandshake(NetLib.SlotA(i));
+                if (d != null) AtStart[d.Number] = d;
+            }
+        }
+
+        /// <summary>Whether this arena sees the member with <paramref name="number"/> playing.</summary>
+        private static bool Playing(byte* arena, byte number)
+        {
+            if (number == _myNumber) return true;
+            int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
+            for (int net = 1; net < NetLib.MaxSlots; net++)
+                if (words[net] == number) return net < 3 && arena[MatchArena.SlotStates + net] < 3 && !LobbyNet.HasLeftArena(net);
+            return false;
+        }
+
+        /// <summary>Host: the players who came back, by number, and when (<see cref="MatchRules.SeatsTaken"/>).</summary>
+        private static readonly Dictionary<byte, MatchRules.CameBack> Returned = new Dictionary<byte, MatchRules.CameBack>();
+
+        /// <summary>Which seats of the match nobody can take now.</summary>
+        private static bool[] SeatsTaken(byte* arena)
+        {
+            var playing = new bool[_rosterNumbers.Length];
+            for (int i = 0; i < playing.Length; i++) playing[i] = Playing(arena, _rosterNumbers[i]);
+            return MatchRules.SeatsTaken(_rosterNumbers, playing, Returned, Clock.ElapsedMilliseconds);
+        }
+
+        /// <summary>The rounds are running and not over: a player can still come back into them.</summary>
+        private static bool RoundsRunning(byte* arena)
+        {
+            return arena != null && _phase == Phase.Launched && arena[MatchArena.Phase] == MatchArena.PhaseRounds &&
+                   arena[MatchArena.RoundStep] < 12 && arena[MatchArena.RoundsDone] < arena[MatchArena.Rounds];
+        }
+
+        /// <summary>Host: everyone in the session hears that the match runs, and whose seats are free.</summary>
+        private static void AnnounceRunning(byte* arena, NetView view)
+        {
+            long now = Clock.ElapsedMilliseconds;
+            if (_myNumber != 0 || _rosterSlots == null || !RoundsRunning(arena) || now < _nextRunningMs) return;
+            _nextRunningMs = now + RunningRepeatMs;
+            var classes = new byte[_rosterNumbers.Length];
+            for (int i = 0; i < classes.Length; i++)
+            {
+                MatchWire.PlayerData d;
+                if (!AtStart.TryGetValue(_rosterNumbers[i], out d)) return; // never saw their start data: nobody could come back
+                classes[i] = d.Class;
+            }
+            Broadcast(MatchWire.RunningMessage(_settings, arena[MatchArena.NextRound], _rosterSlots, _rosterNumbers, classes, SeatsTaken(arena)));
+        }
+
+        /// <summary>Host: a player in the lobby wants their seat in the running match again.</summary>
+        private static void OnReturn(byte from, MatchWire.PlayerData who, NetView view)
+        {
+            byte* arena = MatchArena.Object;
+            bool running = _myNumber == 0 && _rosterSlots != null && RoundsRunning(arena);
+            byte number;
+            byte deny = MatchRules.AnswerReturn(running, running && MatchArena.ChangesRooms(_settings[5]), _rosterSlots, _rosterNumbers,
+                running ? SeatsTaken(arena) : null, slot => FindMember(view, slot) != null, AtStart, from, who, out number);
+            if (deny != 0)
+            {
+                Log.Info("MatchNet: session slot " + from + " can't come back: " + MatchRules.DenyText(deny));
+                Send(from, MatchWire.DenyMessage(deny));
+                return;
+            }
+            int seat = Array.IndexOf(_rosterNumbers, number);
+            if (_rosterSlots[seat] != from)
+            {
+                LobbyNet.MoveMember(_rosterSlots[seat], from);
+                _rosterSlots[seat] = from;
+                Broadcast(MatchWire.SeatMessage(number, from));
+            }
+            // everyone who plays now, and the one coming back, in the order of their numbers (mine is 0)
+            var slots = new List<byte>(); var numbers = new List<byte>(); var others = new List<MatchWire.PlayerData>();
+            int without = 0;
+            for (byte n = 0; n < MatchWire.MaxMembers; n++)
+            {
+                int i = Array.IndexOf(_rosterNumbers, n);
+                if (i < 0) continue;
+                if (n != number && !Playing(arena, n)) { without |= 1 << n; continue; }
+                slots.Add(_rosterSlots[i]);
+                numbers.Add(n);
+                if (n != number) others.Add(AtStart[n]);
+            }
+            Returned[number] = new MatchRules.CameBack { Without = without, AtMs = Clock.ElapsedMilliseconds };
+            Send(from, MatchWire.ReturnGoMessage(_settings, slots, numbers, others));
+            Log.Info("MatchNet: session slot " + from + " comes back as player " + number + " (round " + arena[MatchArena.NextRound] + ", " + slots.Count + " players)");
+        }
+
+        /// <summary>A member's seat moved to another session slot (they left the session and came back).</summary>
+        private static void OnSeat(byte from, byte number, byte slot)
+        {
+            if (!Active || _rosterSlots == null || from != HostSessionSlot || number == _myNumber) return;
+            int seat = Array.IndexOf(_rosterNumbers, number);
+            if (seat < 0 || _rosterSlots[seat] == slot || Array.IndexOf(_rosterSlots, slot) >= 0) return;
+            LobbyNet.MoveMember(_rosterSlots[seat], slot);
+            _rosterSlots[seat] = slot;
+        }
+
+        /// <summary>The host gave this player's seat back: the game's normal start, then catching up (MatchReturn).</summary>
+        private static void GoBack(IntPtr lobby, NetView view, MatchWire.Message m)
+        {
+            int me = Array.IndexOf(m.MemberSlots, view.LocalSlot);
+            if (me < 1)
+            {
+                FailJoin(lobby, "the match did not list this player", false);
+                return;
+            }
+            TakeSettings(lobby, m.Settings);
+            if ((Flags(lobby) & 0x80) == 0 && EnterCircleAsJoiner(lobby) == 0)
+            {
+                Log.Info("MatchNet: the centre circle refused the way back");
+                RestoreLibraryLobby();
+                SetPhase(Phase.Idle);
+                _noReturnUntilMs = Clock.ElapsedMilliseconds + AskAgainMs;
+                Notice("Could not rejoin: the centre circle was not ready. Try again.");
+                GameUi.Info("Could not rejoin: the centre circle was not ready. Try again.");
+                return;
+            }
+            _enterOnAccept = false;
+            BeginMatch(lobby, view, m.MemberSlots, m.MemberNumbers);
+            MatchReturn.FromLobby(m, _myNumber, Clock.ElapsedMilliseconds);
+            foreach (MatchWire.PlayerData d in m.Players) AtStart[d.Number] = d;
+            Status = "Rejoining the match...";
+        }
+
+        private static byte OwnClass() { return *(byte*)Native.Rva(RvaClass); }
+
+        private static byte[] OwnDeck() { return NetLib.Copy((byte*)Native.Rva(NetLib.RvaStatus) + StatusDeck, MatchWire.DeckBytes); }
+
+        /// <summary>This player's free seat in the match the player in <paramref name="host"/> runs (its index), or -1.</summary>
+        private static int SeatIn(byte host, NetView view)
+        {
+            RunningMatch r;
+            if (!RunningMatches.TryGetValue(host, out r)) return -1;
+            return MatchRules.FreeSeat(r.Info.MemberSlots, r.Info.MemberNumbers, r.Info.MemberPlaying, view.LocalSlot, slot => FindMember(view, slot) != null);
+        }
+
+        /// <summary>The host of a running match with a seat for this player's character, or -1.</summary>
+        private static int MatchToGoBackTo(NetView view)
+        {
+            if (Clock.ElapsedMilliseconds < _noReturnUntilMs) return -1;
+            foreach (KeyValuePair<byte, RunningMatch> kv in RunningMatches)
+            {
+                int seat = kv.Key == view.LocalSlot ? -1 : SeatIn(kv.Key, view);
+                if (seat >= 0 && kv.Value.Info.MemberClasses[seat] == OwnClass()) return kv.Key;
+            }
+            return -1;
+        }
+
+        /// <summary>Thrown out of a match that goes on: once the lobby is there, the game asks right away, wherever you stand.</summary>
+        private static void AskToGoBack(NetView view)
+        {
+            if (_askBackTo < 0) return;
+            if (Clock.ElapsedMilliseconds > _askBackUntilMs) { _askBackTo = -1; return; }
+            if (!_offerBack || _offered != _askBackTo || !GameUi.Idle || GameUi.Asking || InGameLink.Busy) return;
+            byte host = (byte)_askBackTo;
+            if (GameUi.Ask("You dropped out of " + NameOf(view, host) + "'s arena match.\nRejoin it?", yes => { if (yes) { _joinFromCircle = true; RequestJoin(host); } }))
+                _askBackTo = -1;
+        }
+
+        private static void DropOldRunning(NetView view)
+        {
+            if (RunningMatches.Count == 0) return;
+            long now = Clock.ElapsedMilliseconds;
+            foreach (byte host in new List<byte>(RunningMatches.Keys))
+                if (now - RunningMatches[host].HeardMs > RunningHeardMs || FindMember(view, host) == null) RunningMatches.Remove(host);
         }
 
         // ---------------------------------------------------------------- messages
@@ -1254,10 +1578,18 @@ namespace MirageNet.Game
                     case MatchWire.Deny:
                         if (_phase == Phase.Joining && from == _recruiter)
                         {
-                            _refusedBy = from;
-                            FailJoin(lobby, m.Value == MatchWire.DenyFull ? "the match is full" : "the recruiter is not recruiting", false);
+                            if (!_returning) _refusedBy = from;
+                            FailJoin(lobby, MatchRules.DenyText(m.Value), false);
                         }
                         break;
+                    case MatchWire.Running:
+                        RunningMatches[from] = new RunningMatch { Info = m, HeardMs = Clock.ElapsedMilliseconds };
+                        break;
+                    case MatchWire.Return: OnReturn(from, m.Players[0], view); break;
+                    case MatchWire.ReturnGo:
+                        if (_phase == Phase.Joining && _returning && from == _recruiter && lobby != IntPtr.Zero) GoBack(lobby, view, m);
+                        break;
+                    case MatchWire.Seat: OnSeat(from, m.MemberNumbers[0], m.MemberSlots[0]); break;
                     case MatchWire.Cancel:
                         if ((_phase == Phase.Joined || _phase == Phase.Joining) && from == _recruiter)
                         {
@@ -1353,19 +1685,13 @@ namespace MirageNet.Game
         private static void PublishRecruitments(NetView view)
         {
             Recruitment[] shown = Recruitments;
-            bool same = shown.Length == Recruiting.Count;
-            if (same)
-            {
-                foreach (Recruitment r in shown)
-                {
-                    byte[] s;
-                    if (!Recruiting.TryGetValue(r.Slot, out s) || !ReferenceEquals(s, r.Settings)) { same = false; break; }
-                }
-            }
-            if (same) return;
             var list = new List<Recruitment>();
-            foreach (KeyValuePair<byte, byte[]> kv in Recruiting) list.Add(new Recruitment { Slot = kv.Key, Settings = kv.Value });
-            Recruitments = list.ToArray();
+            int back = Active ? -1 : MatchToGoBackTo(view);
+            if (back >= 0) list.Add(new Recruitment { Slot = (byte)back, Settings = RunningMatches[(byte)back].Info.Settings, Running = true });
+            foreach (KeyValuePair<byte, byte[]> kv in Recruiting) if (kv.Key != back) list.Add(new Recruitment { Slot = kv.Key, Settings = kv.Value });
+            bool same = shown.Length == list.Count;
+            for (int i = 0; same && i < shown.Length; i++) same = shown[i].Slot == list[i].Slot && shown[i].Running == list[i].Running;
+            if (!same) Recruitments = list.ToArray();
         }
 
         private static Member FindMember(NetView view, byte slot)
@@ -1559,6 +1885,81 @@ namespace MirageNet.Game
         {
             if (pick < 0 || announced == pick) return;
             if (say()) announced = pick;
+        }
+
+        /// <summary>
+        /// The seat (its index) a player in session slot <paramref name="me"/> can take in a running match, or -1: their own if
+        /// they are not playing, else one whose player has left the session. Never the host's (number 0).
+        /// </summary>
+        public static int FreeSeat(byte[] slots, byte[] numbers, bool[] playing, byte me, Func<byte, bool> inSession)
+        {
+            int other = -1;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (slots[i] == me) return numbers[i] != 0 && !playing[i] ? i : -1; // still playing: no other seat either
+                if (other < 0 && numbers[i] != 0 && !playing[i] && !inSession(slots[i])) other = i;
+            }
+            return other;
+        }
+
+        /// <summary>A player who came back into the running match.</summary>
+        public sealed class CameBack
+        {
+            /// <summary>A bit for each player number who was missing then: their arena was made without them.</summary>
+            public int Without;
+            public long AtMs;
+        }
+
+        /// <summary>
+        /// Which seats nobody can take: those of the players in the match, and those a player who came back (or is still on
+        /// the way) knows nothing of. Two such players in one match would wait for each other's step counters for good.
+        /// </summary>
+        public static bool[] SeatsTaken(byte[] numbers, bool[] playing, IDictionary<byte, CameBack> cameBack, long nowMs)
+        {
+            var taken = (bool[])playing.Clone();
+            for (int i = 0; i < taken.Length; i++)
+                foreach (KeyValuePair<byte, CameBack> c in cameBack)
+                {
+                    int other = Array.IndexOf(numbers, c.Key);
+                    if (c.Key == numbers[i] || other < 0 || (c.Value.Without >> numbers[i] & 1) == 0) continue;
+                    taken[i] |= playing[other] || nowMs - c.Value.AtMs < MatchReturn.LimitMs + MatchReturn.GuardMs;
+                }
+            return taken;
+        }
+
+        /// <summary>
+        /// The host's answer to a player who wants to come back: 0 and their <paramref name="number"/>, or why not. The other
+        /// games loaded the character and the commands of that seat at the start (<paramref name="atStart"/>) and can't show
+        /// others.
+        /// </summary>
+        public static byte AnswerReturn(bool running, bool changesRooms, byte[] slots, byte[] numbers, bool[] playing, Func<byte, bool> inSession,
+            IDictionary<byte, MatchWire.PlayerData> atStart, byte from, MatchWire.PlayerData who, out byte number)
+        {
+            number = 0xFF;
+            if (!running) return MatchWire.DenyOver;
+            if (changesRooms) return MatchWire.DenyRooms;
+            int seat = FreeSeat(slots, numbers, playing, from, inSession);
+            MatchWire.PlayerData before;
+            if (seat < 0 || !atStart.TryGetValue(numbers[seat], out before)) return MatchWire.DenySeat;
+            if (who.Class != before.Class) return MatchWire.DenyCharacter;
+            if (!who.Commands().IsSubsetOf(before.Commands())) return MatchWire.DenyDeck;
+            number = numbers[seat];
+            return 0;
+        }
+
+        /// <summary>A refusal in words, to follow "Could not join: ".</summary>
+        public static string DenyText(byte reason)
+        {
+            switch (reason)
+            {
+                case MatchWire.DenyFull: return "the match is full";
+                case MatchWire.DenyOver: return "the match is over or about to end";
+                case MatchWire.DenySeat: return "your place in the match is not free";
+                case MatchWire.DenyCharacter: return "you started the match with another character";
+                case MatchWire.DenyDeck: return "your command deck has commands it did not have when the match started";
+                case MatchWire.DenyRooms: return "this battle changes rooms, and there is no way back into it";
+                default: return "the recruiter is not recruiting";
+            }
         }
 
         /// <summary>

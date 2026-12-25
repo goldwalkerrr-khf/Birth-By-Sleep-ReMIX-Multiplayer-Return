@@ -68,13 +68,14 @@ namespace MirageNet.Game
             float d = FrameDelta;
             *(float*)Native.Rva(RvaClock) += d;
             *(float*)Native.Rva(RvaClockB) += d;
-            _frame++;
+            _time += d;
         }
 
-        // ---- how regularly each player's packets come, for PlayerSync.MoveSmoothing (in game frames)
+        // ---- how regularly each player's packets come, for PlayerSync.MoveSmoothing: in game time (1 = 1/60 s), the unit
+        //      the movement is applied in. A frame that took three times as long is a gap of 3, not of 1.
         private const int GapsKept = 32;
-        private static long _frame;
-        private static readonly long[] LastPacketFrame = new long[MaxSlots];
+        private static double _time;
+        private static readonly double[] LastPacketTime = new double[MaxSlots];
         private static readonly float[][] Gaps = NewGaps();
         private static readonly int[] GapCount = new int[MaxSlots], GapNext = new int[MaxSlots];
         private static readonly float[] SmoothingOf = new float[MaxSlots];
@@ -92,10 +93,10 @@ namespace MirageNet.Game
         /// <summary>Notes a packet of player <paramref name="i"/> that this frame applies.</summary>
         private static void NoteGap(int i)
         {
-            long gap = _frame - LastPacketFrame[i];
-            LastPacketFrame[i] = _frame;
+            double gap = _time - LastPacketTime[i];
+            LastPacketTime[i] = _time;
             if (gap <= 0 || gap > 60) return; // the first one, or a pause
-            Gaps[i][GapNext[i]] = gap;
+            Gaps[i][GapNext[i]] = (float)gap;
             GapNext[i] = (GapNext[i] + 1) % GapsKept;
             if (GapCount[i] < GapsKept) GapCount[i]++;
             SmoothingOf[i] = PlayerSync.MoveSmoothing(Gaps[i], GapCount[i]);
@@ -120,6 +121,12 @@ namespace MirageNet.Game
             *last = now;
             NoteGap(i);
         }
+
+        /// <summary>
+        /// Player <paramref name="i"/> is still there although no packet came: its age starts again at 0 (the arena counts
+        /// a player as gone at 600, see <see cref="PlayerHold"/>), and nothing else changes.
+        /// </summary>
+        public static void KeepPresent(int i) { *((float*)Native.Rva(RvaLastTime) + i) = Clock; }
 
         public static byte[] Copy(byte* src, int count)
         {

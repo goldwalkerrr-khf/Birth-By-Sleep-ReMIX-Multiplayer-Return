@@ -13,7 +13,7 @@ internal static class LostRefuseTests
 {
     private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     private const byte TChallenge = 10, TProof = 11, TRefuse = 9;
-    private static int _nextPort = 49500;
+    private static int _nextPort = 49500 + NetTests.PortShift;
     private static int Port() { return _nextPort++; }
 
     private static void Check(bool condition, string message)

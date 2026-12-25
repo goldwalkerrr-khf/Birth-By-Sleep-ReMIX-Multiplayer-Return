@@ -21,6 +21,7 @@ MirageNet therefore receives everything every player sends.
 | Where you are: world, room, character, position and facing | About 15 times a second while in a session | |
 | The game's own network buffers for your player | About 60 times a second (`[Network] SendRate`), only while you are in the online Mirage Arena lobby (automatic while connected, or *Go online without a session*) or in a match together | What the PSP game exchanged: character, position, movement, equipment and the nickname the game keeps there; in a match also your health, attacks and group commands and the game's match data (the command decks you play with, scores and ready flags) |
 | Arena match messages | When you create, join, leave or start a match | Which match (type, options and its index in the match list), whether you stand in the centre circle, and the players' numbers in the match |
+| Messages for rejoining a match | Every 3 seconds while a match you created runs; when you go back into one | The match, its round, and each player's number, character and whether they are playing. Going back: your character and command deck; you get the other players' (character, keyblade, deck) as they were at the start. All of it is kept in memory only, until the match ends |
 | Chat lines (at most 300 characters) | When you send one | Relayed to every player in the session |
 | A reason when you leave | When you leave | For example `left` or `game closing` |
 
@@ -28,7 +29,8 @@ MirageNet therefore receives everything every player sends.
 
 When you click *Host on LAN*, MirageNet answers LAN scans on your `[Network] LanPort` (default UDP 47821). The answer
 holds the session name, your player name, the number of players and the maximum, the mode, the port, the protocol
-version, the game fingerprint and the MirageNet build id. Anyone who can reach that port can ask: everyone on your
+version, the game fingerprint, the MirageNet build id and a random number, new for every session you host, by which a
+scan recognises one session that answers from several addresses of your PC. Anyone who can reach that port can ask: everyone on your
 local network, and anyone on the internet if you forwarded the port.
 
 ### Steam lobbies

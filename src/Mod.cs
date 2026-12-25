@@ -181,6 +181,7 @@ VerboseLog=false
                 GameState.Init();
                 FrameHook.Install();
                 FrameHook.Frame += snapshot => NetService.LatestGame = snapshot;
+                FrameHook.Frame += snapshot => BackgroundSpeed.Keep(NetService.View.InSession);
                 try
                 {
                     // Before research mode, so the lobby tracker owns the CMirageArena update slot.

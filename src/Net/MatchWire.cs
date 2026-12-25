@@ -27,8 +27,16 @@ namespace MirageNet.Net
         public const byte Leave = 7;       // member -> recruiter: left the match before it started
         public const byte Start = 8;       // recruiter -> members: [settings 8][n][n x (session slot, player number)]
         public const byte Cancel = 9;      // recruiter -> members: the match was called off
+        // Coming back into a running match (MirageNet's own; the PSP had no way back, docs/RE-NOTES.md §22):
+        public const byte Running = 10;    // host -> all, every few seconds: [settings 8][round][n][n x (session slot, number, class, playing)]
+        public const byte Return = 11;     // player -> host: take my seat again: [class][deck]
+        public const byte ReturnGo = 12;   // host -> player: [settings 8][n][n x (session slot, number)][n-1 x (number, class, keyblade, deck)]
+        public const byte Seat = 13;       // host -> all: [number][session slot]: this seat now belongs to that player
 
         public const byte DenyFull = 1, DenyNotRecruiting = 2, DenyBusy = 3;
+        /// <summary>Answers to <see cref="Return"/>: the match is over or ending; nobody's seat is free; another character than
+        /// the seat's; commands the running match has not loaded; a battle that changes rooms.</summary>
+        public const byte DenyOver = 4, DenySeat = 5, DenyCharacter = 6, DenyDeck = 7, DenyRooms = 8;
 
         /// <summary>Match settings: lobby +0xB8..+0xBF (type, options, max players at +4, match index at +5...).</summary>
         public const int SettingsBytes = 8;
@@ -41,8 +49,13 @@ namespace MirageNet.Net
         /// <summary>Session slots run 0..5 (<see cref="Session.MaxSlots"/>).</summary>
         public const int MaxSessionSlots = 6;
 
-        /// <summary>The longest match message: a Start with <see cref="MaxMembers"/> members (17 bytes).</summary>
-        public const int MaxMessageBytes = 3 + SettingsBytes + 2 * MaxMembers;
+        /// <summary>A command deck as the arena's handshake carries it: 21 entries of 8 bytes, the command id first.</summary>
+        public const int DeckBytes = 0xA8, DeckEntryBytes = 8;
+        /// <summary>What the arena's set-up needs of another player: number, class, keyblade and deck.</summary>
+        public const int PlayerDataBytes = 3 + DeckBytes;
+
+        /// <summary>The longest match message: a ReturnGo with <see cref="MaxMembers"/> members.</summary>
+        public const int MaxMessageBytes = 3 + SettingsBytes + 2 * MaxMembers + (MaxMembers - 1) * PlayerDataBytes;
 
         /// <summary>settings[0] of an arena match, the only type recruited between players (terminal state 0xB).</summary>
         public const byte ArenaType = 1;
@@ -54,6 +67,29 @@ namespace MirageNet.Net
             public byte Value;           // Deny reason, Ready flag
             public byte[] MemberSlots;   // Start: session slots, recruiter first
             public byte[] MemberNumbers; // Start: player number of each (recruiter 0)
+            public byte Round;           // Running
+            public byte[] MemberClasses; // Running: 4 Ventus, 5 Aqua, 6 Terra
+            public bool[] MemberPlaying; // Running: false = the seat is free
+            public PlayerData[] Players; // Return: the sender (number 0xFF); ReturnGo: the others in the match
+        }
+
+        /// <summary>A player as the others' arenas set them up: from their handshake buffer (kind 4).</summary>
+        public sealed class PlayerData
+        {
+            public byte Number, Class, Keyblade;
+            public byte[] Deck;
+
+            /// <summary>The command ids of the deck, empty places left out.</summary>
+            public HashSet<ushort> Commands()
+            {
+                var ids = new HashSet<ushort>();
+                for (int i = 0; Deck != null && i + 1 < Deck.Length; i += DeckEntryBytes)
+                {
+                    ushort id = (ushort)(Deck[i] | Deck[i + 1] << 8);
+                    if (id != 0) ids.Add(id);
+                }
+                return ids;
+            }
         }
 
         public static byte[] RecruitMessage(byte[] settings) { return WithSettings(Recruit, settings); }
@@ -79,6 +115,45 @@ namespace MirageNet.Net
             }
             return p;
         }
+
+        public static byte[] RunningMessage(byte[] settings, byte round, IList<byte> slots, IList<byte> numbers, IList<byte> classes, IList<bool> playing)
+        {
+            CheckSettings(settings);
+            int n = slots.Count;
+            if (n < 1 || n > MaxMembers || numbers.Count != n || classes.Count != n || playing.Count != n) throw new ArgumentException("a match has 1 to " + MaxMembers + " members");
+            var p = new List<byte> { Tag, Running };
+            p.AddRange(settings);
+            p.Add(round);
+            p.Add((byte)n);
+            for (int i = 0; i < n; i++) { p.Add(slots[i]); p.Add(numbers[i]); p.Add(classes[i]); p.Add((byte)(playing[i] ? 1 : 0)); }
+            return p.ToArray();
+        }
+
+        public static byte[] ReturnMessage(byte cls, byte[] deck)
+        {
+            if (deck == null || deck.Length != DeckBytes) throw new ArgumentException("a deck is " + DeckBytes + " bytes");
+            var p = new byte[3 + DeckBytes];
+            p[0] = Tag; p[1] = Return; p[2] = cls;
+            Buffer.BlockCopy(deck, 0, p, 3, DeckBytes);
+            return p;
+        }
+
+        public static byte[] ReturnGoMessage(byte[] settings, IList<byte> slots, IList<byte> numbers, IList<PlayerData> others)
+        {
+            byte[] start = StartMessage(settings, slots, numbers); // the same head, checked there
+            if (others == null || others.Count != slots.Count - 1) throw new ArgumentException("every other member's data is needed");
+            var p = new List<byte>(start);
+            p[1] = ReturnGo;
+            foreach (PlayerData d in others)
+            {
+                if (d == null || d.Deck == null || d.Deck.Length != DeckBytes) throw new ArgumentException("a deck is " + DeckBytes + " bytes");
+                p.Add(d.Number); p.Add(d.Class); p.Add(d.Keyblade);
+                p.AddRange(d.Deck);
+            }
+            return p.ToArray();
+        }
+
+        public static byte[] SeatMessage(byte number, byte slot) { return new[] { Tag, Seat, number, slot }; }
 
         /// <summary>True if <paramref name="payload"/> is a match message (it starts with <see cref="Tag"/>).</summary>
         public static bool IsMatch(byte[] payload)
@@ -117,6 +192,55 @@ namespace MirageNet.Net
                     if (payload.Length != 3 || payload[2] > 1) return false;
                     m.Value = payload[2];
                     break;
+                case Running:
+                {
+                    if (payload.Length < 4 + SettingsBytes) return false;
+                    int n = payload[3 + SettingsBytes];
+                    if (n < 1 || n > MaxMembers || payload.Length != 4 + SettingsBytes + 4 * n) return false;
+                    m.Settings = Slice(payload, 2, SettingsBytes);
+                    m.Round = payload[2 + SettingsBytes];
+                    m.MemberSlots = new byte[n]; m.MemberNumbers = new byte[n]; m.MemberClasses = new byte[n]; m.MemberPlaying = new bool[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        int at = 4 + SettingsBytes + 4 * i;
+                        if (!AddMember(m, i, payload[at], payload[at + 1]) || !IsClass(payload[at + 2]) || payload[at + 3] > 1) return false;
+                        m.MemberClasses[i] = payload[at + 2];
+                        m.MemberPlaying[i] = payload[at + 3] == 1;
+                    }
+                    if (m.MemberNumbers[0] != 0) return false; // the host is listed first
+                    break;
+                }
+                case Return:
+                    if (payload.Length != 3 + DeckBytes || !IsClass(payload[2])) return false;
+                    m.Players = new[] { new PlayerData { Number = 0xFF, Class = payload[2], Deck = Slice(payload, 3, DeckBytes) } };
+                    break;
+                case ReturnGo:
+                {
+                    if (payload.Length < 3 + SettingsBytes) return false;
+                    int n = payload[2 + SettingsBytes];
+                    if (n < 2 || n > MaxMembers || payload.Length != 3 + SettingsBytes + 2 * n + (n - 1) * PlayerDataBytes) return false;
+                    m.Settings = Slice(payload, 2, SettingsBytes);
+                    m.MemberSlots = new byte[n];
+                    m.MemberNumbers = new byte[n];
+                    for (int i = 0; i < n; i++)
+                        if (!AddMember(m, i, payload[3 + SettingsBytes + 2 * i], payload[4 + SettingsBytes + 2 * i])) return false;
+                    if (m.MemberNumbers[0] != 0) return false;
+                    m.Players = new PlayerData[n - 1];
+                    for (int i = 0; i < n - 1; i++)
+                    {
+                        int at = 3 + SettingsBytes + 2 * n + i * PlayerDataBytes;
+                        var d = new PlayerData { Number = payload[at], Class = payload[at + 1], Keyblade = payload[at + 2], Deck = Slice(payload, at + 3, DeckBytes) };
+                        if (Array.IndexOf(m.MemberNumbers, d.Number) < 0 || !IsClass(d.Class)) return false;
+                        for (int j = 0; j < i; j++) if (m.Players[j].Number == d.Number) return false;
+                        m.Players[i] = d;
+                    }
+                    break;
+                }
+                case Seat:
+                    if (payload.Length != 4 || payload[2] >= MaxMembers || payload[3] >= MaxSessionSlots) return false;
+                    m.MemberNumbers = new[] { payload[2] };
+                    m.MemberSlots = new[] { payload[3] };
+                    break;
                 case Start:
                 {
                     if (payload.Length < 3 + SettingsBytes) return false;
@@ -126,14 +250,7 @@ namespace MirageNet.Net
                     m.MemberSlots = new byte[n];
                     m.MemberNumbers = new byte[n];
                     for (int i = 0; i < n; i++)
-                    {
-                        byte slot = payload[3 + SettingsBytes + 2 * i], number = payload[4 + SettingsBytes + 2 * i];
-                        if (slot >= MaxSessionSlots || number >= MaxMembers) return false;
-                        for (int j = 0; j < i; j++)
-                            if (m.MemberSlots[j] == slot || m.MemberNumbers[j] == number) return false;
-                        m.MemberSlots[i] = slot;
-                        m.MemberNumbers[i] = number;
-                    }
+                        if (!AddMember(m, i, payload[3 + SettingsBytes + 2 * i], payload[4 + SettingsBytes + 2 * i])) return false;
                     if (m.MemberNumbers[0] != 0) return false; // the recruiter is listed first, as player 0
                     break;
                 }
@@ -143,6 +260,20 @@ namespace MirageNet.Net
             message = m;
             return true;
         }
+
+        /// <summary>Member <paramref name="i"/> of a roster; false for a slot or number out of range or already taken.</summary>
+        private static bool AddMember(Message m, int i, byte slot, byte number)
+        {
+            if (slot >= MaxSessionSlots || number >= MaxMembers) return false;
+            for (int j = 0; j < i; j++)
+                if (m.MemberSlots[j] == slot || m.MemberNumbers[j] == number) return false;
+            m.MemberSlots[i] = slot;
+            m.MemberNumbers[i] = number;
+            return true;
+        }
+
+        /// <summary>A Mirage Arena class code: 4 Ventus, 5 Aqua, 6 Terra.</summary>
+        public static bool IsClass(byte cls) { return cls >= 4 && cls <= 6; }
 
         /// <summary>
         /// True if <paramref name="settings"/> are ones a recruiter sends (MatchNet.BeginRecruiting): an arena match
@@ -182,6 +313,10 @@ namespace MirageNet.Net
                 case Leave: return "leave";
                 case Start: return "start";
                 case Cancel: return "cancel";
+                case Running: return "running";
+                case Return: return "return";
+                case ReturnGo: return "return-go";
+                case Seat: return "seat";
                 default: return "kind " + kind;
             }
         }

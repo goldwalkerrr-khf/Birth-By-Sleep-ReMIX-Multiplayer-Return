@@ -25,14 +25,17 @@ namespace MirageNet.Game
         private const int Handles = 0x138;                // int[6] player handles per slot (PSP +0xB8)
         private const int Mode = 0x154;                   // 6 lobby, 7/8 matches (PSP +0xD4)
         private const int PreviousMode = 0x158;
+        private const int NetHandle = 0x1D8;              // object: its network handle (sub_1401D72F0)
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr FindFn(long slot, int alive);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SetupFn(IntPtr player, byte netId, int lobby);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SlotFn(int slot);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void ObjectFn(IntPtr obj);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr CreateFn(uint slot, int cls, uint handle);
 
         private static FindFn _find;
         private static SetupFn _setup;
+        private static CreateFn _create;
         private static SlotFn _despawnCallback; // kept alive for the patched code
         private static readonly Dictionary<long, ObjectFn> Methods = new Dictionary<long, ObjectFn>();
 
@@ -47,11 +50,15 @@ namespace MirageNet.Game
             set { *(uint*)Native.Rva(RvaManagerFlags) = value; }
         }
 
-        /// <summary>Binds sub_14026B900 (player of slot i; PSP 0x0898621C) and sub_140270EB0 (network setup; PSP 0x08989878).</summary>
+        /// <summary>
+        /// Binds sub_14026B900 (player of slot i; PSP 0x0898621C), sub_140270EB0 (network setup; PSP 0x08989878) and
+        /// sub_14026AB60 (create the character of slot i; PSP 0x08985F80).
+        /// </summary>
         public static void Bind()
         {
             _find = Bind<FindFn>(0x26B900, "40 53 48 83 EC 20 4C 8B 05 33 35 D3 10 8B DA");
             _setup = Bind<SetupFn>(0x270EB0, "40 56 48 83 EC 30 81 89 18 03 00 00 00 00 00 80");
+            _create = Bind<CreateFn>(0x26AB60, "40 57 41 56 41 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50");
             Available = true;
         }
 
@@ -167,6 +174,23 @@ namespace MirageNet.Game
             if (manager != null) *(int*)(manager + Handles + slot * 4) = 0;
             if (obj != IntPtr.Zero) Log.Info("NetPlayers: removed the remote player in net slot " + slot + " (restored PSP despawn)");
         }
+
+        /// <summary>The network handle of the character the player in net slot <paramref name="slot"/> has in this game; 0: none.</summary>
+        public static uint CharacterHandle(int slot)
+        {
+            byte* p = (byte*)_find(slot, 0);
+            return p == null ? 0 : *(uint*)(p + NetHandle);
+        }
+
+        /// <summary>Removes the character of a match player who is gone, as <see cref="Despawn"/> does.</summary>
+        public static void RemoveCharacter(int slot) { DespawnOne(slot); }
+
+        /// <summary>
+        /// Creates the character of a match player from what their game sends, the way the arena room does it for everyone
+        /// (sub_140352740): <paramref name="cls"/> must be loaded and the slot's last packet younger than 600 frames. An
+        /// older character in that slot goes. False if the game refused.
+        /// </summary>
+        public static bool CreateCharacter(int slot, int cls, uint handle) { return _create((uint)slot, cls, handle) != IntPtr.Zero; }
 
         /// <summary>The object's own kill method (vfunc +0x40: sets the "dead" bit, the object list deletes it).</summary>
         public static void Kill(IntPtr obj)

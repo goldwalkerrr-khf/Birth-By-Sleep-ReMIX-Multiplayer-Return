@@ -279,7 +279,11 @@ controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0
   these units (10 s). That addition only balances the 1 per frame the mover takes off when a packet comes every frame.
   At MirageNet's former 30 packets a second it grew by one a frame up to 8 and then dropped 9 at once: remote players
   trailed up to eight frames behind and jumped. MirageNet now sends a packet per frame and sets the budget outright
-  from the recent gaps between packets (`PlayerSync.MoveSmoothing`).
+  from the recent gaps between packets (`PlayerSync.MoveSmoothing`). A budget shorter than the frame makes the mover
+  overshoot, which needed a repair of its own (§21).
+* **A silent player's character.** The last lines of the PSP reader remove the character once nothing has come for more
+  than 600 frames (`0x089866CC`), in lobby and match alike. In matches MirageNet does it when the arena counts the
+  player as gone (§22).
 * **Weapons:** `sub_14021B570` (PSP `0x08928B10`) creates the keyblade object. It has no callers on PC (the player
   init inlines a copy). Before creating it the PSP reader loaded the sender's keyblade into a per-player resource set,
   which PC still stubs (`0x140279A30`); MirageNet loads it too (§20).
@@ -449,7 +453,7 @@ flag and library 0x18; at 0x13 they write the numbers and count and request mode
 runs, and the recruiter takes the host flag (`IsNowGameMaster` answers it). The arena room builds its match object
 with the network on (the PSP's rule, restored), and prizes are created locally. Channel A then keeps flowing (every
 arena packet stamps the slot's clock) through the map change until a lobby is back, the members sit in net slots 1–2
-(and keep them through a pause in their packets: the arena's clocks decide when a member is gone),
+(and keep them through a pause in their packets; when a member is gone, and how one comes back, is in §22),
 the player setup is completed for players the arena creates, and the prize sync is skipped. A joiner's circle entry
 does not keep the input lock. At the end the numbers, host flag and my match number are reset and A[0] is emptied.
 Recruiting anything but an arena match, or nobody having joined at the start, falls back to the solo start.
@@ -592,9 +596,21 @@ Mapped 2026-12-22 after the fifth test showed "enemy records mine 0" on the host
 * The game's other handles say the format: player word (`sub_1401AD4C0(0)`, `0x148F88068`) << 28 | object category
   (`+0x28`) << 24 | an index (prizes `0x1401CF02C`, players `0x140270E76`; a fixed gimmick `0x1402EBC6F`). The reader
   compares only the low 28 bits, so every game gives the same enemy the same index and category and its own player
-  word on top. `EnemySync` patches the stub to answer that in network games (with the table present): the index counts
-  the enemies since the match started (reset by every game at the match-mode entry), the same in every game because
-  every game spawns the same enemies in the same order.
+  word on top. `EnemySync` patches the stub to answer that in network games (with the table present).
+* **The index** is the round and the enemy's place in that round's layout file, so it does not depend on what a game went
+  through before. (Counting the enemies since the match started, as at first, goes wrong for good after one skipped or
+  repeated wave.) A round's enemies come from a layout file (`@OLO`): `sub_1401F1FD0` counts all its `m` and `b` objects
+  into the manager's `+0x5E` up front, so a round never ends between two waves. The factory stores the layout entry at
+  the enemy's `+0xA0` before it asks for the handle. The loaded layouts are a list at `*0x150F9EC10` `+0x38` (`+8` first
+  node; node `+8` next, `+0x28` file); a file has `+0x30` groups at `+0x34` (32-bit pointer, `sub_14053F640`), a group
+  (0x30 bytes) `+0x28` objects at `+0x2C`, an object 0x50 bytes. Index bits 0–9: the place; 10–15: the round; 16–21: the
+  number of objects in the file (two can be loaded at once); bit 23 instead of a place for enemies without an entry,
+  counted within the round. The id table is a hash with chains and has no limit an index could reach.
+* **Nobody writes "no enemies left".** Every living enemy writes its record; after the last one the old number stays in
+  the buffer. The manager (`*0x150F9F118`) counts the writers of a frame at `+0x6C` (its own update, task list 8, sets 0
+  before the enemies in list 9 write), so `EnemySync.Stamp` sends 0 when that is 0. `+0x64` is the manager's clock, which
+  stands still while the game is paused (`+0x58` bit 0 freezes the enemies between rounds); its low byte goes out in the
+  buffer's unused byte `+0x06`, which is how the others tell a paused game from a slow connection.
 * The writer and reader run around every enemy's state update (`0x140003A40` and siblings: vfunc 0x198, the state,
   vfunc 0x1A0). The reader skips a buffer whose `+0x02` is 1 or 3 and records older than 300 frames.
 * `+0x02` is a local mark, not something the sender says: the arena (`sub_140350B60`, PSP `0x08A463B0`, the same
@@ -713,3 +729,89 @@ writer never sent.
   player's own change (`sub_140295AF0`) loads into group 0x1450 after freeing it, and waits as long as anything in it is
   in use, which a remote player holding the same keyblade keeps up for good. While others are in the lobby, its getter
   `sub_14027AFD0` therefore answers with the next unused group of pool 5.
+
+## 21. Long frames: how one hitch froze a game
+
+Mapped 2026-12-24 after the ninth test: the second copy stood still for 25 seconds and lost its place in the match.
+
+* The mover of the other players, `sub_14026FF90`, sets the transform's velocity (`+0xB0`) to (received position
+  `+0x760` − position) / budget, the budget `+0x774` clamped to 1…8. `sub_1401E3B90` then moves the body by velocity ×
+  the object's frame time (`+0x20`; the global one is `0x14086A400`, capped at `0x14086A3F8` = 6 normal frames).
+* With a budget of 1 and a frame as long as *n* normal ones the body therefore goes *n* times the way. It ends (n − 1)
+  times the distance beyond the target, and from n > 2 on every such frame makes it worse, up to five times per frame.
+  On PSP the budget grew with the time between packets, so it never got there.
+* The test of bodies against each other, `sub_1402015D0` (`0x1401D64A0` → `0x1401F69D3` → `0x1401FEA9A` → here), walks from a
+  body's old place to its new one in steps of its radius: `(int)(distance / radius) + 1` steps (`0x1402016F1`), each
+  against every other body. A second walk of the same kind, against the bodies with flag 0x400, is at `0x1401FEDF9`. The
+  walk through the map (`0x1401FB0CE`) has a limit of 100 steps; these two have none. So a body that "moved" millions of
+  units costs seconds, the frame stays long, and the next one is five times worse.
+* *(runtime, ninth test)* The second copy's game thread spent 98% of its time in `sub_1402015D0`; the frames took 2.83 s
+  and then 15.17 s.
+* **Repairs (`LongFrames`):** the mover's share of the way is at most 1 / frame time (patch at `0x1402701A0`), so the body
+  ends at the target at the furthest; both walks take at most 100 steps.
+* **What starts it:** any hitch. Loading does it, and Windows 11 ignores the timer resolution of a program whose windows
+  are all covered, while the game paces its frames with a multimedia timer (`timeSetEvent`, thread `sub_1404F16F0`).
+  While in a session MirageNet asks Windows not to do that to the game (`BackgroundSpeed`,
+  `SetProcessInformation(ProcessPowerThrottling)`). `FrameWatch` logs every frame of half a second and more and, from
+  another thread, the code address the game sits at after 1.5 s without a frame.
+
+## 22. The rounds of a match, players who drop out, and the way back
+
+**The arena object** (`*0x150FA0758`; there is one in the lobby for phases 1 and 2 and a new one in the arena room):
+
+| Offset | Meaning |
+|---|---|
+| `+0x60` | flags: 1 online, 2 host, 0x40 another player has finished more rounds, 0x80 all have finished equally many, 0x100 all ready, 0x200 last round, 0x400 lost, 0x2000 the presence rules apply |
+| `+0x68` | timer, 3600 frames at every step; a wait that uses it up stops the match (`sub_140350DF0`) |
+| `+0x80` | phase: 1 handshake, 2 set-up, 3 arena room, 4 rounds, 5 results, 7 stopped with a message (`sub_1403540F0`) |
+| `+0x82`…`+0x85` | the step within phase 1…4 |
+| `+0xA0`…`+0xA2` | per net slot: 0 nobody, 1 there, 2 quiet (300 frames without a packet), 3 gone (600), 4 gone for good (3600) |
+| `+0xA3`, `+0xA4`, `+0xA5` | players expected (from the host's `+0x47`), there, gone |
+| `+0xA6`, `+0xA9`, `+0xAA` | the host's slot; the payload kind this object sends (4 lobby, 5 arena room); my number |
+| `+0x15C`…`+0x15F` | round, next round, rounds finished, rounds of the battle |
+
+**The steps of the rounds** (`sub_140351220`, `+0x85`): 2 unload and agree, 3 load the next round and agree, 4 its event, 5
+"ROUND n" (a joiner goes on when the host is past 5), 6 ready (90 frames, everyone at 6 or 7) and agree, 7 fight, 8 round
+over: wait until all have finished equally many, agree, and go on with finished + 1; 9…11 change of room; 12…13 the end's
+events, 14 to the results; 15 lost. A fight also ends when another player has finished more rounds (flag 0x40).
+
+**Agreeing** (`sub_1403507A0`): every step has a half-byte in the buffer (`+0xB3`…`+0xB7`). A player writes how many players
+it sees there and goes on once everyone there shows the same number and nobody is missing.
+
+**Dropping out** (`sub_140350B60`): a player whose packets stop is quiet after 300 frames and gone after 600. The others then
+set the bit of their number in `+0xB2` of their own buffers, and the player who reads its own bit stops with
+`0x1C008001`, "Connection with other players lost". The rest play on. Without the host everyone stops. The reader removes
+the gone player's character (PSP only; §10), and the HUD hides the HP ring of a player without a character
+(`sub_1403560C0`; ring *i* is parts 11 + 10*i* … 18 + 10*i* of the HUD layer `+0x284`, keyed by net slot at `+0x297 + 8i`).
+
+**Battles** (`ArenaData.bin` at `*0x150FA0768`, 16 bytes each): `+4` room, `+0x0C` rounds, `+0x0F` length of a list of rooms. Only
+the thirteenth battle has such a list and changes rooms between its rounds.
+
+*(runtime, ninth test)* Both games had each wave on screen within 0.2 s of each other, and a wave takes 0.1…0.7 s to
+appear. The 3…6 s between the last kill of a wave and the next one are the game's own.
+
+**What MirageNet adds** (none of it existed on PSP):
+
+* **A pause is not a loss** (`PlayerHold`): while a player's MirageNet still answers in the session, their slot's clock is
+  held for up to 30 s; the PSP's 600 frames start after that.
+* **The way back** (`MatchReturn`). The host announces every 3 s that its match runs and which seats are free, and keeps
+  everyone's handshake data from the start (character, keyblade, deck; payload kind 4 is only in the buffers for a
+  moment). A player who gets their seat runs the game's normal match start, with that data written into the others'
+  slots and every agreement answered locally. Once phase 4 begins, `+0x15D` is set to the host's round and `+0x15C`, `+0x15E`
+  to the one before (all three: with fewer rounds finished than the others the game ends the round at once). Until it
+  fights in the same round as everyone else the game goes out with payload kind 0, so nobody waits for it. A player more
+  than one round behind takes the host's number of finished rounds at step 8, where the game would otherwise wait for a
+  number that never comes again.
+* **Taking a player back** (`MatchReturn.TakesBack`): a slot that is gone goes back to "there" only while both sides are at step
+  7 of the same round, the one step where nobody waits for anybody.
+* **Their character** (`MatchReturn.FigureOf`): removed when they are gone, as on PSP, and created again with the arena room's
+  own function (`sub_14026AB60`) when they are back. It has to be a new one even after a short absence: a network handle
+  holds the number the player's own game gave their character (`sub_140270E30`), and after the lobby that is another one. The
+  HUD never shows a hidden ring again, so MirageNet shows its parts.
+* **Enemies only one game still has** (`EnemySync.LetOrphansDie`): a player who comes back spawns the round's first waves again,
+  and one whose game hung may have missed the last hits. An enemy the host does not report dies here after a second if
+  it comes before one the host already reported, else after five, counted on the host's world clock (§16).
+* **Limits:** the same character, and no command that was not in the deck at the start, because the others' games loaded
+  exactly those. Not the battle that changes rooms. Not without the host. With three players, one who came back while
+  another was missing has an arena without that player, so that seat stays closed (`MatchRules.SeatsTaken`); two such players
+  would wait for each other's agreement for good.

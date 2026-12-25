@@ -234,7 +234,11 @@ namespace MirageNet.UI
             _joinMatch.Text = "Join arena match";
             _joinMatch.AutoSize = true;
             _joinMatch.Enabled = false;
-            _joinMatch.Click += (s, e) => { if (_joinMatchSlot >= 0) MatchNet.RequestJoin(_joinMatchSlot); };
+            _joinMatch.Click += (s, e) =>
+            {
+                if (MatchNet.CanLeave) LeaveMatch();
+                else if (_joinMatchSlot >= 0) MatchNet.RequestJoin(_joinMatchSlot);
+            };
             arenaButtons.Controls.Add(_joinMatch);
             arena.Controls.Add(arenaButtons);
             var testing = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
@@ -529,23 +533,28 @@ namespace MirageNet.UI
             finally { _syncing = false; }
         }
 
+        /// <summary>The same button during a match: leave it, after a question.</summary>
+        private void LeaveMatch()
+        {
+            string question = MatchNet.IsHost ? "Leave the match? It ends for everyone." : "Leave the match? You can rejoin it later.";
+            if (MessageBox.Show(this, question, "Mirage Link", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                MatchNet.LeaveMatch();
+        }
+
         /// <summary>The "Join" button for a match another player recruits for, and what MatchNet is doing.</summary>
         private void UpdateMatch(NetView v)
         {
-            MatchNet.Recruitment[] open = MatchNet.Recruitments;
-            MatchNet.Recruitment pick = null;
-            foreach (MatchNet.Recruitment r in open)
-            {
-                if (r.Slot == v.LocalSlot) continue;
-                if (pick == null || r.Slot < pick.Slot) pick = r;
-            }
+            MatchNet.Recruitment pick = MatchNet.Offer(v.LocalSlot);
             string name = null;
             if (pick != null) foreach (Member m in v.Members) if (m.Slot == pick.Slot) name = m.Name;
             _joinMatchSlot = pick != null && name != null ? pick.Slot : -1;
-            string text = _joinMatchSlot >= 0 ? "Join " + name + "'s arena match" : "Join arena match";
+            bool rejoin = pick != null && pick.Running;
+            bool canLeave = MatchNet.CanLeave;
+            string text = canLeave ? "Leave the match" : _joinMatchSlot >= 0 ? (rejoin ? "Rejoin " : "Join ") + name + "'s arena match" : "Join arena match";
             if (_joinMatch.Text != text) _joinMatch.Text = text;
-            _joinMatch.Enabled = MatchNet.Installed && _joinMatchSlot >= 0 && MatchNet.CanJoin;
+            _joinMatch.Enabled = MatchNet.Installed && (canLeave || (_joinMatchSlot >= 0 && MatchNet.CanJoin));
             string status = !MatchNet.Installed ? "" : MatchNet.Status.Length > 0 ? MatchNet.Status
+                : rejoin && _joinMatchSlot >= 0 ? name + "'s match is still running. To rejoin it, stand in the online lobby with no menu open."
                 : _joinMatchSlot >= 0 && !MatchNet.CanJoin ? name + " is recruiting. To join, stand in the online lobby with no menu open."
                 : _joinMatchSlot >= 0 ? name + " is recruiting: walk into the lit centre circle in the game to join."
                 : "To play together: one player creates a match at the lobby terminal; the others join at the centre circle.";

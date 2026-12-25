@@ -86,11 +86,16 @@ block. The PC still fills and reads the same buffers, so MirageNet re-creates th
   four-round match won together, enemies shared, results and back to the lobby. Left over: invisible bodies in the
   arena (the body colour was never sent in matches; RE-NOTES §17) and the joiner's results (RE-NOTES §18), both fixed.
   Eighth test (2026-12-24): two whole matches in a row, both bodies visible, the same results on both sides.
-* 🧪 Milestone 2c — fighting together (built 2026-12-24, not yet tested): the rest of the PSP's player writer. Health
+* ✅ Milestone 2c — fighting together (built and played 2026-12-24): the rest of the PSP's player writer. Health
   (the ally ring was always full), attack data and projectiles, targets, the group commands with their prompt to join
   (a Trinity Limit showed only its circles, and only to its owner), and reviving (RE-NOTES §19). Also a packet per frame,
-  the others' own keyblades in the lobby, and Command Styles that no longer unload each other (RE-NOTES §20).
-  Next: test those, then different characters, then two PCs. After that come Phases 4 and 5, Command Board first.
+  the others' own keyblades in the lobby, and Command Styles that no longer unload each other (RE-NOTES §20). Ninth test
+  (2026-12-24): HP rings, a Trinity Limit joined on both sides and Command Styles worked, and Ventus and Aqua played a whole
+  match. Reviving is still untested. The same change also froze the second copy for half a minute (RE-NOTES §21).
+* 🧪 Milestone 2d — staying together (built 2026-12-25, not yet tested in the game): no more freezes from long frames,
+  30 seconds of patience for a game that hangs, catching up after a longer hang, and rejoining a running match from the
+  lobby (RE-NOTES §22). Next: test that, reviving and Terra, then two PCs. After that come Phases 4 and 5, Command Board
+  first, then Rumble Racing.
 * 🧪 Mirage Link in the game (built 2026-12-22): F9 or a held Select opens every Mirage Link feature in the game's own
   window, steered with the game's buttons (RE-NOTES §15).
 
@@ -116,7 +121,7 @@ those tables, convert them to the PC formats, and ship them as an optional "PSP 
 player in a session must have (enforced by the handshake).
 
 ## Phase 7: hardening
-Reconnect after short drops, desync detection with resync, latency compensation tuning, host leaving mid-match,
+Reconnecting the session by itself after short drops, desync detection with resync, latency compensation tuning, host leaving mid-match,
 NAT edge cases on direct IP, and long-session soak tests. "Stable and consistent" is judged here against real play
 logs, not assumed.
 

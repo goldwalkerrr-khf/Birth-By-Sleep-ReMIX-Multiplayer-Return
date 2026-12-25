@@ -597,8 +597,10 @@ namespace MirageNet.Game
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PlayerFn(IntPtr player);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int PlayerValueFn(IntPtr player);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ObjectFn(int handle);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ShowPartFn(int hud, ushort part, int show);
 
         private static PlayerFn _createWeapon;
+        private static ShowPartFn _showPart;      // sub_1401A5B80: show or hide one part of a HUD layer
         private static readonly bool[] Reported = new bool[NetLib.MaxSlots];
         private static readonly int[] WeaponsCreated = new int[NetLib.MaxSlots];
         private const int WeaponLogLimit = 3;
@@ -617,6 +619,7 @@ namespace MirageNet.Game
             FindObject = handle => find(handle);
             var strength = Native.Bind<PlayerValueFn>(0x219FE0, "40 53 48 83 EC 20 48 8B D9 E8 62 B5 06 00 33 C9");
             AttackStrength = player => strength(player);
+            _showPart = Native.Bind<ShowPartFn>(0x1A5B80, "48 89 5C 24 08 57 48 83 EC 20 0F B7 FA 41 8B D8");
         }
 
         public static void ResetReports()
@@ -701,7 +704,8 @@ namespace MirageNet.Game
 
         // ---- the arena's ally rings and calls for help (docs/RE-NOTES.md §19)
         private const long RvaCockpit = 0x10FA0780;  // NetGame::CGameCockpit*: the arena's HUD, or null
-        private const int RingCount = 0x2B0, Rings = 0x290, RingBytes = 8; // each: s16 health shown, s16 maximum, s16 angle, u8, u8 player number
+        private const int RingCount = 0x2B0, Rings = 0x290, RingBytes = 8; // each: s16 health shown, s16 maximum, s16 angle, u8, u8 net slot
+        private const int HudLayer = 0x284, RingParts = 11, PartsPerRing = 10; // ring i: parts 11 + 10i ... 18 + 10i of the layer
         private const uint HelpMessage = 0x1C008202; // the arena's own message for it, which the PC never shows
 
         /// <summary>
@@ -717,9 +721,29 @@ namespace MirageNet.Game
             for (int i = 0; i < count && i < 4; i++)
             {
                 byte* ring = hud + Rings + i * RingBytes;
-                if (ring[7] != pl[Number] || *(short*)(ring + 2) == max) continue;
-                Log.Info("PlayerSync: ally ring of player " + pl[Number] + " rescaled from " + *(short*)(ring + 2) + " to " + max + " health");
+                if (ring[7] != pl[NetId] || *(short*)(ring + 2) == max) continue;
+                Log.Info("PlayerSync: ally ring of net slot " + pl[NetId] + " rescaled from " + *(short*)(ring + 2) + " to " + max + " health");
                 *(short*)(ring + 2) = max;
+                *(short*)ring = -1; // redraw at the right angle
+            }
+        }
+
+        /// <summary>
+        /// Shows the health ring of the player in net slot <paramref name="net"/> again. The HUD hides a ring (its eight
+        /// parts) once its player has no character and sent nothing for 600 frames, and has no way back; these are the parts
+        /// it shows when it adds a ring (sub_140357160). Part 2, the trail of lost health, comes with the next hit.
+        /// </summary>
+        public static void ShowRing(int net)
+        {
+            byte* hud = *(byte**)Native.Rva(RvaCockpit);
+            if (hud == null || _showPart == null) return;
+            int count = *(int*)(hud + RingCount);
+            for (int i = 0; i < count && i < 4; i++)
+            {
+                byte* ring = hud + Rings + i * RingBytes;
+                if (ring[7] != net) continue;
+                for (int part = 0; part < 8; part++)
+                    if (part != 2) _showPart(*(int*)(hud + HudLayer), (ushort)(RingParts + PartsPerRing * i + part), 1);
                 *(short*)ring = -1; // redraw at the right angle
             }
         }

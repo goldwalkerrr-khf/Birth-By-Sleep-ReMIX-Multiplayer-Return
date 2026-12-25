@@ -58,7 +58,7 @@ internal static class KeyWipeTests
     }
 
     private const byte TAccept = 2, TRefuse = 9, TProof = 11;
-    private static int _nextPort = 49700;
+    private static int _nextPort = 49700 + NetTests.PortShift;
 
     /// <summary>
     /// A guest whose attempt fails after it derived its keys (the host refuses its PROOF, the host never answers it, or

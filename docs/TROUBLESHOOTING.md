@@ -23,7 +23,8 @@ Logs are designed to be shareable, but read an excerpt before posting it ([PRIVA
 
 ## MirageNet doesn't seem to run
 
-No Mirage Link window, and **Ctrl+F12** does nothing.
+The arena terminal doesn't offer *Mirage Link*, and neither **F9** nor **Ctrl+F12** does anything. (That no window opens
+with the game is normal: Mirage Link is in the game, and its window opens only with Ctrl+F12.)
 
 | Log | Cause | Fix |
 |---|---|---|
@@ -32,10 +33,8 @@ No Mirage Link window, and **Ctrl+F12** does nothing.
 | `...: turned off ([General] Enabled=false in MirageNet.ini); nothing else runs ...` | MirageNet is switched off in the settings | Set `Enabled=true` under `[General]` in `MirageNet\MirageNet.ini` |
 | `BouncyCastle check failed, so LAN and direct-IP play are off (Steam play still works): BouncyCastle.Cryptography.dll is missing ...` or `... is not the file this MirageNet build was made with ...` (and `LAN and direct-IP play are off: ...` in the window when you host or join) | `BouncyCastle.Cryptography.dll`, the encryption library, isn't next to `MirageNet.dll`, or it is a different file (another mod's version, a damaged copy). Without it MirageNet refuses LAN and direct-IP play | Run `install.cmd` again, or copy the DLL from the same release ZIP as `MirageNet.dll` ([INSTALL.md](INSTALL.md)). Steam play doesn't need it |
 | `MirageNet failed to start; the game will run without it` | An error while starting | Report it with the "Bug report" form and the log lines around it |
-| `Could not register the Mirage Link hotkey (another program uses it)` | Another program owns Ctrl+F12 (Ctrl+F11 for the test copy) | Close that program, or keep `[UI] ShowWindow=true` so the window opens at start |
+| `Could not register the Mirage Link hotkey (another program uses it)` | Another program owns Ctrl+F12 (Ctrl+F11 for the test copy) | Use Mirage Link in the game (F9), close that program, or set `[UI] ShowWindow=true` so the window opens at start |
 | `Mirage Link window crashed` | An error in the window | Report it with the log; the game itself keeps running |
-
-The window also stays hidden with `[UI] ShowWindow=false`; Ctrl+F12 still shows it.
 
 **Ruling MirageNet out:** if the game misbehaves, hold **Shift** while it starts. MirageNet then logs one line and
 does nothing else for that run (no hooks, networking or window). `Enabled=false` under `[General]` in
@@ -147,6 +146,28 @@ with one of these reasons:
 
 `Session ended: host closed the session (...)` means the host left. On the host, the log says `player 2 left (...)`
 with a reason like those above, and `no join handshake within 10 s` drops a connection that never finished joining.
+
+## Dropped out of an arena match
+
+*Connection with other players lost* ends the match for you when nothing of you reached the others for a while: your
+connection broke, or your game hung for more than about 40 seconds. If the match still runs, the game asks **Rejoin it?**
+as soon as you are back in the lobby; later the centre circle, the arena terminal and Mirage Link offer it. If your
+connection to the session is gone too, join the session again first.
+
+| Message | Cause |
+|---|---|
+| `Could not rejoin: the match is over or about to end.` | The others finished it, or its last round is over |
+| `Could not rejoin: your place in the match is not free.` | The others still see you in it (try again in a few seconds), someone else took the place, or another player came back while you were gone and their game doesn't know you |
+| `Could not rejoin: you started the match with another character.` | Load the save of the character you started with; the others' games loaded that one. Rejoining is offered only with that character |
+| `Could not rejoin: your command deck has commands it did not have when the match started.` | Take the new commands out of your deck |
+| `Could not rejoin: this battle changes rooms, and there is no way back into it.` | Only the thirteenth battle; start it again together |
+| `The match ended before you were back in it.` | The others finished while your game was still loading |
+| `Could not get back into the match in time.` | Your game did not catch up within two minutes. Try again, and send both logs if it happens twice |
+
+When the player who created the match leaves or loses the connection, it ends for everyone: their game runs the enemies.
+
+If a game stutters or freezes in a match, the log says when and where: `FrameWatch: one frame took 2.8 s` and `FrameWatch:
+no new frame for 1.5 s; the game is at ...`. Please send those lines.
 
 ## Steam not available
 

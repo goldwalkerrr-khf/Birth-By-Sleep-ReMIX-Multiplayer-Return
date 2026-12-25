@@ -18,7 +18,7 @@ internal static class Hardening3Tests
     private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     private const int CookieType = 12, CookieLen = 32;
     private const int HelloCookieOffset = 8 + 4 + 16;
-    private static int _nextPort = 49300;
+    private static int _nextPort = 49300 + NetTests.PortShift;
     private static int Port() { return _nextPort++; }
 
     private static void Check(bool condition, string message)

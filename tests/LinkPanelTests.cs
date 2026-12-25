@@ -65,6 +65,30 @@ internal static class LinkPanelTests
         Select(p, s, "Join Aqua's arena match");
         LinkAction a = p.Confirm(s);
         Check(a.Command == LinkCommand.JoinMatch && a.Value == 1, "joining the recruiter's match");
+
+        s.OfferRejoin = true;
+        p = new LinkPanel();
+        text = p.Render(s);
+        Check(text.IndexOf("Rejoin Aqua's match") >= 0 && text.IndexOf("Rejoin Aqua's match") < text.IndexOf("Players (2)"), "a running match to go back into is the first choice");
+        Check(!text.Contains("Join Aqua's arena match"), "and is not offered twice");
+        a = p.Confirm(s);
+        Check(a.Command == LinkCommand.JoinMatch && a.Value == 1, "rejoining it");
+
+        s.OfferSlot = -1;
+        s.InMatch = true;
+        p = new LinkPanel();
+        Check(p.Render(s).Contains("> Leave the match"), "in a match, leaving it is the first choice");
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Render(s).Contains("You can rejoin it later.") && p.Render(s).Contains("> No, stay"), "after a question, with no as the answer");
+        Check(p.Confirm(s).Command == LinkCommand.None && p.Page == LinkPage.Main, "no");
+        p.Confirm(s);
+        p.Down(s);
+        s.HostsMatch = true;
+        Check(p.Render(s).Contains("It ends for everyone."), "the creator is told what it means");
+        Check(p.Confirm(s).Command == LinkCommand.LeaveMatch && p.Page == LinkPage.Main, "yes");
+        p.Confirm(s);
+        p.Down(s);
+        s.InMatch = false;
+        Check(p.Render(s).Contains("The match is over.") && p.Confirm(s).Command == LinkCommand.None, "it ended while the question was open");
     }
 
     public static void SteeringAndPages()

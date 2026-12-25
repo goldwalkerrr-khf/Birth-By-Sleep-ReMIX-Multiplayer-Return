@@ -16,7 +16,7 @@ using MirageNet.Net;
 internal static class HardeningTests
 {
     private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-    private static int _nextPort = 48960;
+    private static int _nextPort = 48960 + NetTests.PortShift;
     private static int Port() { return _nextPort++; }
 
     private static void Check(bool condition, string message)

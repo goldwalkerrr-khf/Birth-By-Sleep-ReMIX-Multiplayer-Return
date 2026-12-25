@@ -99,6 +99,14 @@ namespace MirageNet.Game
             }
             try
             {
+                LongFrames.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("LongFrames: not available (" + ex.Message + "); long frames can throw the other players far off");
+            }
+            try
+            {
                 KeybladeModels.Bind();
                 if (ResourceRoom.Installed) KeybladeModels.InstallOwnChange();
             }
@@ -580,7 +588,7 @@ namespace MirageNet.Game
         /// </summary>
         private static void ApplyRemoteSlots(bool match)
         {
-            Dictionary<int, RemoteSlots> remotes = NetService.SnapshotRemoteSlots();
+            Dictionary<int, RemoteSlots> remotes = NetService.SnapshotRemoteSlots(!match);
             // release slots of players that left; match members keep theirs through a pause in their packets
             foreach (int session in MatchRoster.Released(NetSlotOfSession.Keys, remotes.Keys, match ? MatchMembers : null))
             {
@@ -611,6 +619,20 @@ namespace MirageNet.Game
                 // A player of another character spawns only once that character's model is loaded here.
                 if (b != null && CharacterModels.Available) b = CharacterModels.HoldUntilLoaded(b);
                 byte[] a = match ? AcceptMatch(net, r.A, kv.Key == MatchNet.HostSessionSlot) : Accept(net, r.A, "A");
+                if (match && r.A != null)
+                {
+                    LeftArena[net] = !PlayerSync.IsArenaPayload(r.A); // sends, but not from the arena
+                    if (LeftArena[net] && MatchArena.InRounds) WasAway[net] = true;
+                    // A player this arena counts as gone is taken back only at the right moment (MatchReturn).
+                    if (a != null && !MatchNet.TakesPacket(net, kv.Key, a)) a = null;
+                    if (a != null)
+                    {
+                        byte[] before = LastMatchBuffer[net];
+                        Passed[net] = before == null ? 0 : (byte)(a[EnemySync.WorldClock] - before[EnemySync.WorldClock]);
+                        LastMatchBuffer[net] = a;
+                        LastMatchMs[net] = Clock.ElapsedMilliseconds;
+                    }
+                }
                 if (b != null)
                 {
                     NetLib.Write(NetLib.SlotB(net), b, NetLib.SlotBytes);
@@ -696,14 +718,24 @@ namespace MirageNet.Game
             }
             NetLib.AdvanceClocks();
 
+            // Receive first: what the others say decides whether this frame's own state may go out at all (MatchReturn).
+            for (int i = 0; i < NetLib.MaxSlots; i++) Passed[i] = 0;
+            ApplyRemoteSlots(true);
+            HoldQuietMembers();
+            MatchNet.BeforeUpdate(Peers());
+            KeepFigures();
+
             bool sync = PlayerSync.Enabled;
+            byte* mine = NetLib.SlotA(0);
             if (sync && g.HasLocalPlayer && *((byte*)g.LocalPlayer.Address + PlayerSync.Kind) == 3)
                 PlayerSync.WriteLocal(g.LocalPlayer.Address);
             // PSP NetPdpA_Send set +0x05 from the player's name option: the others' name lookup (sub_1401AD420 with
             // a count) shows a placeholder for a buffer whose +0x05 is 0.
-            NetLib.SlotA(0)[0x05] = 1;
-            NetService.PublishLocalSlots(NetLib.Copy(NetLib.SlotA(0), NetLib.SlotBytes), null);
-            ApplyRemoteSlots(true);
+            mine[0x05] = 1;
+            if (EnemySync.Installed) EnemySync.Stamp(mine);
+            byte[] buffer = NetLib.Copy(mine, NetLib.SlotBytes);
+            if (!MatchReturn.Visible(MatchArena.Object)) buffer[MatchArena.BufKind] = 0; // nobody may wait for this player
+            NetService.PublishLocalSlots(buffer, null);
             if (StyleSync.Installed)
             {
                 StyleSync.KeepOthersStyles();
@@ -716,6 +748,144 @@ namespace MirageNet.Game
                 if (p.IsRemote && !p.Dying && p.NetId >= 1 && p.NetId < NetLib.MaxSlots && SlotInUse[p.NetId])
                     PlayerSync.ReadRemote(p.Address, localState);
             });
+        }
+
+        // ---- the other members of a running match, per net slot
+        private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+        private static readonly byte[][] LastMatchBuffer = new byte[NetLib.MaxSlots][]; // the last one taken, as it came
+        private static readonly long[] LastMatchMs = new long[NetLib.MaxSlots];
+        private static readonly int[] Passed = new int[NetLib.MaxSlots];                // frames of their world since the one before
+        private static readonly bool[] LeftArena = new bool[NetLib.MaxSlots];
+        private static readonly int[] HoldTold = new int[NetLib.MaxSlots];              // 0 no, 1 held, 2 given up
+        private const long QuietMs = 500, TellQuietMs = 2000;
+        private static readonly List<MatchReturn.Peer> PeerList = new List<MatchReturn.Peer>();
+
+        /// <summary>The member in net slot <paramref name="net"/> sends, but not from the arena.</summary>
+        internal static bool HasLeftArena(int net) { return LeftArena[net]; }
+
+        /// <summary>
+        /// How many frames the world of the player in net slot <paramref name="net"/> went on between the match buffer taken
+        /// this frame and the one before: 0 without a new one, and while their game is paused.
+        /// </summary>
+        internal static float WorldPassed(int net) { return Math.Min(10, Passed[net]); }
+
+        /// <summary>The other members whose buffers this game has.</summary>
+        private static List<MatchReturn.Peer> Peers()
+        {
+            PeerList.Clear();
+            int* words = (int*)Native.Rva(NetLib.RvaPlayerWords);
+            foreach (KeyValuePair<int, int> kv in NetSlotOfSession)
+            {
+                if (!MatchMembers.Contains(kv.Key) || words[kv.Value] < 0) continue;
+                PeerList.Add(new MatchReturn.Peer { Net = kv.Value, Number = words[kv.Value], Slot = NetLib.SlotA(kv.Value), Last = LastMatchBuffer[kv.Value] });
+            }
+            return PeerList;
+        }
+
+        /// <summary>
+        /// A member whose game sends nothing for a moment keeps its place in the arena while its MirageNet still answers in
+        /// the session (<see cref="PlayerHold"/>).
+        /// </summary>
+        private static void HoldQuietMembers()
+        {
+            long now = Clock.ElapsedMilliseconds;
+            NetView view = NetService.View;
+            foreach (KeyValuePair<int, int> kv in NetSlotOfSession)
+            {
+                int net = kv.Value;
+                if (!MatchMembers.Contains(kv.Key) || LastMatchBuffer[net] == null || LeftArena[net]) continue;
+                long quiet = now - LastMatchMs[net];
+                if (quiet < QuietMs)
+                {
+                    if (HoldTold[net] != 0) Log.Info("LobbyNet: net slot " + net + " sends again");
+                    HoldTold[net] = 0;
+                    continue;
+                }
+                bool inSession = false;
+                foreach (Member m in view.Members) inSession |= m.Slot == kv.Key;
+                if (PlayerHold.Holds(inSession, false, quiet))
+                {
+                    NetLib.KeepPresent(net);
+                    if (quiet < TellQuietMs || HoldTold[net] != 0) continue;
+                    HoldTold[net] = 1;
+                    Log.Info("LobbyNet: net slot " + net + "'s game stopped sending; keeping its place for up to " + PlayerHold.GraceMs / 1000 + " s");
+                }
+                else if (HoldTold[net] == 1)
+                {
+                    HoldTold[net] = 2;
+                    Log.Info("LobbyNet: net slot " + net + " sent nothing for " + quiet / 1000 + " s" + (inSession ? "" : " and left the session") + "; the arena decides now");
+                }
+            }
+        }
+
+        private static readonly bool[] MissesFigure = new bool[NetLib.MaxSlots]; // back in the match, but not yet to be seen
+        private static readonly bool[] WasAway = new bool[NetLib.MaxSlots];      // their game was out of the match since the last figure
+        private static readonly int[] FigureTries = new int[NetLib.MaxSlots], FiguresMade = new int[NetLib.MaxSlots];
+        private const int MostFigureTries = 300, MostFigures = 20;
+
+        /// <summary>The player in net slot <paramref name="net"/> was gone and is back: they need a character again.</summary>
+        internal static void NeedsFigure(int net)
+        {
+            MissesFigure[net] = true;
+            FigureTries[net] = 0;
+        }
+
+        /// <summary>Characters of players who are gone go, and those of players who are back come (<see cref="MatchReturn.FigureOf"/>).</summary>
+        private static void KeepFigures()
+        {
+            byte* arena = MatchArena.Object;
+            if (arena == null || !NetPlayers.Available) return;
+            foreach (KeyValuePair<int, int> kv in NetSlotOfSession)
+            {
+                int net = kv.Value;
+                if (net < 1 || net >= 3 || !MatchMembers.Contains(kv.Key)) continue;
+                byte* slot = NetLib.SlotA(net);
+                switch (MatchReturn.FigureOf(arena, net, slot, NetPlayers.CharacterHandle(net), MissesFigure[net], WasAway[net]))
+                {
+                    case MatchReturn.Figure.Remove:
+                        NetPlayers.RemoveCharacter(net);
+                        break;
+                    case MatchReturn.Figure.Create:
+                        if (FigureTries[net] >= MostFigureTries || FiguresMade[net] >= MostFigures) break;
+                        int cls = slot[MatchArena.BufClass];
+                        uint handle = *(uint*)(slot + MatchArena.BufHandle);
+                        if (!CharacterModels.IsLoaded(cls) || !NetPlayers.CreateCharacter(net, cls, handle))
+                        {
+                            if (++FigureTries[net] == MostFigureTries) Log.Warn("LobbyNet: net slot " + net + " can't be shown: the game makes no character of class " + cls);
+                            break; // again next frame
+                        }
+                        MatchNet.RepairMatchPlayers(); // before this frame's read below, which puts it where its player is
+                        MissesFigure[net] = WasAway[net] = false;
+                        FigureTries[net] = 0;
+                        FiguresMade[net]++;
+                        PlayerSync.ShowRing(net);
+                        Log.Info("LobbyNet: net slot " + net + " has a character again (" + CharacterModels.Describe(cls) + ", handle 0x" + handle.ToString("X") + ")");
+                        break;
+                }
+            }
+        }
+
+        /// <summary>A seat of the running match now belongs to another session slot (its player came back in a new session).</summary>
+        internal static void MoveMember(int oldSession, int newSession)
+        {
+            int net;
+            if (oldSession == newSession || !NetSlotOfSession.TryGetValue(oldSession, out net)) return;
+            NetSlotOfSession.Remove(oldSession);
+            NetSlotOfSession[newSession] = net;
+            MatchMembers.Remove(oldSession);
+            MatchMembers.Add(newSession);
+            Log.Info("LobbyNet: net slot " + net + " now follows session player " + newSession + " (was " + oldSession + ")");
+        }
+
+        private static void ForgetMatchBuffers()
+        {
+            for (int i = 0; i < NetLib.MaxSlots; i++)
+            {
+                LastMatchBuffer[i] = null;
+                LastMatchMs[i] = 0;
+                LeftArena[i] = MissesFigure[i] = WasAway[i] = false;
+                HoldTold[i] = Passed[i] = FigureTries[i] = FiguresMade[i] = 0;
+            }
         }
 
         /// <summary>The net slot of a session slot's player in the lobby, or -1.</summary>
@@ -732,6 +902,7 @@ namespace MirageNet.Game
         public static void PlaceMatchMembers(IList<int> membersInOrder)
         {
             // remember the members: in the match they keep these slots through a pause in their packets
+            ForgetMatchBuffers();
             MatchMembers.Clear();
             foreach (int session in membersInOrder) MatchMembers.Add(session);
             Dictionary<int, int> placed = MatchRoster.PlaceMembers(NetSlotOfSession, membersInOrder, NetLib.MaxSlots);
@@ -876,6 +1047,7 @@ namespace MirageNet.Game
         private static void ResetRemote()
         {
             MatchMembers.Clear(); // no match any more: nobody keeps a net slot without sending
+            ForgetMatchBuffers();
             if (NetSlotOfSession.Count == 0 && !SlotInUse[GhostSlot]) return;
             foreach (int net in NetSlotOfSession.Values) SlotInUse[net] = false;
             NetSlotOfSession.Clear();

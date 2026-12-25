@@ -324,6 +324,11 @@ namespace MirageNet.Game
                     Said("join an arena match");
                     Close(); // the join asks and tells in the game's own windows
                     break;
+                case LinkCommand.LeaveMatch:
+                    Said("leave the match");
+                    Close();
+                    MatchNet.LeaveMatch();
+                    break;
                 case LinkCommand.SetCharacter:
                     byte character = (byte)a.Value;
                     bool ready = s.Ready;
@@ -403,6 +408,8 @@ namespace MirageNet.Game
                 SteamBusy = v.SteamBusy,
                 Scanning = v.Scanning,
                 CanJoinMatch = MatchNet.CanJoin,
+                InMatch = MatchNet.CanLeave,
+                HostsMatch = MatchNet.IsHost,
                 MatchStatus = MatchNet.Installed ? MatchNet.Status : "",
                 LobbyAvailable = LobbyNet.Installed,
                 Online = LobbyNet.WantOnline,
@@ -433,12 +440,10 @@ namespace MirageNet.Game
                 .Select(h => new LinkSession { Label = h.ToString(), Joinable = h.Compatible, Reason = h.Reason, Host = h.EndPoint.Address.ToString(), Port = h.EndPoint.Port }).ToArray();
 
             // another player's match to join, as the window's "Join arena match" button picks it
-            MatchNet.Recruitment pick = null;
-            foreach (MatchNet.Recruitment r in MatchNet.Recruitments)
-                if (r.Slot != v.LocalSlot && (pick == null || r.Slot < pick.Slot)) pick = r;
+            MatchNet.Recruitment pick = MatchNet.Offer(v.LocalSlot);
             if (pick != null)
                 foreach (Member m in v.Members)
-                    if (m.Slot == pick.Slot) { s.OfferSlot = pick.Slot; s.OfferName = GameUi.Name(m.Name); }
+                    if (m.Slot == pick.Slot) { s.OfferSlot = pick.Slot; s.OfferName = GameUi.Name(m.Name); s.OfferRejoin = pick.Running; }
 
             int version;
             string[] lines = NetService.RecentLines(out version);

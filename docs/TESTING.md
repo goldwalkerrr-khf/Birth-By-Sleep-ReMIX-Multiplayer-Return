@@ -9,7 +9,10 @@
 `tests/` is a standalone test program (`bin\MirageNet.Tests.exe`). It covers the wire format, reliable delivery under
 20% packet loss (including 200 KB fragmented messages), 3-player sessions with relay, rejections and timeouts, LAN
 discovery, player sync, rejoin and packed lobby buffers, the checks on arena match data from other players
-(`tests/MatchChecksTests.cs`: settings, buffers, the message queue, banner pacing, window text), the settings file
+(`tests/MatchChecksTests.cs`: settings, buffers, the message queue, banner pacing, window text), long frames
+(`tests/LongFrameTests.cs`: the patched machine code run on made-up frames), dropping out of a match and coming back
+(`tests/ReturnTests.cs`: whole matches of two and three simulated games by the arena's own rules, with a player leaving,
+hanging or returning in every round), the settings file
 (saving, kept comments, the delayed save written once on a test clock, a failed write kept and tried again with each
 change getting its own retries, updates from older versions, safe mode), the native hook and code-patch machinery
 executed for real, and the third-party
@@ -62,10 +65,15 @@ Add tests to `tests/` for anything that can be tested without the game.
 bin\MirageNet.Tests.exe                  # every test
 bin\MirageNet.Tests.exe Session          # only tests whose name contains "Session" (case ignored)
 bin\MirageNet.Tests.exe --list           # print the test names; with a filter, only the matching ones
+bin\MirageNet.Tests.exe --part 2/6       # every sixth test, from the second on
 ```
 
+The parts can run at the same time (each uses network ports of its own); six of them take about half a minute.
+
 The exit code is 0 when every test that ran passed and 1 when any failed. A filter that matches no test name, or an
-unknown option, also exits 1, so a mistyped filter in a script doesn't pass silently. `--list` exits 0.
+unknown option, also exits 1, so a mistyped filter in a script doesn't pass silently. `--list` exits 0. A test still
+running after two minutes ends the program with exit code 1 and the place where it hangs (`tests/HangWatch.cs`;
+`MIRAGENET_TEST_HANG_SECONDS` changes the limit).
 
 Every run ends with the five slowest tests and their times in milliseconds, then the pass/fail line:
 
@@ -142,6 +150,9 @@ Steam IDs. When you add a log line that might carry a name, chat text or an ID, 
 .\build.cmd                       # the test installs bin\MirageNet.dll
 powershell -ExecutionPolicy Bypass -File tools\test-install.ps1
 ```
+
+`-Part 1/4` … `-Part 4/4` run a quarter of the cases each and can run at the same time; `-Part alone` then runs the two that
+need the PC to themselves (one builds into `bin\`, one starts a process named like the game).
 
 `tools/test-install.ps1` packs the release ZIP (`tools/release/make-package.ps1`), then runs `scripts\install.ps1` and
 `scripts\uninstall.ps1` against fake game folders it creates in a temporary folder. Each fake folder holds a dummy
@@ -336,13 +347,18 @@ Research mode logs which multiplayer code paths the game runs and writes memory 
 `[Research] Enabled=true` in `MirageNet.ini` before starting the game, and back to `false` afterwards. The dumps hold
 game memory, so they are never committed or attached to public reports. See `src/Game/Research.cs`.
 
+## Making a ZIP for another PC
+
+`share.cmd` builds and packs with `tools/release/make-package.ps1`, the script the releases use, into `dist\` (ignored by
+git). Both PCs then have the same build id, which a test between two PCs needs.
+
 ## Two copies of the game on one PC
 
 `launch-instance2.cmd` starts a second, sandboxed copy of the game:
 
 * Its saves and settings live in `<game>\MirageNet\instance2\Documents`, seeded once from your save. Your real save
   folder is never written, and if the redirect fails, the copy closes itself.
-* Its Mirage Link window toggles with **Ctrl+F11**, and its Steam features are off.
+* Its Mirage Link window (if you want it) toggles with **Ctrl+F11**, and its Steam features are off.
 * Its log is `<game>\MirageNet\logs\MirageNet.instance2.log`.
 * Connect the two copies over LAN: *Host on LAN* in one, *Direct IP* `127.0.0.1:47821` in the other.
 
@@ -365,8 +381,8 @@ same MirageNet build; a mismatch is refused when connecting.
 ### Experimental: an arena match together
 
 Everything after connecting happens in the game (RE-NOTES §12 and §13). Two copies on one PC have played whole
-matches together, from the start to the results and back to the lobby. What the players see of each other's fighting is
-new and not yet tested, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md):
+matches together, from the start to the results and back to the lobby. What is not tested yet is listed in
+[KNOWN_ISSUES.md](KNOWN_ISSUES.md):
 
 1. Connect the two games (above). Walk into the Mirage Arena lobby in both: while connected, the lobby goes online by
    itself (`[Arena] AutoOnline`), and you see each other. *Ghost self-test* stays off.
@@ -397,6 +413,14 @@ button as a fallback. To call a match off, use the terminal as usual.
   `has group command 0xDF: owner player 0, phase 2, members .../...`.
 * **Reviving:** let one player run out of health while the other is up. The other gets the game's banner, walks over,
   uses the command that appears and presses the button until the gauge is full (`can be helped up`, `is up again`).
+* **Dropping out and rejoining:** in the copy that joined, open Mirage Link in the match (F9) and choose *Leave the
+  match*. The other copy plays on; after 10 seconds the figure and the HP ring of the player who left should be gone. Back
+  in the lobby the centre circle, the terminal and Mirage Link offer *Rejoin*: your game should load the arena, go
+  straight to the round the other is in, and both should see each other again (`MatchReturn: ... back in the match`, on the
+  other side `is back in the match` and `has a character again`). Try it in different rounds, also between two rounds, and
+  once by closing the copy altogether, starting it again and joining the session again.
+* **A long match:** neither copy should stutter or freeze any more, also while the other one's window covers it. Every
+  frame of half a second or more is logged (`FrameWatch: ...`), and the frame rate at the end of the match.
 * **Command Styles on both sides at once:** neither change should end the other's effects.
 * **Other characters:** Terra and Aqua, against each other and with Ventus, each with their own keyblade. In the lobby
   the log says `KeybladeModels: loading keyblade ...` and `is loaded`. Change your keyblade there too.
