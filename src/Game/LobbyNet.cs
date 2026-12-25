@@ -152,6 +152,14 @@ namespace MirageNet.Game
             }
             try
             {
+                if (MatchNet.Installed) RaceMatch.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("RaceMatch: the log will say less about races (" + ex.Message + ")");
+            }
+            try
+            {
                 if (GameUi.Available) InGameLink.Install();
             }
             catch (Exception ex)
@@ -187,7 +195,8 @@ namespace MirageNet.Game
 
         private static string Describe(IntPtr lobby, int state)
         {
-            if (MatchNet.Active) return MatchNet.IsBoard ? "At the Command Board with the other players." : "In an arena match with the other players.";
+            if (MatchNet.Active) return MatchNet.IsBoard ? "At the Command Board with the other players." :
+                MatchNet.IsRace ? "In a race with the other players." : "In an arena match with the other players.";
             if (lobby == IntPtr.Zero) return "Not in the Mirage Arena lobby.";
             NetView v = NetService.View;
             bool session = v.InSession && v.Joined;
@@ -701,13 +710,14 @@ namespace MirageNet.Game
         /// <summary>Whether the sender of a buffer is in the kind of match that runs here.</summary>
         private static bool IsMatchPayload(byte[] buffer)
         {
-            return MatchNet.IsBoard ? buffer[1] == BoardMatch.Kind : PlayerSync.IsArenaPayload(buffer);
+            return MatchNet.IsBoard ? buffer[1] == BoardMatch.Kind : MatchNet.IsRace ? buffer[1] == RaceMatch.Kind : PlayerSync.IsArenaPayload(buffer);
         }
 
         /// <summary>A match buffer if <see cref="PlayerSync.AcceptMatchBuffer(byte[], bool)"/> takes it, else null (logged once per slot).</summary>
         private static byte[] AcceptMatch(int net, byte[] buffer, bool fromHost)
         {
-            if (buffer == null || (MatchNet.IsBoard ? BoardMatch.Accepts(buffer, fromHost) : PlayerSync.AcceptMatchBuffer(buffer, fromHost))) return buffer;
+            if (buffer == null || (MatchNet.IsBoard ? BoardMatch.Accepts(buffer, fromHost) : MatchNet.IsRace ? RaceMatch.Accepts(buffer, fromHost) :
+                PlayerSync.AcceptMatchBuffer(buffer, fromHost))) return buffer;
             if (!IsMatchPayload(buffer)) return null; // not (or no longer) in the match: expected, not logged
             if (!RejectLogged[net])
             {
@@ -739,9 +749,9 @@ namespace MirageNet.Game
             for (int i = 0; i < NetLib.MaxSlots; i++) Passed[i] = 0;
             ApplyRemoteSlots(true);
             HoldQuietMembers();
-            if (MatchNet.IsBoard)
+            if (MatchNet.HasOwnNetcode)
             {
-                TickBoard();
+                TickOwnNetcode();
                 return;
             }
             DropLeavers();
@@ -792,25 +802,33 @@ namespace MirageNet.Game
         }
 
         /// <summary>
-        /// A frame of a Command Board game: the board's own network code fills A[0] and reads the others' buffers; they only
-        /// have to get there. Nothing may be written into them where the game has something (BoardMatch says where).
+        /// A frame of a Command Board game or a race: the game's own network code fills A[0] and reads the others' buffers;
+        /// they only have to get there. Nothing may be written into them where the game has something (BoardMatch says where
+        /// a board leaves room; a race's buffers stay as they are).
         /// </summary>
-        private static void TickBoard()
+        private static void TickOwnNetcode()
         {
+            bool board = MatchNet.IsBoard;
             byte* mine = NetLib.SlotA(0);
+            NetView view = NetService.View;
             foreach (KeyValuePair<int, int> kv in NetSlotOfSession)
             {
                 int net = kv.Value;
                 if (!MatchMembers.Contains(kv.Key)) continue;
-                BoardMatch.Compare(NetLib.SlotA(net), net);
-                // Someone who quit the board: the others' games say so now instead of standing still for ten seconds.
-                AwayFrames[net] = LeftArena[net] && BoardMatch.Network != null ? AwayFrames[net] + 1 : 0;
+                if (board) BoardMatch.Compare(NetLib.SlotA(net), net);
+                // Someone who quit, or left the session: the others' games say so now instead of waiting ten seconds or a minute.
+                bool inSession = false;
+                foreach (Member m in view.Members) inSession |= m.Slot == kv.Key;
+                bool away = MatchReturn.IsAway(LastMatchBuffer[net] != null, LeftArena[net], inSession) && (!board || BoardMatch.Network != null);
+                AwayFrames[net] = away ? AwayFrames[net] + 1 : 0;
                 if (AwayFrames[net] != MatchReturn.LeaveFrames) continue;
-                NetLib.CountAsSilent(net);
-                Log.Info("LobbyNet: net slot " + net + " is not at the board any more");
+                if (board) NetLib.CountAsSilent(net);
+                else NetLib.CountAsSilent(net, RaceMatch.LeftAge);
+                Log.Info("LobbyNet: net slot " + net + (board ? " is not at the board any more" : " is not in the race any more"));
             }
             mine[0x05] = 1; // the name in the buffer may be shown
-            BoardMatch.BeforeSend(mine);
+            if (board) BoardMatch.BeforeSend(mine);
+            else RaceMatch.LogState(mine);
             NetService.PublishLocalSlots(NetLib.Copy(mine, NetLib.SlotBytes), null);
         }
 

@@ -527,13 +527,18 @@ internal static unsafe class BoardTests
         byte[] odd = MatchWire.BoardSettings(0, 0);
         odd[5] = 7; Check(!MatchWire.ValidSettings(odd), "an eighth board");
         odd[5] = 0; odd[6] = 3; Check(!MatchWire.ValidSettings(odd), "a fourth length");
-        odd[6] = 0; odd[4] = 2; Check(!MatchWire.ValidSettings(odd), "not as many players as the board is for");
-        Check(MatchWire.What(new byte[] { 1, 1, 1, 0, 3, 0, 0, 0 }) == "arena match" && MatchWire.What(null) == "arena match" && !MatchWire.IsShared(0) && !MatchWire.IsShared(3), "the other kinds");
-        foreach (string board in MatchWire.BoardNames)
+        odd[6] = 0; odd[4] = 2; Check(MatchWire.ValidSettings(odd) && MatchWire.Places(odd) == 2, "the terminal also makes a game for two of a board for three");
+        odd[4] = 4; Check(!MatchWire.ValidSettings(odd), "but not for four");
+        odd[4] = 1; Check(!MatchWire.ValidSettings(odd), "or for one");
+        odd = MatchWire.BoardSettings(1, 0);
+        odd[4] = 3; Check(!MatchWire.ValidSettings(odd), "or for three where two fit");
+        Check(MatchWire.What(new byte[] { 1, 1, 1, 0, 3, 0, 0, 0 }) == "arena match" && MatchWire.What(null) == "arena match" && !MatchWire.IsShared(0) && !MatchWire.IsShared(4), "the other kinds");
+        for (int board = 0; board < MatchWire.BoardNames.Length; board++)
             for (int joined = 0; joined < 3; joined++)
-                foreach (string line in MatchRules.StartQuestion(board, joined, 3).Split('\n')) Check(line.Length <= 46, "fits the game's box: " + line);
-        Check(MatchRules.StartQuestion("Toon Board", 1, 3) == "1 player has joined, the computer fills in.\nStart on the Toon Board?", "one free place");
-        Check(MatchRules.StartQuestion("Royal Board", 1, 2) == "1 player has joined.\nStart on the Royal Board?", "none");
+                foreach (string line in MatchRules.StartQuestion(MatchWire.BoardSettings(board, 0), joined).Split('\n')) Check(line.Length <= 46, "fits the game's box: " + line);
+        Check(MatchRules.StartQuestion(MatchWire.BoardSettings(3, 0), 1) == "1 player has joined, the computer fills in.\nStart on the Toon Board?", "one free place");
+        Check(MatchRules.StartQuestion(MatchWire.BoardSettings(1, 0), 1) == "1 player has joined.\nStart on the Royal Board?", "none");
+        Check(MatchRules.StartQuestion(MatchWire.BoardSettings(6, 0), 0) == "Nobody has joined yet.\nPlay the Skull Board against the computer?", "alone");
         // a start for more players than the board has places is no start
         MatchWire.Message start;
         byte[] royal = MatchWire.BoardSettings(1, 1);

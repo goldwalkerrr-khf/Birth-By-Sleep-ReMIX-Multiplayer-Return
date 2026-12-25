@@ -1,5 +1,6 @@
 using System;
 using MirageNet.Game;
+using MirageNet.Net;
 
 /// <summary>The in-game Mirage Link's menus (LinkPanel): what it offers, how it is steered and what it shows.</summary>
 internal static class LinkPanelTests
@@ -160,9 +161,12 @@ internal static class LinkPanelTests
         // a game of Command Board: only where a match can start, a length, seven boards
         LinkState lobby = InSteamSession();
         var link = new LinkPanel();
-        Check(!Everything(link, lobby).Contains("Command Board"), "not outside the online lobby");
+        Check(!Everything(link, lobby).Contains("Play together"), "not outside the online lobby");
         lobby.CanJoinMatch = true;
-        Select(link, lobby, "Command Board together");
+        Select(link, lobby, "Play together");
+        link.Confirm(lobby);
+        Check(Everything(link, lobby).Contains("Command Board") && Everything(link, lobby).Contains("Rumble Racing"), "both games");
+        Select(link, lobby, "Command Board");
         link.Confirm(lobby);
         string boards = Everything(link, lobby);
         Check(link.Page == LinkPage.Board && boards.Contains("Length: normal") && boards.Contains("Royal Board (2 players)") && boards.Contains("Skull Board (3 players)"), boards);
@@ -172,7 +176,26 @@ internal static class LinkPanelTests
         Check(link.Render(lobby).Contains("Length: short"), "Right too, and it goes round");
         Select(link, lobby, "Toon Board");
         LinkAction board = link.Confirm(lobby);
-        Check(board.Command == LinkCommand.CreateBoard && board.Value == 3 * 256, "the fourth board, short");
+        Check(board.Command == LinkCommand.CreateMatch && BitConverter.ToString(board.Settings) == BitConverter.ToString(MatchWire.BoardSettings(3, 0)), "the fourth board, short");
+        // a race: laps, racers, four courses
+        link.Cancel();
+        Select(link, lobby, "Rumble Racing");
+        link.Confirm(lobby);
+        string courses = Everything(link, lobby);
+        Check(link.Page == LinkPage.Race && courses.Contains("Laps: 5") && courses.Contains("Racers: 6") && courses.Contains("Country Chase") && courses.Contains("Castle Circuit"), courses);
+        Select(link, lobby, "Laps: 5");
+        for (int i = 0; i < 5; i++) link.Confirm(lobby);
+        Check(link.Render(lobby).Contains("Laps: 1"), "nine laps at most, then it starts over");
+        link.Side(lobby, -1);
+        Check(link.Render(lobby).Contains("Laps: 9"), "and the other way");
+        Select(link, lobby, "Racers: 6");
+        link.Side(lobby, 1);
+        Check(link.Render(lobby).Contains("Racers: 2"), "two to six racers");
+        Select(link, lobby, "Grand Spree");
+        LinkAction race = link.Confirm(lobby);
+        Check(race.Command == LinkCommand.CreateMatch && BitConverter.ToString(race.Settings) == BitConverter.ToString(MatchWire.RaceSettings(2, 9, 2)), "the third course, nine laps, two racers");
+        foreach (string status in new[] { LinkPanel.ShortStatus(true, true, "Steam", null), LinkPanel.ShortStatus(true, false, "UDP", new string('W', 16)), LinkPanel.ShortStatus(false, false, "Steam", "") })
+            Check(status.Length + " (12/12)".Length <= LinkPanel.LineChars && !status.Contains("..") | status.StartsWith("Connecting"), "a status that is not cut: " + status);
         lobby.OfferSlot = 1; lobby.OfferName = "Aqua"; lobby.OfferWhat = "game of Command Board";
         Check(Everything(new LinkPanel(), lobby).Contains("Join Aqua's game of Command Board"), "someone else's");
 

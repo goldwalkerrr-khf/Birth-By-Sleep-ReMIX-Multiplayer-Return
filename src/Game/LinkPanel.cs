@@ -6,13 +6,13 @@ using MirageNet.Net;
 namespace MirageNet.Game
 {
     /// <summary>The pages of the in-game Mirage Link.</summary>
-    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin, ConfirmLeaveMatch, Board }
+    public enum LinkPage { Main, Host, Join, SteamList, LanList, Address, Players, Chat, Testing, ConfirmLeave, Typing, ConfirmJoin, ConfirmLeaveMatch, Games, Board, Race }
 
     /// <summary>What a choice in the in-game Mirage Link asks the game side to do.</summary>
     public enum LinkCommand
     {
         None, Close, HostSteamFriends, HostSteamPublic, HostLan, RefreshSteam, ScanLan, JoinSteam, JoinAddress, Invite,
-        Leave, JoinMatch, LeaveMatch, CreateBoard, SetCharacter, SetReady, Say, SetName, ToggleOnline, ToggleGhost, ToggleSync
+        Leave, JoinMatch, LeaveMatch, CreateMatch, SetCharacter, SetReady, Say, SetName, ToggleOnline, ToggleGhost, ToggleSync
     }
 
     public struct LinkAction
@@ -23,6 +23,7 @@ namespace MirageNet.Game
         public string Host;     // address to join
         public int Port;
         public int Value;       // character, ready (0/1), session slot of a match
+        public byte[] Settings; // of the match to recruit for
 
         public static LinkAction Of(LinkCommand c) { return new LinkAction { Command = c }; }
     }
@@ -34,14 +35,14 @@ namespace MirageNet.Game
         public byte Character = 2;          // 1 Terra, 2 Ventus, 3 Aqua
         public bool CharacterKnown;         // it is the one they play: nothing to choose
         public bool InSession, IsHost, Ready, SteamSession, SteamEnabled, SteamReady, SteamBusy, Scanning;
-        public string Status = "Not connected";
+        public string Status = "Not connected"; // in one short line
         public LinkPlayer[] Players = new LinkPlayer[0];
         public LinkSession[] SteamLobbies = new LinkSession[0];
         public LinkSession[] LanSessions = new LinkSession[0];
         public int OfferSlot = -1;          // a player recruiting for an arena match (session slot), -1 none
         public bool OfferRejoin;            // ... whose match already runs, and this player has a seat in it to go back to
         public string OfferName = "";
-        public string OfferWhat = "arena match"; // or "game of Command Board"
+        public string OfferWhat = "arena match"; // or "game of Command Board", "game of Rumble Racing"
         public bool CanJoinMatch;
         public bool InMatch, HostsMatch;    // a match runs that this player can leave; it is their own
         public string MatchStatus = "";
@@ -72,8 +73,8 @@ namespace MirageNet.Game
     /// the Mirage Link window offers: name, character and ready; hosting on Steam (friends or public) or on the LAN or
     /// internet; joining a Steam lobby, a LAN session or an address; inviting Steam friends; the players with their
     /// ping and where they are; chat (quick lines with the pad, any text with the keyboard); joining another player's
-    /// match, or leaving a running one; recruiting for a game of Command Board; leaving; and the testing switches. The game side shows <see cref="Render"/> in one of the game's
-    /// own windows and feeds it the game's buttons.
+    /// match, or leaving a running one; recruiting for a game of Command Board or a race; leaving; and the testing
+    /// switches. The game side shows <see cref="Render"/> in one of the game's own windows and feeds it the game's buttons.
     /// </summary>
     public sealed class LinkPanel
     {
@@ -93,7 +94,8 @@ namespace MirageNet.Game
             public LinkPage To;
             public bool Opens;          // goes to page To
             public bool Inert;          // shown only (players)
-            public bool Turns;          // Confirm or Left/Right changes it in place (the board's length)
+            public Setting Turns;       // Confirm or Left/Right changes it in place
+            public byte[] Settings;     // of a match to recruit for
             public LinkSession Session;
             public int Value;
             public string Text;
@@ -107,7 +109,9 @@ namespace MirageNet.Game
         private readonly int[] _address = { 127, 0, 0, 1, 7777 };
         private int _field;
         private LinkSession _joining;   // the session the join question is about
+        private enum Setting { None, Length, Laps, Racers }
         private int _length = 1;        // of a board game
+        private int _laps = 5, _racers = MatchWire.MostRacers; // of a race; the game's own choice at the terminal
         private static readonly string[] Lengths = { "short", "normal", "long" };
 
         public LinkPage Page { get { return _page; } }
@@ -169,7 +173,7 @@ namespace MirageNet.Game
                     if (s.OfferSlot >= 0 && !s.OfferRejoin)
                         items.Add(Do("Join " + s.OfferName + "'s " + s.OfferWhat + (s.CanJoinMatch ? "" : " (in the online lobby)"),
                                      LinkCommand.JoinMatch, s.OfferSlot));
-                    if (s.CanJoinMatch) items.Add(Go("Command Board together", LinkPage.Board));
+                    if (s.CanJoinMatch) items.Add(Go("Play together", LinkPage.Games));
                     if (!s.CharacterKnown) items.Add(Do("Character: " + CharacterName(s.Character), LinkCommand.SetCharacter, NextCharacter(s.Character, 1)));
                     if (s.InSession) items.Add(Do("Ready: " + (s.Ready ? "yes" : "no"), LinkCommand.SetReady, s.Ready ? 0 : 1));
                     items.Add(Go("Chat", LinkPage.Chat));
@@ -179,10 +183,22 @@ namespace MirageNet.Game
                     items.Add(Go("Testing options", LinkPage.Testing));
                     items.Add(Do("Close", LinkCommand.Close, 0));
                     break;
+                case LinkPage.Games:
+                    items.Add(Go("Command Board", LinkPage.Board));
+                    items.Add(Go("Rumble Racing", LinkPage.Race));
+                    items.Add(new Item { Label = "Arena matches: at the terminal", Inert = true });
+                    items.Add(Back());
+                    break;
                 case LinkPage.Board:
-                    items.Add(new Item { Label = "Length: " + Lengths[_length], Turns = true });
+                    items.Add(new Item { Label = "Length: " + Lengths[_length], Turns = Setting.Length });
                     for (int i = 0; i < MatchWire.BoardNames.Length; i++)
-                        items.Add(Do(MatchWire.BoardNames[i] + " (" + MatchWire.BoardPlayers(i) + " players)", LinkCommand.CreateBoard, i * 256 + _length));
+                        items.Add(Recruit(MatchWire.BoardNames[i] + " (" + MatchWire.BoardPlayers(i) + " players)", MatchWire.BoardSettings(i, _length)));
+                    items.Add(Back());
+                    break;
+                case LinkPage.Race:
+                    items.Add(new Item { Label = "Laps: " + _laps, Turns = Setting.Laps });
+                    items.Add(new Item { Label = "Racers: " + _racers + " (free places: computer)", Turns = Setting.Racers });
+                    for (int i = 0; i < MatchWire.CourseNames.Length; i++) items.Add(Recruit(MatchWire.CourseNames[i], MatchWire.RaceSettings(i, _laps, _racers)));
                     items.Add(Back());
                     break;
                 case LinkPage.Host:
@@ -255,10 +271,19 @@ namespace MirageNet.Game
 
         private static Item Go(string label, LinkPage to, string text = null) { return new Item { Label = label, Opens = true, To = to, Text = text }; }
         private static Item Do(string label, LinkCommand c, int value) { return new Item { Label = label, Command = c, Value = value }; }
+        private static Item Recruit(string label, byte[] settings) { return new Item { Label = label, Command = LinkCommand.CreateMatch, Settings = settings }; }
         private static Item Back(string label = "Back") { return new Item { Label = label, Opens = true, To = (LinkPage)(-1) }; }
         private static Item Join(LinkSession l)
         {
             return new Item { Label = l.Label, Command = l.Id != 0 ? LinkCommand.JoinSteam : LinkCommand.JoinAddress, Session = l };
+        }
+
+        /// <summary>The session in one line that fits the window: that it is one's own, or whose it is.</summary>
+        public static string ShortStatus(bool joined, bool isHost, string transport, string hostName)
+        {
+            if (!joined) return "Connecting via " + transport + "...";
+            if (isHost) return "You host this session (" + transport + ")";
+            return string.IsNullOrEmpty(hostName) ? "Connected (" + transport + ")" : "In " + hostName + "'s session (" + transport + ")";
         }
 
         private static string OnOff(bool on) { return on ? "on" : "off"; }
@@ -298,11 +323,20 @@ namespace MirageNet.Game
                 return default(LinkAction);
             }
             List<Item> items = Items(s);
-            if (_cursor < items.Count && items[_cursor].Turns) _length = (_length + step + Lengths.Length) % Lengths.Length;
+            if (_cursor < items.Count) Turn(items[_cursor].Turns, step);
             if (_cursor < items.Count && items[_cursor].Command == LinkCommand.SetCharacter)
                 return new LinkAction { Command = LinkCommand.SetCharacter, Value = NextCharacter(s.Character, step) };
             return default(LinkAction);
         }
+
+        private void Turn(Setting what, int step)
+        {
+            if (what == Setting.Length) _length = Wrap(_length + step, 0, Lengths.Length - 1);
+            if (what == Setting.Laps) _laps = Wrap(_laps + step, 1, MatchWire.MostLaps);
+            if (what == Setting.Racers) _racers = Wrap(_racers + step, MatchWire.FewestRacers, MatchWire.MostRacers);
+        }
+
+        private static int Wrap(int v, int min, int max) { return v < min ? max : v > max ? min : v; }
 
         /// <summary>The shoulder buttons change an address field by 10 (the port by 100).</summary>
         public void Shoulder(int step) { if (_page == LinkPage.Address) ChangeField(step * (_field == 4 ? 100 : 10)); }
@@ -326,7 +360,7 @@ namespace MirageNet.Game
             if (_cursor >= items.Count) _cursor = items.Count - 1;
             Item it = items[_cursor];
             if (it.Inert) return default(LinkAction);
-            if (it.Turns) return Side(s, 1);
+            if (it.Turns != Setting.None) return Side(s, 1);
             if (it.Opens)
             {
                 if ((int)it.To < 0) return Cancel();
@@ -346,6 +380,8 @@ namespace MirageNet.Game
                     return new LinkAction { Command = LinkCommand.JoinAddress, Host = it.Session.Host, Port = it.Session.Port };
                 case LinkCommand.Say:
                     return new LinkAction { Command = LinkCommand.Say, Text = it.Text };
+                case LinkCommand.CreateMatch:
+                    return new LinkAction { Command = it.Command, Settings = it.Settings };
                 case LinkCommand.Leave:
                 case LinkCommand.LeaveMatch:
                     Home();
@@ -426,7 +462,9 @@ namespace MirageNet.Game
                     if (s.MatchStatus.Length > 0) head.Add(s.MatchStatus);
                     break;
                 case LinkPage.Host: head.Add("Host a session for others to join:"); break;
-                case LinkPage.Board: head.Add("Choose a board to recruit others for it:"); break;
+                case LinkPage.Games: head.Add("Play together:"); break;
+                case LinkPage.Board: head.Add("Choose a board:"); break;
+                case LinkPage.Race: head.Add("Choose a course:"); break;
                 case LinkPage.Join: head.Add("Join a session:"); break;
                 case LinkPage.SteamList: head.Add(s.SteamLobbies.Length == 0 ? (s.SteamBusy ? "Looking for Steam lobbies..." : "No Steam lobbies found.") : "Steam lobbies:"); break;
                 case LinkPage.LanList: head.Add(s.LanSessions.Length == 0 ? (s.Scanning ? "Looking on the LAN..." : "No LAN sessions found.") : "LAN sessions:"); break;

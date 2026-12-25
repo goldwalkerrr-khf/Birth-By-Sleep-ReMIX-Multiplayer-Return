@@ -319,9 +319,9 @@ namespace MirageNet.Game
                     NetService.Enqueue(() => NetService.LeaveSession("left"));
                     Said("leave the session");
                     break;
-                case LinkCommand.CreateBoard:
-                    MatchNet.RequestBoard(a.Value / 256, a.Value % 256);
-                    Said("recruit for Command Board");
+                case LinkCommand.CreateMatch:
+                    MatchNet.RequestMatch(a.Settings);
+                    Said("recruit for a " + MatchWire.What(a.Settings));
                     Close();
                     break;
                 case LinkCommand.JoinMatch:
@@ -407,7 +407,6 @@ namespace MirageNet.Game
                 CharacterKnown = NetService.CharacterKnown,
                 InSession = v.InSession,
                 IsHost = v.IsHost,
-                Status = v.InSession ? v.Status : "Not connected",
                 SteamSession = v.SteamLobby != 0,
                 SteamEnabled = NetService.SteamEnabled,
                 SteamReady = v.SteamReady,
@@ -440,6 +439,11 @@ namespace MirageNet.Game
                 });
             }
             s.Players = players.ToArray();
+            if (v.InSession)
+            {
+                LinkPlayer host = players.Find(p => p.Host);
+                s.Status = LinkPanel.ShortStatus(v.Joined, v.IsHost, v.TransportName, host == null ? null : host.Name);
+            }
             s.SteamLobbies = NetService.SteamLobbies.OrderBy(l => l.Compatible ? 0 : 1)
                 .Select(l => new LinkSession { Label = l.ToString(), Joinable = l.Compatible, Reason = l.Reason, Id = l.Id }).ToArray();
             s.LanSessions = NetService.LanHosts.OrderBy(h => h.Compatible ? 0 : 1)

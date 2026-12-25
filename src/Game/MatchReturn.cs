@@ -360,6 +360,16 @@ namespace MirageNet.Game
         public const int LeaveFrames = 60;
 
         /// <summary>
+        /// Whether a member of a board or race, whose own netcode runs the match, is out of it: they left the session, or their
+        /// game sends something else. Only once it <paramref name="hasBeenThere"/>: at the start every game comes at its own
+        /// time, and one that is a second late has not left.
+        /// </summary>
+        public static bool IsAway(bool hasBeenThere, bool sendsSomethingElse, bool inSession)
+        {
+            return hasBeenThere && (sendsSomethingElse || !inSession);
+        }
+
+        /// <summary>
         /// Whether the player in net slot <paramref name="net"/>, whose game has said for <paramref name="awayFrames"/> frames
         /// that it is not in the match (they left, or it stopped), is to be gone for this arena now. The rule for a lost
         /// connection, 600 frames without a packet, had everyone wait for them at the end of the round (12 s in the tenth

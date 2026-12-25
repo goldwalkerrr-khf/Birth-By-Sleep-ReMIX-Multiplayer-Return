@@ -139,8 +139,8 @@ namespace MirageNet.Game
         /// </summary>
         public static void KeepPresent(int i) { *((float*)Native.Rva(RvaLastTime) + i) = Clock; }
 
-        /// <summary>Player <paramref name="i"/> is not there any more: for the game their last packet is 600 frames old.</summary>
-        public static void CountAsSilent(int i) { *((float*)Native.Rva(RvaLastTime) + i) = Clock - 610f; }
+        /// <summary>Player <paramref name="i"/> is not there any more: for the game their last packet is older than the 600 frames it waits.</summary>
+        public static void CountAsSilent(int i, float age = 610f) { *((float*)Native.Rva(RvaLastTime) + i) = Clock - age; }
 
         public static byte[] Copy(byte* src, int count)
         {

@@ -337,10 +337,11 @@ namespace MirageNet.Game
                         OpenTerminalSoon(); // after the box has closed, as if the player had used the terminal
                     })) return 0;
                 }
-                if ((match == 2 || match == 4) && IsBoard && !GameUi.Asking)
+                if ((match == 2 || match == 4) && HasOwnNetcode && !GameUi.Asking)
                 {
                     // The terminal's own page about the current match only knows arena matches on PC.
-                    if (GameUi.Ask(match == 2 ? "Call off your game of Command Board?" : "Leave the game of Command Board?", yes => { if (yes) CallOffBoard(); })) return 0;
+                    string what = MatchWire.What(_settings);
+                    if (GameUi.Ask(match == 2 ? "Call off your " + what + "?" : "Leave the " + what + "?", yes => { if (yes) CallOff(); })) return 0;
                 }
                 if (match == 0 && _phase == Phase.Idle && InGameLink.Available && InGameLink.Enabled && !GameUi.Asking &&
                     GameUi.Ask("Open the arena terminal, or Mirage Link?", yes =>
@@ -443,7 +444,7 @@ namespace MirageNet.Game
                 if (lobby == IntPtr.Zero || ReactionTaken) return 0;
                 int match = Match(lobby);
                 Log.Info("MatchNet: centre circle used (match state " + match + ", phase " + _phase + ", offer " + _offered + ")");
-                if (match == 2 && IsBoard) return AskToStartBoard();
+                if (match == 2 && HasOwnNetcode) return AskToStart();
                 if (match == 1 || match == 2) return _enterCircle(lobby); // the start question follows and releases the lock
                 if (match == 4) return EnterCircleAsJoiner(lobby);
                 if (match == 0 && _phase == Phase.Idle && _offered >= 0) OfferJoin((byte)_offered);
@@ -536,8 +537,8 @@ namespace MirageNet.Game
                       NetLib.ConnState == ConnLobby && view.InSession && *(int*)((byte*)lobby + LobbyCentre) >= 1;
             int join = System.Threading.Interlocked.Exchange(ref _joinRequest, -1);
             if (join >= 0) TryJoin(lobby, onlineState, view, (byte)join);
-            int board = System.Threading.Interlocked.Exchange(ref _boardRequest, -1);
-            if (board >= 0) CreateBoard(lobby, board / 256, board % 256);
+            byte[] wanted = System.Threading.Interlocked.Exchange(ref _matchRequest, null);
+            if (wanted != null) CreateMatch(lobby, wanted);
             UpdateOffer(lobby, view);
             AskToGoBack(view);
             PublishRecruitments(view);
@@ -643,20 +644,35 @@ namespace MirageNet.Game
             return GameUi.Name(m == null ? null : m.Name);
         }
 
-        // ---------------------------------------------------------------- a game of Command Board (BoardMatch)
+        // ---------------------------------------------------------------- Command Board (BoardMatch) and Rumble Racing (RaceMatch)
 
-        private static int _boardRequest = -1;      // board * 256 + length, chosen in the in-game Mirage Link
-        private static long _boardGoneSinceMs = -1; // the board's object went; the lobby comes back
+        private static byte[] _matchRequest;        // the settings of a match chosen in the in-game Mirage Link
+        private static long _gameGoneSinceMs = -1;  // the board or the race is over; the lobby comes back
         private static bool _leftLobby;             // the lobby the game started from is gone, so one that is there is a new one
-        private const int BoardGoneTimeoutMs = 90000;
+        private const int GameGoneTimeoutMs = 90000;
 
         /// <summary>The match being set up or running is a game of Command Board.</summary>
-        public static bool IsBoard { get { byte[] s = _settings; return _phase != Phase.Idle && s != null && s[0] == MatchWire.BoardType; } }
+        public static bool IsBoard { get { return IsType(MatchWire.BoardType); } }
 
-        /// <summary>Mirage Link: recruit for a game on <paramref name="board"/>, short, normal or long (0..2). Any thread.</summary>
-        public static void RequestBoard(int board, int length)
+        /// <summary>The match being set up or running is a race.</summary>
+        public static bool IsRace { get { return IsType(MatchWire.RaceType); } }
+
+        /// <summary>
+        /// The game's own network code runs the match from the start in the lobby to the way back, and fills and reads the
+        /// buffers itself: nothing of the arena's applies.
+        /// </summary>
+        public static bool HasOwnNetcode { get { return IsBoard || IsRace; } }
+
+        private static bool IsType(byte type)
         {
-            System.Threading.Interlocked.Exchange(ref _boardRequest, board * 256 + length);
+            byte[] s = _settings;
+            return _phase != Phase.Idle && s != null && s[0] == type;
+        }
+
+        /// <summary>Mirage Link: recruit for a match with these settings (<see cref="MatchWire.BoardSettings"/>, <see cref="MatchWire.RaceSettings"/>). Any thread.</summary>
+        public static void RequestMatch(byte[] settings)
+        {
+            System.Threading.Interlocked.Exchange(ref _matchRequest, settings);
         }
 
         private static string WhatFrom(byte recruiter)
@@ -668,29 +684,30 @@ namespace MirageNet.Game
         private static string Article(string what) { return (what[0] == 'a' ? "an " : "a ") + what; }
 
         /// <summary>
-        /// Creates the match as the terminal would: its menu had pages for all four kinds of match, and the PC kept what
-        /// they do (settings, then sub_14034B9A0) but shows only the arena's.
+        /// Creates the match as the arena terminal does with the settings chosen there: its pages for the arena, Command Board and
+        /// Rumble Racing all end in sub_14034B9A0, and TickIdle takes it from there.
         /// </summary>
-        private static void CreateBoard(IntPtr lobby, int board, int length)
+        private static void CreateMatch(IntPtr lobby, byte[] settings)
         {
-            if (!CanJoin || board >= MatchWire.BoardNames.Length || length >= MatchWire.BoardLengths)
+            string what = MatchWire.What(settings);
+            if (!CanJoin || !MatchWire.ValidSettings(settings))
             {
-                Log.Info("MatchNet: a game of Command Board can't be created now (phase " + _phase + ")");
-                GameUi.Info("Command Board needs the online lobby, with nothing else going on.");
+                Log.Info("MatchNet: " + Article(what) + " can't be created now (phase " + _phase + ")");
+                GameUi.Info("That needs the online lobby, with nothing else going on.");
                 return;
             }
-            WriteSettings(lobby, MatchWire.BoardSettings(board, length));
+            WriteSettings(lobby, settings);
             _createMatch(lobby);
-            Log.Info("MatchNet: created a game of Command Board (board " + board + ", length " + length + ") -> match state " + Match(lobby));
+            Log.Info("MatchNet: created " + Article(what) + " (" + Hexes(settings) + ") -> match state " + Match(lobby));
         }
 
         /// <summary>
-        /// The recruiter at the centre circle. The game's own question names the board from a text that need not be loaded
-        /// in the lobby, so this one is MirageNet's; Yes does what the game's does (lobby flag 0x200).
+        /// The recruiter at the centre circle, for a board or a race. MirageNet's own question, because it says who is there and
+        /// that the computer fills in; Yes does what the game's does (lobby flag 0x200).
         /// </summary>
-        private static int AskToStartBoard()
+        private static int AskToStart()
         {
-            GameUi.Ask(MatchRules.StartQuestion(MatchWire.BoardNames[_settings[5]], Members.Count, _settings[4]), yes =>
+            GameUi.Ask(MatchRules.StartQuestion(_settings, Members.Count), yes =>
             {
                 IntPtr lobby = LobbyNet.Lobby;
                 if (yes && _phase == Phase.Recruiting && lobby != IntPtr.Zero && Match(lobby) == 2) *(uint*)((byte*)lobby + LobbyFlags) |= 0x200u;
@@ -698,45 +715,49 @@ namespace MirageNet.Game
             return 0;
         }
 
-        private static void CallOffBoard()
+        private static void CallOff()
         {
             IntPtr lobby = LobbyNet.Lobby;
-            if (lobby == IntPtr.Zero || !IsBoard || (Match(lobby) != 2 && Match(lobby) != 4)) return;
+            if (lobby == IntPtr.Zero || !HasOwnNetcode || (Match(lobby) != 2 && Match(lobby) != 4)) return;
             _callOffMatch(lobby); // match state 0: the recruiter's or joiner's tick sees it and tells the others
         }
 
-        /// <summary>The board from the start in the lobby until the lobby is back.</summary>
-        private static void TickBoard(IntPtr lobby)
+        /// <summary>A board or a race from the start in the lobby until the lobby is back.</summary>
+        private static void TickOwnNetcode(IntPtr lobby)
         {
             long now = Clock.ElapsedMilliseconds;
-            bool there = BoardMatch.Game != null;
+            bool board = IsBoard;
+            string what = board ? "board" : "race";
+            bool there = board ? BoardMatch.Game != null : RaceMatch.Running;
             _leftLobby |= lobby == IntPtr.Zero;
             if (_phase == Phase.Starting)
             {
-                // The board asks for the flag when it has loaded (sub_140370540); the lobby it comes from is gone by then.
+                // A board asks for the flag when it has loaded (sub_140370540): the lobby it comes from, which held it, is
+                // gone by then. A race asks for it all the time (sub_14034DD50).
                 *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 1;
                 if (there)
                 {
                     SetPhase(Phase.Launched);
-                    Status = "At the Command Board.";
-                    _boardGoneSinceMs = -1;
-                    BoardMatch.Begin();
-                    Log.Info("MatchNet: the board is there -> " + NetLib.Describe());
+                    Status = board ? "At the Command Board." : "In a race.";
+                    _gameGoneSinceMs = -1;
+                    if (board) BoardMatch.Begin(); else RaceMatch.Begin();
+                    Log.Info("MatchNet: the " + what + " is there -> " + NetLib.Describe());
                 }
-                else if (now - _phaseSinceMs > LaunchTimeoutMs) EndMatch("the board did not start");
+                else if (now - _phaseSinceMs > LaunchTimeoutMs) EndMatch("the " + what + " did not start");
                 return;
             }
             KeepHost();
-            // The next lobby would take the flag for its own (ArenaGone says why).
-            if (!there || BoardMatch.NetworkOver) *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0;
+            // The next lobby would take the flag for its own (ArenaGone says why). A race switches the network off
+            // (sub_1401AD9D0) on its way out and when the connection is lost.
+            if (!there || (board ? BoardMatch.NetworkOver : NetLib.ConnState != ConnMatch)) *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0;
             if (there) return;
-            if (_boardGoneSinceMs < 0)
+            if (_gameGoneSinceMs < 0)
             {
-                _boardGoneSinceMs = now;
-                Log.Info("MatchNet: " + BoardMatch.Summary() + " -> " + NetLib.Describe());
+                _gameGoneSinceMs = now;
+                Log.Info("MatchNet: " + (board ? BoardMatch.Summary() : RaceMatch.Summary()) + " -> " + NetLib.Describe());
             }
             if (lobby != IntPtr.Zero && _leftLobby) EndMatch("back in the lobby");
-            else if (now - _boardGoneSinceMs > BoardGoneTimeoutMs) EndMatch("no lobby for " + BoardGoneTimeoutMs / 1000 + " s after the board");
+            else if (now - _gameGoneSinceMs > GameGoneTimeoutMs) EndMatch("no lobby for " + GameGoneTimeoutMs / 1000 + " s after the " + what);
         }
 
         // ---------------------------------------------------------------- idle / recruiter
@@ -759,7 +780,7 @@ namespace MirageNet.Game
             {
                 _settings = settings;
                 Status = !MatchWire.IsShared(settings[0])
-                    ? "Only arena matches and Command Board can be played together so far; this one starts solo."
+                    ? "Arena matches, Command Board and Rumble Racing can be played together; this one starts solo."
                     : "Not in a session: this match starts solo.";
                 Log.Info("MatchNet: match type " + settings[0] + " created at the terminal; it will start solo");
                 return;
@@ -813,7 +834,7 @@ namespace MirageNet.Game
         {
             // Everyone who joined plays (their game steps them into the circle at the start). The PSP took only those
             // standing in the circle, but a joiner whose circle could not be used was then left out (2026-12-22 test).
-            List<MatchRoster.Member> playing = MatchRoster.Joined(Members, Math.Min(MatchWire.MaxMembers, Math.Max(2, (int)_settings[4])) - 1);
+            List<MatchRoster.Member> playing = MatchRoster.Joined(Members, MatchWire.Places(_settings) - 1);
             foreach (MatchRoster.Member m in Members)
             {
                 if (!playing.Contains(m)) Send(m.Slot, MatchWire.Simple(MatchWire.Cancel)); // over the limit
@@ -1056,7 +1077,7 @@ namespace MirageNet.Game
             _masterLogged = false;
             _startLobby = lobby;
             _arenaStopped = _left = _leaveRequested = _canLeave = _leftLobby = false;
-            _boardGoneSinceMs = -1;
+            _gameGoneSinceMs = -1;
             _stopText = null;
             _askBackTo = -1;
             _nextRunningMs = 0;
@@ -1066,7 +1087,7 @@ namespace MirageNet.Game
             FrameWatch.BeginMatch();
             // Match members other than me take net slots 1..n-1 in number order: the arena reads slots 1 and 2.
             var others = new List<int>();
-            for (int n = 0; n < MatchWire.MaxMembers; n++)
+            for (int n = 0; n < MatchWire.MostMembers; n++)
             {
                 int i = Array.IndexOf(numbers, (byte)n);
                 if (i >= 0 && slots[i] != view.LocalSlot) others.Add(slots[i]);
@@ -1092,9 +1113,9 @@ namespace MirageNet.Game
             // Lobby state 5 turns the library "network on" (0x18 -> 0x13, flag 0x80). On PSP the library then moved
             // to the match's own ad-hoc group and numbered the players; here the session already connects everyone.
             if (!_rosterApplied && NetLib.ConnState == ConnNetGame) ApplyRoster(view);
-            if (IsBoard)
+            if (HasOwnNetcode)
             {
-                TickBoard(lobby);
+                TickOwnNetcode(lobby);
                 return;
             }
 
@@ -1739,8 +1760,7 @@ namespace MirageNet.Game
                 Send(from, MatchWire.AcceptMessage(_settings)); // a retry
                 return;
             }
-            int limit = Math.Min(MatchWire.MaxMembers, Math.Max(2, (int)_settings[4])) - 1;
-            if (Members.Count >= limit)
+            if (Members.Count >= MatchWire.Places(_settings) - 1)
             {
                 Send(from, MatchWire.DenyMessage(MatchWire.DenyFull));
                 Log.Info("MatchNet: session slot " + from + " asked to join a full match");
@@ -1915,12 +1935,14 @@ namespace MirageNet.Game
     /// <summary>Decisions of the match flow that need no game memory: unit-tested (tests/MatchTests.cs).</summary>
     public static class MatchRules
     {
-        /// <summary>The question at the centre circle for the recruiter of a board game, in lines that fit the game's box.</summary>
-        public static string StartQuestion(string board, int joined, int places)
+        /// <summary>The question at the centre circle for the recruiter of a board game or a race, in lines that fit the game's box.</summary>
+        public static string StartQuestion(byte[] settings, int joined)
         {
-            if (joined == 0) return "Nobody has joined yet.\nPlay the " + board + " against the computer?";
-            return (joined == 1 ? "1 player has joined" : joined + " players have joined") + (joined + 1 < places ? ", the computer fills in." : ".") +
-                   "\nStart on the " + board + "?";
+            bool race = settings[0] == MatchWire.RaceType;
+            string where = race ? MatchWire.CourseNames[settings[5]] : "the " + MatchWire.BoardNames[settings[5]];
+            if (joined == 0) return "Nobody has joined yet.\n" + (race ? "Race on " : "Play ") + where + " against the computer?";
+            return (joined == 1 ? "1 player has joined" : joined + " players have joined") + (joined + 1 < settings[4] ? ", the computer fills in." : ".") +
+                   (race ? "\nStart the race on " : "\nStart on ") + where + "?";
         }
 
         public enum ArenaGap { Wait, BackInLobby, LeftWorld, TimedOut }

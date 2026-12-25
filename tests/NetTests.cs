@@ -50,6 +50,9 @@ internal static class NetTests
         Add("Command Board: hanging, and quitting", BoardTests.Losses);
         Add("Command Board: boards that differ are noticed", BoardTests.DifferencesAreFound);
         Add("Command Board: settings, and which buffers reach the game", BoardTests.Accepted);
+        Add("Rumble Racing: the start for two to six players, also late ones and with lost packets", RaceTests.Start);
+        Add("Rumble Racing: hanging, and quitting at any time", RaceTests.Leaving);
+        Add("Rumble Racing: settings, and which buffers reach the game", RaceTests.Accepted);
         Add("Move effects: the message, and what is refused", EffectTests.Message);
         Add("Move effects: turns arrive as they were", EffectTests.TurnsRoundTrip);
         Add("Move effects: the hook catches the listed calls and no other", EffectTests.Hook);

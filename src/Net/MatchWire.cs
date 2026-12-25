@@ -43,8 +43,10 @@ namespace MirageNet.Net
         /// <summary>The arena's battles, and the entries of the game's bonus challenge table (MABonusData.mbd).</summary>
         public const int ArenaBattles = 16;
 
-        /// <summary>Players in one arena match: the match code reads net slots 1..2 only (three per match, as on PSP).</summary>
+        /// <summary>Players in one arena match: the match code reads net slots 1..2 only (three per match, as on PSP). A board is for three as well.</summary>
         public const int MaxMembers = 3;
+        /// <summary>Players in one race: all six net slots.</summary>
+        public const int MostMembers = 6;
 
         /// <summary>Session slots run 0..5 (<see cref="Session.MaxSlots"/>).</summary>
         public const int MaxSessionSlots = 6;
@@ -54,39 +56,58 @@ namespace MirageNet.Net
         /// <summary>What the arena's set-up needs of another player: number, class, keyblade and deck.</summary>
         public const int PlayerDataBytes = 3 + DeckBytes;
 
-        /// <summary>The longest match message: a ReturnGo with <see cref="MaxMembers"/> members.</summary>
+        /// <summary>The longest match message: a ReturnGo with <see cref="MaxMembers"/> members (only arena matches have one).</summary>
         public const int MaxMessageBytes = 3 + SettingsBytes + 2 * MaxMembers + (MaxMembers - 1) * PlayerDataBytes;
 
         /// <summary>
-        /// settings[0] of what players can start together: an arena match (terminal state 0xB) and a Command Board game
-        /// (0xE). The game knows 0 (versus) and 3 (Rumble Racing) as well.
+        /// settings[0] of what players can start together: an arena match, a Command Board game and a race. The game knows 0
+        /// (versus) as well.
         /// </summary>
-        public const byte ArenaType = 1, BoardType = 2;
+        public const byte ArenaType = 1, BoardType = 2, RaceType = 3;
 
         /// <summary>The Command Boards (the game's table 0x14081B690) in its order, and the goals each has: short, normal, long.</summary>
         public static readonly string[] BoardNames =
         {
-            "Keyblade Board", "Royal Board", "Spaceship Board", "Toon Board", "Honey Pot Board", "Secret Board", "Skull Board",
+            "Keyblade Board", "Royal Board", "Spaceship Board", "Toon Board", "Hunny Pot Board", "Secret Board", "Skull Board",
         };
         public const int BoardLengths = 3;
 
-        /// <summary>For how many a board is (table +3); free places go to computer players.</summary>
+        /// <summary>The most players of a board (table +3). At the terminal a game for three can be made one for two.</summary>
         public static byte BoardPlayers(int board) { return (byte)(board == 1 ? 2 : 3); }
 
-        /// <summary>The settings the terminal would write for a board game: type, players, board, length.</summary>
+        /// <summary>The settings the terminal writes for a board game: type, players (free places go to the computer), board, length.</summary>
         public static byte[] BoardSettings(int board, int length)
         {
             if (board < 0 || board >= BoardNames.Length || length < 0 || length >= BoardLengths) throw new ArgumentException("no such board");
             return new byte[] { BoardType, 0, 0, 0, BoardPlayers(board), (byte)board, (byte)length, 0 };
         }
 
-        /// <summary>Whether players can start a match of this type together.</summary>
-        public static bool IsShared(byte type) { return type == ArenaType || type == BoardType; }
+        /// <summary>The racecourses in the game's order (message 0x36CD8000 + 0x100 each).</summary>
+        public static readonly string[] CourseNames = { "Country Chase", "Disney Drive", "Grand Spree", "Castle Circuit" };
+        public const int MostLaps = 9, FewestRacers = 2, MostRacers = 6;
 
-        /// <summary>What a match is called in a sentence: "arena match" or "game of Command Board".</summary>
+        /// <summary>The settings the terminal writes for a race: type, racers (free places go to the computer), course, laps - 1.</summary>
+        public static byte[] RaceSettings(int course, int laps, int racers)
+        {
+            if (course < 0 || course >= CourseNames.Length || laps < 1 || laps > MostLaps || racers < FewestRacers || racers > MostRacers)
+                throw new ArgumentException("no such race");
+            return new byte[] { RaceType, 0, 0, 0, (byte)racers, (byte)course, (byte)(laps - 1), 0 };
+        }
+
+        /// <summary>The most players the match with these <paramref name="settings"/> takes, its recruiter included.</summary>
+        public static int Places(byte[] settings)
+        {
+            return Math.Min(settings[0] == RaceType ? MostMembers : MaxMembers, Math.Max(2, (int)settings[4]));
+        }
+
+        /// <summary>Whether players can start a match of this type together.</summary>
+        public static bool IsShared(byte type) { return type == ArenaType || type == BoardType || type == RaceType; }
+
+        /// <summary>What a match is called in a sentence: "arena match", "game of Command Board" or "game of Rumble Racing".</summary>
         public static string What(byte[] settings)
         {
-            return settings != null && settings.Length > 0 && settings[0] == BoardType ? "game of Command Board" : "arena match";
+            byte type = settings != null && settings.Length > 0 ? settings[0] : ArenaType;
+            return type == BoardType ? "game of Command Board" : type == RaceType ? "game of Rumble Racing" : "arena match";
         }
 
         public sealed class Message
@@ -130,8 +151,9 @@ namespace MirageNet.Net
         public static byte[] StartMessage(byte[] settings, IList<byte> slots, IList<byte> numbers)
         {
             CheckSettings(settings);
-            if (slots == null || numbers == null || slots.Count != numbers.Count || slots.Count < 1 || slots.Count > MaxMembers)
-                throw new ArgumentException("a match has 1 to " + MaxMembers + " members, each with a number");
+            int most = settings[0] == RaceType ? MostMembers : MaxMembers;
+            if (slots == null || numbers == null || slots.Count != numbers.Count || slots.Count < 1 || slots.Count > most)
+                throw new ArgumentException("a match has 1 to " + most + " members, each with a number");
             var p = new byte[2 + SettingsBytes + 1 + 2 * slots.Count];
             p[0] = Tag;
             p[1] = Start;
@@ -273,13 +295,13 @@ namespace MirageNet.Net
                 case Start:
                 {
                     if (payload.Length < 3 + SettingsBytes) return false;
-                    int n = payload[2 + SettingsBytes];
-                    if (n < 1 || n > MaxMembers || payload.Length != 3 + SettingsBytes + 2 * n) return false;
+                    int n = payload[2 + SettingsBytes], most = payload[2] == RaceType ? MostMembers : MaxMembers;
+                    if (n < 1 || n > most || payload.Length != 3 + SettingsBytes + 2 * n) return false;
                     m.Settings = Slice(payload, 2, SettingsBytes);
                     m.MemberSlots = new byte[n];
                     m.MemberNumbers = new byte[n];
                     for (int i = 0; i < n; i++)
-                        if (!AddMember(m, i, payload[3 + SettingsBytes + 2 * i], payload[4 + SettingsBytes + 2 * i])) return false;
+                        if (!AddMember(m, i, payload[3 + SettingsBytes + 2 * i], payload[4 + SettingsBytes + 2 * i], most)) return false;
                     if (m.MemberNumbers[0] != 0) return false; // the recruiter is listed first, as player 0
                     break;
                 }
@@ -291,9 +313,9 @@ namespace MirageNet.Net
         }
 
         /// <summary>Member <paramref name="i"/> of a roster; false for a slot or number out of range or already taken.</summary>
-        private static bool AddMember(Message m, int i, byte slot, byte number)
+        private static bool AddMember(Message m, int i, byte slot, byte number, int most = MaxMembers)
         {
-            if (slot >= MaxSessionSlots || number >= MaxMembers) return false;
+            if (slot >= MaxSessionSlots || number >= most) return false;
             for (int j = 0; j < i; j++)
                 if (m.MemberSlots[j] == slot || m.MemberNumbers[j] == number) return false;
             m.MemberSlots[i] = slot;
@@ -306,8 +328,9 @@ namespace MirageNet.Net
 
         /// <summary>
         /// True if <paramref name="settings"/> are ones a recruiter sends (MatchNet.BeginRecruiting): an arena match
-        /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3), or a
-        /// Command Board game (type 2) on one of the game's boards, for as many as it is made for, of one of its lengths.
+        /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3), a
+        /// Command Board game (type 2) on one of the game's boards, for at most as many as it is made for, of one of its
+        /// lengths, or a race (type 3) of 2 to 6 on one of the game's courses over 1 to 9 laps.
         /// The match index (+5) picks one of the arena's 16 battles: the game reads two tables with it unchecked
         /// (docs/RE-NOTES.md §18). The other bytes (options and the rest) are the terminal's own, copied unchanged;
         /// no range is known for them, so any value a terminal can write is passed on.
@@ -316,7 +339,9 @@ namespace MirageNet.Net
         {
             if (settings == null || settings.Length != SettingsBytes) return false;
             if (settings[0] == BoardType)
-                return settings[5] < BoardNames.Length && settings[6] < BoardLengths && settings[4] == BoardPlayers(settings[5]);
+                return settings[5] < BoardNames.Length && settings[6] < BoardLengths && settings[4] >= 2 && settings[4] <= BoardPlayers(settings[5]);
+            if (settings[0] == RaceType)
+                return settings[5] < CourseNames.Length && settings[6] < MostLaps && settings[4] >= FewestRacers && settings[4] <= MostRacers;
             return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers && settings[5] < ArenaBattles;
         }
 

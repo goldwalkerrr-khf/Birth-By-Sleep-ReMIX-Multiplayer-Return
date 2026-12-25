@@ -187,12 +187,20 @@ namespace MirageNet.Game
                          " (the last one that was the same: " + _boards.SameAt + ")");
         }
 
+        private const int FirstTurnState = 8, LastTurnState = 17, CopyStep = 0x1000;
+
+        /// <summary>The start, each turn and the end: a line when one of them begins, not for every step of a turn.</summary>
         private static void LogState(byte* game, byte* net, byte* mine)
         {
-            string s = Describe(game, net, mine);
+            int state = *(int*)(game + State);
+            bool turns = state >= FirstTurnState && state <= LastTurnState;
+            // The players' cards go around in 13 blocks at the start, each with two steps of its own.
+            if (!turns && ((*(ushort*)(mine + HostStep) | *(ushort*)(mine + Step)) & CopyStep) != 0) return;
+            byte* turn = *(byte**)(game + Turn);
+            string s = !turns ? Describe(game, net, mine) : "turn of player " + (turn == null ? -1 : (sbyte)turn[WhoseTurn]) + ", network flags 0x" + (*(uint*)(net + NetFlags) & 0xFFu).ToString("X");
             if (s == _logged) return;
             _logged = s;
-            Log.Info("BoardMatch: " + s + ", step " + *(uint*)(mine + Steps));
+            Log.Info("BoardMatch: " + s + (state > StartState ? ", step " + *(uint*)(mine + Steps) : ""));
         }
 
         private static string Describe(byte* game, byte* net, byte* mine)
