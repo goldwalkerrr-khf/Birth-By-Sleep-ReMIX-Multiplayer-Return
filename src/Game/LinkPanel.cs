@@ -11,7 +11,7 @@ namespace MirageNet.Game
     /// <summary>What a choice in the in-game Mirage Link asks the game side to do.</summary>
     public enum LinkCommand
     {
-        None, Close, HostSteamFriends, HostSteamPublic, HostLan, RefreshSteam, ScanLan, JoinSteam, JoinAddress, Invite,
+        None, Close, HostSteamFriends, HostSteamPublic, HostLan, SetRoom, RefreshSteam, ScanLan, JoinSteam, JoinAddress, Invite,
         Leave, JoinMatch, LeaveMatch, CreateMatch, SetCharacter, SetReady, Say, SetName, ToggleOnline, ToggleGhost, ToggleSync
     }
 
@@ -22,7 +22,7 @@ namespace MirageNet.Game
         public ulong Id;        // Steam lobby
         public string Host;     // address to join
         public int Port;
-        public int Value;       // character, ready (0/1), session slot of a match
+        public int Value;       // character, ready (0/1), session slot of a match, players a session has room for
         public byte[] Settings; // of the match to recruit for
 
         public static LinkAction Of(LinkCommand c) { return new LinkAction { Command = c }; }
@@ -50,6 +50,7 @@ namespace MirageNet.Game
         public bool LobbyAvailable, Online, Ghost, Sync, VersusAvailable;
         public string[] Recent = new string[0];
         public int LanPort = 7777;
+        public int Room = Session.MaxSlots;  // players this session has room for, or the next one hosted here
     }
 
     public sealed class LinkPlayer
@@ -110,11 +111,11 @@ namespace MirageNet.Game
         private readonly int[] _address = { 127, 0, 0, 1, 7777 };
         private int _field;
         private LinkSession _joining;   // the session the join question is about
-        private enum Setting { None, Length, Laps, Racers, Rules, Time }
+        private enum Setting { None, Length, Laps, Racers, Rules, Decks, Time }
         private int _length = 1;        // of a board game
         private int _laps = 5, _racers = MatchWire.MostRacers; // of a race; the game's own choice at the terminal
         private static readonly string[] Lengths = { "short", "normal", "long" };
-        private bool _teams;
+        private bool _teams, _ownDecks = true;
         private int _time = 2;          // of a versus match, as the game had it: 5 minutes
 
         public LinkPage Page { get { return _page; } }
@@ -189,7 +190,7 @@ namespace MirageNet.Game
                 case LinkPage.Games:
                     items.Add(Go("Command Board", LinkPage.Board));
                     items.Add(Go("Rumble Racing", LinkPage.Race));
-                    if (s.VersusAvailable) items.Add(Go("Versus (up to " + MatchWire.MaxMembers + " players)", LinkPage.Versus));
+                    if (s.VersusAvailable) items.Add(Go("Versus", LinkPage.Versus));
                     items.Add(new Item { Label = "Arena matches: at the terminal", Inert = true });
                     items.Add(Back());
                     break;
@@ -206,9 +207,11 @@ namespace MirageNet.Game
                     items.Add(Back());
                     break;
                 case LinkPage.Versus:
-                    items.Add(new Item { Label = "Rules: " + (_teams ? "teams" : "everyone for themselves"), Turns = Setting.Rules });
+                    // the game's own words for these (its terminal lost the page they were on)
+                    items.Add(new Item { Label = "Rules: " + (_teams ? "Team Match" : "Free-for-All"), Turns = Setting.Rules });
+                    items.Add(new Item { Label = "Decks: " + (_ownDecks ? "Your Deck (up to " + MatchWire.MaxMembers : "Preset Deck (up to " + MatchWire.MostMembers) + " players)", Turns = Setting.Decks });
                     items.Add(new Item { Label = "Time: " + MatchWire.VersusMinutes[_time] + (_time == 0 ? " minute" : " minutes"), Turns = Setting.Time });
-                    items.Add(Recruit("Create the match", MatchWire.VersusSettings(_teams, _time)));
+                    items.Add(Recruit("Create the match", MatchWire.VersusSettings(_teams, _ownDecks, _time)));
                     items.Add(Back());
                     break;
                 case LinkPage.Host:
@@ -219,6 +222,7 @@ namespace MirageNet.Game
                         items.Add(Do("On Steam, public" + wait, LinkCommand.HostSteamPublic, 0));
                     }
                     items.Add(Do("On the LAN or internet (UDP " + s.LanPort + ")", LinkCommand.HostLan, 0));
+                    items.Add(Do("Room for " + s.Room + " players", LinkCommand.SetRoom, NextRoom(s.Room, 1)));
                     items.Add(Back());
                     break;
                 case LinkPage.Join:
@@ -342,8 +346,12 @@ namespace MirageNet.Game
             if (_cursor < items.Count) Turn(items[_cursor].Turns, step);
             if (_cursor < items.Count && items[_cursor].Command == LinkCommand.SetCharacter)
                 return new LinkAction { Command = LinkCommand.SetCharacter, Value = NextCharacter(s.Character, step) };
+            if (_cursor < items.Count && items[_cursor].Command == LinkCommand.SetRoom)
+                return new LinkAction { Command = LinkCommand.SetRoom, Value = NextRoom(s.Room, step) };
             return default(LinkAction);
         }
+
+        private static int NextRoom(int room, int step) { return Wrap(room + step, 2, Session.MaxSlots); }
 
         private void Turn(Setting what, int step)
         {
@@ -351,6 +359,7 @@ namespace MirageNet.Game
             if (what == Setting.Laps) _laps = Wrap(_laps + step, 1, MatchWire.MostLaps);
             if (what == Setting.Racers) _racers = Wrap(_racers + step, MatchWire.FewestRacers, MatchWire.MostRacers);
             if (what == Setting.Rules) _teams = !_teams;
+            if (what == Setting.Decks) _ownDecks = !_ownDecks;
             if (what == Setting.Time) _time = Wrap(_time + step, 0, MatchWire.VersusMinutes.Length - 1);
         }
 
@@ -483,7 +492,9 @@ namespace MirageNet.Game
                 case LinkPage.Games: head.Add("Play together:"); break;
                 case LinkPage.Board: head.Add("Choose a board:"); break;
                 case LinkPage.Race: head.Add("Choose a course:"); break;
-                case LinkPage.Versus: head.Add("Fight each other (stage: chosen later):"); break;
+                case LinkPage.Versus:
+                    head.Add(s.InSession && !_ownDecks && s.Room < MatchWire.MostMembers ? "Fight each other (this session: up to " + s.Room + "):" : "Fight each other (stage: chosen later):");
+                    break;
                 case LinkPage.Join: head.Add("Join a session:"); break;
                 case LinkPage.SteamList: head.Add(s.SteamLobbies.Length == 0 ? (s.SteamBusy ? "Looking for Steam lobbies..." : "No Steam lobbies found.") : "Steam lobbies:"); break;
                 case LinkPage.LanList: head.Add(s.LanSessions.Length == 0 ? (s.Scanning ? "Looking on the LAN..." : "No LAN sessions found.") : "LAN sessions:"); break;

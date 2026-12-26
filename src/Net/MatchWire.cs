@@ -45,7 +45,7 @@ namespace MirageNet.Net
 
         /// <summary>Players in one arena match: the match code reads net slots 1..2 only (three per match, as on PSP). A board is for three as well.</summary>
         public const int MaxMembers = 3;
-        /// <summary>Players in one race: all six net slots.</summary>
+        /// <summary>Players in one race, or in versus with the game's preset decks: all six net slots.</summary>
         public const int MostMembers = 6;
 
         /// <summary>Session slots run 0..5 (<see cref="Session.MaxSlots"/>).</summary>
@@ -67,15 +67,24 @@ namespace MirageNet.Net
         public const int VersusStages = 6;
 
         /// <summary>
-        /// The settings of a versus match: type, teams, everyone's own command deck, time limit, players, stage (the first; the
-        /// game's preparation screen changes it). The PC's terminal has no page that writes them, only the code for one.
-        /// The PSP also had ready-made decks, for up to six players; those are not in yet (docs/RE-NOTES.md §26).
+        /// The settings of a versus match: type, teams, everyone's own command deck (1) or the game's preset ones (0), time
+        /// limit, players, stage (the first; the game's preparation screen changes it). The PC's terminal has no page that writes
+        /// them, only the code and the texts for one. Those give preset decks to up to six players, and one's own to up to three.
         /// </summary>
-        public static byte[] VersusSettings(bool teams, int time)
+        public static byte[] VersusSettings(bool teams, bool ownDecks, int time)
         {
             if (time < 0 || time >= VersusMinutes.Length) throw new ArgumentException("no such time limit");
-            return new byte[] { VersusType, (byte)(teams ? 1 : 0), 1, (byte)time, MaxMembers, 0, 0, 0 };
+            return new byte[] { VersusType, (byte)(teams ? 1 : 0), (byte)(ownDecks ? 1 : 0), (byte)time, (byte)(ownDecks ? MaxMembers : MostMembers), 0, 0, 0 };
         }
+
+        /// <summary>Versus with the game's preset decks (settings[2] is 0): the players get those for the match instead of their own.</summary>
+        public static bool HasPresetDecks(byte[] settings)
+        {
+            return settings != null && settings.Length >= SettingsBytes && settings[0] == VersusType && settings[2] == 0;
+        }
+
+        /// <summary>The most players the game takes for a match of this kind: six in a race and with preset decks, else three.</summary>
+        public static int MostPlayers(byte[] settings) { return settings[0] == RaceType || HasPresetDecks(settings) ? MostMembers : MaxMembers; }
 
         /// <summary>The Command Boards (the game's table 0x14081B690) in its order, and the goals each has: short, normal, long.</summary>
         public static readonly string[] BoardNames =
@@ -109,7 +118,7 @@ namespace MirageNet.Net
         /// <summary>The most players the match with these <paramref name="settings"/> takes, its recruiter included.</summary>
         public static int Places(byte[] settings)
         {
-            return Math.Min(settings[0] == RaceType ? MostMembers : MaxMembers, Math.Max(2, (int)settings[4]));
+            return Math.Min(MostPlayers(settings), Math.Max(2, (int)settings[4]));
         }
 
         /// <summary>Whether players can start a match of this type together.</summary>
@@ -163,7 +172,7 @@ namespace MirageNet.Net
         public static byte[] StartMessage(byte[] settings, IList<byte> slots, IList<byte> numbers)
         {
             CheckSettings(settings);
-            int most = settings[0] == RaceType ? MostMembers : MaxMembers;
+            int most = MostPlayers(settings);
             if (slots == null || numbers == null || slots.Count != numbers.Count || slots.Count < 1 || slots.Count > most)
                 throw new ArgumentException("a match has 1 to " + most + " members, each with a number");
             var p = new byte[2 + SettingsBytes + 1 + 2 * slots.Count];
@@ -307,9 +316,9 @@ namespace MirageNet.Net
                 case Start:
                 {
                     if (payload.Length < 3 + SettingsBytes) return false;
-                    int n = payload[2 + SettingsBytes], most = payload[2] == RaceType ? MostMembers : MaxMembers;
-                    if (n < 1 || n > most || payload.Length != 3 + SettingsBytes + 2 * n) return false;
                     m.Settings = Slice(payload, 2, SettingsBytes);
+                    int n = payload[2 + SettingsBytes], most = MostPlayers(m.Settings);
+                    if (n < 1 || n > most || payload.Length != 3 + SettingsBytes + 2 * n) return false;
                     m.MemberSlots = new byte[n];
                     m.MemberNumbers = new byte[n];
                     for (int i = 0; i < n; i++)
@@ -343,7 +352,7 @@ namespace MirageNet.Net
         /// (type 1) for 2 or 3 players (+4; the recruiter raises the terminal's 1 to 3, the arena reads at most 3), a
         /// Command Board game (type 2) on one of the game's boards, for at most as many as it is made for, of one of its
         /// lengths, a race (type 3) of 2 to 6 on one of the game's courses over 1 to 9 laps, or versus (type 0) for 2 or 3
-        /// with their own decks, on one of its stages with one of its time limits.
+        /// with their own decks or 2 to 6 with preset ones, on one of its stages with one of its time limits.
         /// The match index (+5) picks one of the arena's 16 battles: the game reads two tables with it unchecked
         /// (docs/RE-NOTES.md §18). The other bytes (options and the rest) are the terminal's own, copied unchanged;
         /// no range is known for them, so any value a terminal can write is passed on.
@@ -356,7 +365,7 @@ namespace MirageNet.Net
             if (settings[0] == RaceType)
                 return settings[5] < CourseNames.Length && settings[6] < MostLaps && settings[4] >= FewestRacers && settings[4] <= MostRacers;
             if (settings[0] == VersusType)
-                return settings[1] <= 1 && settings[2] == 1 && settings[3] < VersusMinutes.Length && settings[4] >= 2 && settings[4] <= MaxMembers &&
+                return settings[1] <= 1 && settings[2] <= 1 && settings[3] < VersusMinutes.Length && settings[4] >= 2 && settings[4] <= MostPlayers(settings) &&
                        settings[5] < VersusStages && settings[6] == 0 && settings[7] == 0;
             return settings[0] == ArenaType && settings[4] >= 2 && settings[4] <= MaxMembers && settings[5] < ArenaBattles;
         }

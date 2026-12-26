@@ -32,11 +32,12 @@ PlayerName=          ; name shown to other players; empty = your Steam name
 Character=Ventus     ; Terra, Ventus or Aqua (for the player list until the game reports your character)
 FilterText=true      ; show other players' names, chat and lobby names as *** when they contain rude words or links
                      ; (your own text is never changed on your screen); false = show everything as sent
-settings_version=3   ; the settings layout the file was last updated for; MirageNet keeps it current, don't edit it
+settings_version=5   ; the settings layout the file was last updated for; MirageNet keeps it current, don't edit it
 
 [Network]
 LanPort=47821        ; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet)
-MaxPlayers=3         ; most players when hosting, 2-6 (Arena / Command Board used 3 on PSP, Versus / Rumble Racing 6)
+MaxPlayers=6         ; most players when hosting, 2-6 (arena matches and Command Board take 3, Rumble Racing and Versus up to
+                     ; 6); in the game: Mirage Link, Host a session, Room for ... players
 Password=            ; optional password for LAN / direct-IP sessions (not used for Steam lobbies); stored here in plain text
 SendRate=60          ; how many times a second your player goes out to the others, 15-60; 60 is once per frame, as on
                      ; PSP. Lower it only if someone's connection can't keep up
@@ -78,6 +79,7 @@ this page short.
 |---|---|---|---|
 | 2 | `[Research] Enabled` | `true` | `false` (memory dumps are for development runs only) |
 | 4 | `[UI] ShowWindow` | `true` | `false` (Mirage Link is in the game) |
+| 5 | `[Network] MaxPlayers` | `3` | `6` (races and versus with preset decks take six) |
 
 A file from before the change that still has the old default moves to the new one; a value you set yourself after the
 change is kept. `[Arena] SeparateStyleResources` is gone (`KeepStyleResources` replaced it); a line with it is ignored.

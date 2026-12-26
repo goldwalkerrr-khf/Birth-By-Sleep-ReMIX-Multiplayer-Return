@@ -290,6 +290,12 @@ namespace MirageNet.Game
                     Said("host on the LAN");
                     _panel = Home();
                     break;
+                case LinkCommand.SetRoom:
+                    int room = a.Value;
+                    NetService.Enqueue(() => NetService.MaxPlayers = room);
+                    Mod.SaveSetting("Network.MaxPlayers", room.ToString());
+                    Said("room for " + room + " players in the next session");
+                    break;
                 case LinkCommand.RefreshSteam:
                     NetService.Enqueue(NetService.RefreshSteamLobbies);
                     break;
@@ -321,7 +327,7 @@ namespace MirageNet.Game
                     break;
                 case LinkCommand.CreateMatch:
                     MatchNet.RequestMatch(a.Settings);
-                    Said("recruit for a " + MatchWire.What(a.Settings));
+                    Said("recruit for a " + MatchWire.What(a.Settings) + (MatchWire.HasPresetDecks(a.Settings) ? " with preset decks" : ""));
                     Close();
                     break;
                 case LinkCommand.JoinMatch:
@@ -423,6 +429,7 @@ namespace MirageNet.Game
                 Ghost = LobbyNet.GhostTest,
                 Sync = PlayerSync.Enabled,
                 LanPort = NetService.LanPort,
+                Room = v.InSession ? v.MaxPlayers : NetService.MaxPlayers,
             };
             var players = new List<LinkPlayer>();
             foreach (Member m in v.Members)

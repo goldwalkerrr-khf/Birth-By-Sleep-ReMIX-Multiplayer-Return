@@ -34,11 +34,11 @@ the messages MirageNet shows.
 * **Rumble Racing** has been played by two, one whole race. Not yet tried: more players, and quitting in the middle. As on PSP, a
   race ends 20 seconds after the first racer is in (40 on the Castle Circuit): whoever is still driving then has no time in
   the results ([TESTING.md](TESTING.md#experimental-rumble-racing-together)).
-* **Versus** has been played by two, one whole match. Not yet tried: three players, teams, and match after match. Three players at
-  most, each with their own command deck: the PSP's ready-made decks, and with them six players, are not in yet. Nobody can
-  come back into a versus match, and it ends for everyone when its creator leaves. As on PSP, the clock shows only in the last
+* **Versus** has been played by two, one whole match with their own decks. Not yet tried: three players or more, teams, match after match,
+  **preset decks** (with them up to six players), and since then the command prizes everyone shares and the crates that come back.
+  Six players at once have only been simulated (`tests/VersusTests.cs`, `PrizeTests.cs`). Nobody can come back into a versus match, and it ends for everyone when its creator leaves. As on PSP, the clock shows only in the last
   minute, and the shots of some moves (a Shotlock's, for one) hurt without giving points. Some of its pictures are not in the PC's files: the headings of the
-  results, the places after the first, and a title of its own (the preparation screen says *Arena Mode*)
+  results, the places after the first, the icons of the deck types, and a title of its own (the preparation screen says *Arena Mode*)
   ([TESTING.md](TESTING.md#experimental-versus)).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or
@@ -70,8 +70,8 @@ the messages MirageNet shows.
 
 ## Networking limits
 
-* **Session size:** 2 to 6 players (`[Network] MaxPlayers`, default 3). The host relays everything, so its upload
-  matters most.
+* **Session size:** 2 to 6 players (`[Network] MaxPlayers`, or *Room for ... players* where you host in the game; default 6). The host
+  relays everything, so its upload matters most: with six players about 0.6 MB/s in a match.
 * **UDP connection limit (LAN and direct IP):** the host accepts as many connections as it has guest slots, plus four,
   counting connections that finished the encrypted handshake (joined, joining or just refused by the session).
   Unfinished handshakes don't count, and a sender has to prove it receives at its address (a cookie round trip)

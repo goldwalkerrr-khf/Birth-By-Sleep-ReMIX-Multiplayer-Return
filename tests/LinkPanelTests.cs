@@ -194,24 +194,32 @@ internal static class LinkPanelTests
         Select(link, lobby, "Grand Spree");
         LinkAction race = link.Confirm(lobby);
         Check(race.Command == LinkCommand.CreateMatch && BitConverter.ToString(race.Settings) == BitConverter.ToString(MatchWire.RaceSettings(2, 9, 2)), "the third course, nine laps, two racers");
-        // versus: rules and time, and only where the game has it
+        // versus: rules, decks and time, and only where the game has it
         link.Cancel();
         Check(!Everything(link, lobby).Contains("Versus"), "no page for a versus match that can't be made");
         lobby.VersusAvailable = true;
-        Select(link, lobby, "Versus (up to 3 players)");
+        Select(link, lobby, "Versus");
         link.Confirm(lobby);
         string rules = Everything(link, lobby);
-        Check(link.Page == LinkPage.Versus && rules.Contains("Rules: everyone for themselves") && rules.Contains("Time: 5 minutes"), rules);
+        Check(link.Page == LinkPage.Versus && rules.Contains("Rules: Free-for-All") && rules.Contains("Decks: Your Deck (up to 3 players)") && rules.Contains("Time: 5 minutes"), rules);
         Select(link, lobby, "Create the match");
-        Check(BitConverter.ToString(link.Confirm(lobby).Settings) == BitConverter.ToString(MatchWire.VersusSettings(false, 2)), "as the game starts it");
-        Select(link, lobby, "Rules: everyone");
+        Check(BitConverter.ToString(link.Confirm(lobby).Settings) == BitConverter.ToString(MatchWire.VersusSettings(false, true, 2)), "with their own decks for five minutes");
+        Select(link, lobby, "Rules: Free");
         link.Confirm(lobby);
+        Check(link.Render(lobby).Contains("Rules: Team Match"), "the other rules");
+        lobby.Room = 4;
+        Check(!link.Render(lobby).Contains("up to 4"), "own decks: three, whatever the session has room for");
+        Select(link, lobby, "Decks: Your");
+        link.Confirm(lobby);
+        Check(link.Render(lobby).Contains("Decks: Preset Deck (up to 6 players)") && link.Render(lobby).Contains("(this session: up to 4)"), "the game's own decks: " + link.Render(lobby));
+        lobby.Room = 6;
+        Check(!link.Render(lobby).Contains("this session"), "a session for six needs no word about it");
         Select(link, lobby, "Time: 5 minutes");
         link.Side(lobby, 1); link.Side(lobby, 1); link.Side(lobby, 1);
         Check(link.Render(lobby).Contains("Time: 1 minute") && !link.Render(lobby).Contains("1 minutes"), "10, 15, and around to 1 minute");
         Select(link, lobby, "Create the match");
         LinkAction fight = link.Confirm(lobby);
-        Check(fight.Command == LinkCommand.CreateMatch && BitConverter.ToString(fight.Settings) == BitConverter.ToString(MatchWire.VersusSettings(true, 0)), "in teams, for a minute");
+        Check(fight.Command == LinkCommand.CreateMatch && BitConverter.ToString(fight.Settings) == BitConverter.ToString(MatchWire.VersusSettings(true, false, 0)), "in teams, with preset decks, for a minute");
         Check(LinkPanel.LeaveQuestion(true, true) == "Leave the match? It ends for everyone." && LinkPanel.LeaveQuestion(false, true) == "Leave the match? There is no way back in." &&
               LinkPanel.LeaveQuestion(false, false) == "Leave the match? You can rejoin it later.", "what leaving means");
         Check(LinkPanel.LeaveQuestion(false, true).Length <= LinkPanel.LineChars, "in one line");

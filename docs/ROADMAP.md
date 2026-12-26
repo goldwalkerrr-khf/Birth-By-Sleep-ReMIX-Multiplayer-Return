@@ -116,8 +116,11 @@ medals and MVP, and Taunt/Group Esuna (removed from the HD medal shop; their dat
   Twelfth test: a five-minute match between two copies, the same points in both, blows, a Shotlock and a finisher that hurt,
   and the next preparation screen. Fixed after it: the opponent's health bar, and what the port left undone on the mode's
   screens. Next: a second match in a row, three players, teams.
-* ⏳ **Ready-made decks, and with them up to six players**: they replace the deck in the player's save status and need the
-  prize sync that MirageNet skips so far.
+* 🧪 **Preset decks, and with them up to six players** (built 2026-12-25, not yet played). The mode was whole here, too; missing were the
+  command prizes everyone shares (their buffer went to address 0) and the stages' crates, which had neither a handle nor a
+  master (RE-NOTES §27). MirageNet shares prizes with its own messages (`PrizeShare`), gives the gimmicks handles
+  (`GimmickSync`), and looks after the player's own deck. `tests/VersusTests.cs` plays it with four to six simulated games, and
+  `tests/PrizeTests.cs` follows every command through two minutes of a wild fight between them. Next: two and three copies on one PC.
 
 ## Phase 5: Command Board (3) and Rumble Racing (6)
 * ✅ **Command Board** (built and played 2026-12-25). The PC kept all of the PSP's online board: the launch from the lobby,

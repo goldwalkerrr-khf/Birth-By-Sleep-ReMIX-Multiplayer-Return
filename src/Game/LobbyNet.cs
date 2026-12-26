@@ -176,6 +176,18 @@ namespace MirageNet.Game
             }
             try
             {
+                if (VersusMatch.Installed)
+                {
+                    SharedPrizes.Install();
+                    NetService.GameEventReceived += SharedPrizes.OnEvent;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("SharedPrizes: not available (" + ex.Message + "); in a versus match every player has their own command prizes");
+            }
+            try
+            {
                 if (GameUi.Available) InGameLink.Install();
             }
             catch (Exception ex)
@@ -197,6 +209,14 @@ namespace MirageNet.Game
             catch (Exception ex)
             {
                 Log.Warn("EnemySync: not available (" + ex.Message + "); in matches every player runs their own enemies");
+            }
+            try
+            {
+                if (EnemySync.Installed) GimmickSync.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("GimmickSync: not available (" + ex.Message + "); in matches every player has their own crates and balls");
             }
             try
             {
@@ -936,7 +956,9 @@ namespace MirageNet.Game
                     if (ends) MatchNet.StopWith(name);
                     else GameUi.Info(name);
                 }
-                if (NetPlayers.Available && VersusMatch.IsGone(versus, net) && NetPlayers.CharacterHandle(net) != 0) NetPlayers.RemoveCharacter(net);
+                if (!NetPlayers.Available || !VersusMatch.IsGone(versus, net) || NetPlayers.CharacterHandle(net) == 0) continue;
+                NetPlayers.RemoveCharacter(net);
+                PlayerSync.ForgetDeck(NetPlayers.Manager, ((int*)Native.Rva(NetLib.RvaPlayerWords))[net]);
             }
         }
 

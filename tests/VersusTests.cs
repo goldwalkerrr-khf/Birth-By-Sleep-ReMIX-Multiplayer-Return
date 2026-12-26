@@ -413,7 +413,7 @@ internal static unsafe class VersusTests
         private readonly Queue<byte[][]> _wire = new Queue<byte[][]>();
         private int _frame;
 
-        public Lobby(int humans, bool teams = false) { for (int i = 0; i < humans; i++) Players.Add(new Player(i, humans, MatchWire.VersusSettings(teams, 2))); }
+        public Lobby(int humans, bool teams = false, bool ownDecks = true) { for (int i = 0; i < humans; i++) Players.Add(new Player(i, humans, MatchWire.VersusSettings(teams, ownDecks, 2))); }
         public void Dispose() { foreach (Player p in Players) p.Dispose(); }
 
         private static int SlotFor(Player p, int number) { return number < p.Number ? number + 1 : number; }
@@ -556,6 +556,89 @@ internal static unsafe class VersusTests
             }
     }
 
+    /// <summary>
+    /// The PSP's versus for six, with the game's preset decks: four to six players, alone and in teams, also over a bad connection.
+    /// Everyone is on the same stage and sees everyone; the points agree; those who leave don't stop the others, down to the
+    /// last two; and a second match goes the same way.
+    /// </summary>
+    public static void Six()
+    {
+        for (int humans = 4; humans <= 6; humans++)
+            foreach (bool teams in new[] { false, true })
+                using (var l = new Lobby(humans, teams, false) { LossPercent = humans == 6 ? 30 : 0, Delay = humans })
+                {
+                    string label = humans + " players" + (teams ? " in teams" : "") + ": ";
+                    l.Players[humans - 1].LateBy = 120;
+                    l.Players[2].LoadFrames = 600;
+                    l.Players[humans - 1].PicksStage = 2;
+                    int frames = l.Until(() => l.All(p => p.Fighting || p.Lost != null), 4000, label + "they fight");
+                    l.Undisturbed();
+                    Check(frames < 1700, label + "without long waits: " + frames);
+                    Check(l.All(p => p.Stages.Count == 1 && p.Stages[0] == 2), label + "on the stage the last one chose");
+                    Check(l.All(p => p.Shown.Count == humans - 1), label + "everyone sees everyone");
+                    foreach (Player p in l.Players)
+                        foreach (int slot in p.Shown)
+                            Check(VersusMatch.IsAlly(p.V[0xB4], p.A[slot][0x9D]) == (teams && p.A[slot][0x9A] % 2 == p.Number % 2), label + "sides as numbered");
+                    l.Until(() => l.All(p => p.Phase == 5), 3000, label + "the results");
+                    foreach (Player p in l.Players)
+                        for (int slot = 1; slot < humans; slot++)
+                            Check(*(int*)(p.V + 0xBC + 12 * slot) == l.Players[p.A[slot][0x9A]].Points, label + "the same points everywhere");
+                    foreach (Player p in l.Players) p.FightFrames = 100000;
+                    l.Until(() => l.All(p => p.Fights == 2 && p.Fighting), 4000, label + "a second match");
+                    l.Undisturbed();
+                    // one after the other goes, the host stays; two are left at last (in teams 0 and 1: one of each)
+                    for (int gone = humans - 1; gone >= 2; gone--)
+                    {
+                        l.Players[gone].GoHome();
+                        l.Run(150);
+                        for (int i = 0; i < gone; i++)
+                            Check(l.Players[i].Lost == null && l.Players[i].Fighting && l.Players[i].Shown.Count == gone - 1, label + gone + " go on: " + l.Players[i]);
+                    }
+                    l.Players[1].GoHome();
+                    l.Until(() => l.Players[0].Lost != null, 200, label + "alone it is over");
+                }
+    }
+
+    /// <summary>A preset deck is where the player's own is; that one is written down before and there again afterwards.</summary>
+    public static void OwnDeck()
+    {
+        IntPtr memory = Marshal.AllocHGlobal(0x400);
+        byte* saved = PlayerSync.Status;
+        Action store = VersusMatch.StoreStatus, load = VersusMatch.LoadStatus;
+        try
+        {
+            byte* status = (byte*)memory, data = status + 0x200; // the save status, and the save data as old as the last visit to the menu
+            NetLib.Clear(status, 0x400);
+            PlayerSync.Status = status;
+            int stored = 0, loaded = 0;
+            VersusMatch.StoreStatus = () => { stored++; for (int i = 0; i < 0x1D8; i++) data[i] = status[i]; };
+            VersusMatch.LoadStatus = () => { loaded++; for (int i = 0; i < 0x1D8; i++) status[i] = data[i]; };
+            Action own = () => { status[0x35] = 21; for (int i = 0x44; i < 0xF0; i++) status[i] = (byte)i; };
+            Action preset = () => { status[0x35] = 2; for (int i = 0x48; i < 0xF0; i++) status[i] = (byte)(i % 8 == 0 ? 0x5B : 0); };
+            Func<bool> isOwn = () => { bool same = status[0x35] == 21; for (int i = 0x44; i < 0xF0; i++) same &= status[i] == (byte)i; return same; };
+            own();
+            VersusMatch.PutOwnDeckAway();
+            Check(stored == 1 && isOwn(), "written down as it is now");
+            preset();
+            VersusMatch.LoadStatus(); loaded = 0; // the game on its way back (sub_14035EB10)
+            VersusMatch.TakeOwnDeckBack();
+            Check(isOwn() && loaded == 0, "the game has seen to it");
+            VersusMatch.PutOwnDeckAway();
+            preset();
+            VersusMatch.TakeOwnDeckBack();
+            Check(isOwn() && loaded == 1, "it has not: done here");
+            preset();
+            VersusMatch.TakeOwnDeckBack();
+            Check(!isOwn() && loaded == 1 && stored == 2, "only after a match with preset decks");
+        }
+        finally
+        {
+            PlayerSync.Status = saved;
+            VersusMatch.StoreStatus = store; VersusMatch.LoadStatus = load;
+            Marshal.FreeHGlobal(memory);
+        }
+    }
+
     /// <summary>Quitting in a fight, on the preparation screen, by leaving the session, and the host's way out.</summary>
     public static void Leaving()
     {
@@ -630,12 +713,22 @@ internal static unsafe class VersusTests
 
         for (int time = 0; time < MatchWire.VersusMinutes.Length; time++)
             foreach (bool teams in new[] { false, true })
-            {
-                byte[] s = MatchWire.VersusSettings(teams, time);
-                Check(MatchWire.ValidSettings(s) && MatchWire.IsShared(s[0]) && MatchWire.What(s) == "versus match" && MatchWire.Places(s) == 3, "versus, time " + time);
-            }
-        byte[] bad = MatchWire.VersusSettings(true, 0);
-        foreach (var change in new[] { new[] { 1, 2 }, new[] { 2, 0 }, new[] { 3, 5 }, new[] { 4, 1 }, new[] { 4, 4 }, new[] { 5, 6 }, new[] { 6, 1 }, new[] { 7, 1 } })
+                foreach (bool own in new[] { false, true })
+                {
+                    byte[] s = MatchWire.VersusSettings(teams, own, time);
+                    Check(MatchWire.ValidSettings(s) && MatchWire.IsShared(s[0]) && MatchWire.What(s) == "versus match" && MatchWire.Places(s) == (own ? 3 : 6), "versus, time " + time);
+                    Check(MatchWire.HasPresetDecks(s) != own && s[2] == (own ? 1 : 0), "whose decks");
+                }
+        byte[] six = MatchWire.VersusSettings(false, false, 1);
+        MatchWire.Message start;
+        Check(MatchWire.TryRead(MatchWire.StartMessage(six, new byte[] { 0, 1, 2, 3, 4, 5 }, new byte[] { 0, 1, 2, 3, 4, 5 }), out start) && start.MemberSlots.Length == 6 && MatchWire.ValidStart(start, six), "six start with preset decks");
+        byte[] forged = MatchWire.StartMessage(six, new byte[] { 0, 1, 2, 3 }, new byte[] { 0, 1, 2, 3 });
+        forged[2 + 2] = 1;
+        Check(!MatchWire.TryRead(forged, out start), "but not four with their own");
+        six[4] = 7;
+        Check(!MatchWire.ValidSettings(six) && !MatchWire.HasPresetDecks(null) && !MatchWire.HasPresetDecks(MatchWire.RaceSettings(0, 1, 6)), "seven; no settings; a race");
+        byte[] bad = MatchWire.VersusSettings(true, true, 0);
+        foreach (var change in new[] { new[] { 1, 2 }, new[] { 2, 2 }, new[] { 3, 5 }, new[] { 4, 1 }, new[] { 4, 4 }, new[] { 5, 6 }, new[] { 6, 1 }, new[] { 7, 1 } })
         {
             var s = (byte[])bad.Clone();
             s[change[0]] = (byte)change[1];
@@ -643,8 +736,13 @@ internal static unsafe class VersusTests
         }
         Check(!MatchWire.ValidSettings(new byte[8]), "settings nobody chose");
         foreach (bool teams in new[] { false, true })
-            for (int joined = 0; joined < 3; joined++)
-                foreach (string line in MatchRules.StartQuestion(MatchWire.VersusSettings(teams, 2), joined).Split('\n')) Check(line.Length <= 46, "fits the game's box: " + line);
+            for (int joined = 0; joined < 6; joined++)
+                foreach (bool own in new[] { false, true })
+                {
+                    string[] lines = MatchRules.StartQuestion(MatchWire.VersusSettings(teams, own, 2), joined).Split('\n');
+                    foreach (string line in lines) Check(line.Length <= 46, "fits the game's box: " + line);
+                    Check(lines.Length <= 3 && Array.Exists(lines, l => l.Contains("preset deck")) == (!own && joined > 0), "says so when it is preset decks: " + string.Join("/", lines));
+                }
 
         // the flags of a player object, on both sides of a change
         IntPtr memory = Marshal.AllocHGlobal(0x800);

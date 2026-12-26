@@ -56,7 +56,7 @@ namespace MirageNet
         /// The layout of MirageNet.ini, stamped into it as settings_version. Raise it when a default changes and add
         /// a row to DefaultChanges, so installs still on the old default move to the new one.
         /// </summary>
-        public const string SettingsVersion = "4";
+        public const string SettingsVersion = "5";
 
         /// <summary>Defaults changed by a settings version; only values the player never changed are moved.</summary>
         public static readonly DefaultChange[] DefaultChanges =
@@ -65,6 +65,8 @@ namespace MirageNet
             new DefaultChange("2", "Research.Enabled", "true", "false"),
             // Everything the Mirage Link window offers is in the game now; the window opens with Ctrl+F12.
             new DefaultChange("4", "UI.ShowWindow", "true", "false"),
+            // Races and versus with the game's preset decks take six players; the places nobody takes cost nothing.
+            new DefaultChange("5", "Network.MaxPlayers", "3", "6"),
         };
 
         public const string DefaultSettings =
@@ -86,8 +88,8 @@ FilterText=true
 [Network]
 ; UDP port for LAN / direct-IP hosting (forward it on your router to host over the internet without Steam).
 LanPort=47821
-; Maximum players when hosting (2-6). Arena / Command Board used 3 on PSP, Versus / Rumble Racing up to 6.
-MaxPlayers=3
+; Maximum players when hosting (2-6). Arena matches and Command Board take 3, Rumble Racing and Versus up to 6.
+MaxPlayers=6
 ; Optional password for LAN / direct-IP sessions.
 Password=
 ; How many times a second your player goes out to the others, 15 to 60. 60 is once per frame, as on PSP; lower it
@@ -239,7 +241,7 @@ VerboseLog=false
             NetService.Local.Password = Settings.GetString("Network.Password", "");
             NetService.Local.FilterText = Settings.GetBool("General.FilterText", true);
             NetService.LanPort = Math.Max(1, Math.Min(65535, Settings.GetInt("Network.LanPort", UdpTransport.DefaultPort)));
-            NetService.MaxPlayers = Math.Max(2, Math.Min(Session.MaxSlots, Settings.GetInt("Network.MaxPlayers", 3)));
+            NetService.MaxPlayers = Math.Max(2, Math.Min(Session.MaxSlots, Settings.GetInt("Network.MaxPlayers", 6)));
             NetService.SlotRateHz = Math.Max(NetService.MinSlotRateHz, Math.Min(NetService.MaxSlotRateHz, Settings.GetInt("Network.SendRate", NetService.MaxSlotRateHz)));
             NetService.SteamEnabled = Settings.GetBool("Network.Steam", true);
             NetService.SteamCallbacksEnabled = Settings.GetBool("Network.SteamCallbacks", true);

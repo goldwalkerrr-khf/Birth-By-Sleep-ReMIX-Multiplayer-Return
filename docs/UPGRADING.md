@@ -66,6 +66,7 @@ The defaults that changed so far:
 |---|---|---|---|
 | 2 | `[Research] Enabled` | `true` | `false` |
 | 4 | `[UI] ShowWindow` | `true` | `false` |
+| 5 | `[Network] MaxPlayers` | `3` | `6` |
 
 [SETTINGS.md](SETTINGS.md) describes every setting. Going back to an older MirageNet leaves the file as it is; the
 older version ignores settings it doesn't know.

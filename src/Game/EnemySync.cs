@@ -71,9 +71,7 @@ namespace MirageNet.Game
                 byte* e = (byte*)enemy;
                 int round = MatchArena.CurrentRound;
                 if (round != _extraRound) { _extraRound = round; _extra = 0; }
-                byte* layouts = *(byte**)Native.Rva(RvaLayouts);
-                int objects;
-                int place = Place(layouts == null ? null : *(byte**)(layouts + 0x38), *(byte**)(e + LayoutEntry), p => _wide(p), out objects);
+                int objects, place = PlaceOf(e, out objects);
                 uint index = place >= 0 ? LayoutIndex(round, objects, place) : ExtraIndex(round, ++_extra);
                 _count++;
                 return Handle(*(int*)Native.Rva(NetLib.RvaPlayerWords), *(int*)(e + Category), index);
@@ -86,11 +84,18 @@ namespace MirageNet.Game
             }
         }
 
-        private static bool HasTable()
+        internal static bool HasTable()
         {
             byte* table = *(byte**)Native.Rva(RvaIdTable);
             byte* buckets = table == null ? null : *(byte**)table;
             return buckets != null && *(int*)(buckets + 8) > 0;
+        }
+
+        /// <summary>The place of an object the factory just made in the layout file it comes from, or -1 (<see cref="Place"/>).</summary>
+        internal static int PlaceOf(byte* thing, out int objects)
+        {
+            byte* layouts = *(byte**)Native.Rva(RvaLayouts);
+            return Place(layouts == null ? null : *(byte**)(layouts + 0x38), *(byte**)(thing + LayoutEntry), p => _wide(p), out objects);
         }
 
         // ---- pure parts, unit-tested (tests/EnemyTests.cs)

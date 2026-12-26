@@ -56,6 +56,13 @@ internal static class NetTests
         Add("Versus: from the lobby into the fight, also with late players and lost packets", VersusTests.Start);
         Add("Versus: match after match on other stages, and home", VersusTests.Rematch);
         Add("Versus: quitting at any time", VersusTests.Leaving);
+        Add("Versus: four to six players with preset decks, down to the last two", VersusTests.Six);
+        Add("Versus: the player's own deck is back after preset decks", VersusTests.OwnDeck);
+        Add("Command prizes: the messages, and what is refused", PrizeTests.Messages);
+        Add("Command prizes: the rules one by one", PrizeTests.Rules);
+        Add("Command prizes: up to six games have the same ones, and no command is lost or doubled", PrizeTests.Fights);
+        Add("Command prizes: those of a player who left can still be taken", PrizeTests.Leaving);
+        Add("Command prizes: the game's own objects", PrizeTests.Objects);
         Add("Versus: settings, sides, and which buffers reach the game", VersusTests.Accepted);
         Add("Versus: an opponent's health bar, and what the log says about hits", VersusTests.HealthBar);
         Add("Versus: its screens say who is ready, without stand-ins and with the right pictures", VersusTests.Screens);

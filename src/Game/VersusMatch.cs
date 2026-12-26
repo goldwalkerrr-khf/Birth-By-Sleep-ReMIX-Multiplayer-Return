@@ -53,8 +53,11 @@ namespace MirageNet.Game
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void BodyFn(IntPtr bodies, int value);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int StopFn(IntPtr versus, byte type, uint message, IntPtr text);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void StoreFn();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void LoadFn(byte keepMunny);
         private static BodyFn _hitGroup, _hitDefence, _attackGroup;
         private static StopFn _stop;
+        internal static Action StoreStatus, LoadStatus; // the save status into the save data in memory, and back (the tests bring their own)
 
         public static bool Installed { get; private set; }
 
@@ -64,6 +67,10 @@ namespace MirageNet.Game
             _hitDefence = MatchNet.Bind<BodyFn>(0x1F8270, "48 8B 01 44 8B 40 08 48 8B 41 10 45 85 C0 7E 1D 48 83 C0 08 48 8B 08 48 85 C9 74 07 66 89 91 AC"); // PSP 0x0890A6AC
             _attackGroup = MatchNet.Bind<BodyFn>(0x1F5B90, "48 89 74 24 18 57 48 83 EC 20 48 63 79 20 48 8B F1 48 85 FF 7E 41");              // PSP 0x08907F1C
             _stop = MatchNet.Bind<StopFn>(0x35DD50, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 80 79 77 00");
+            var store = MatchNet.Bind<StoreFn>(0x422760, "40 53 48 83 EC 20 E8 85 D9 F3 FF 48 89 05 06 2B B9 10");
+            var load = MatchNet.Bind<LoadFn>(0x41F010, "40 53 48 83 EC 20 0F B6 D9 E8 D2 10 F4 FF 48 89 05");
+            StoreStatus = () => store();
+            LoadStatus = () => load(1); // all but the munny, as the game does it on its way back
             Installed = true;
         }
 
@@ -82,6 +89,51 @@ namespace MirageNet.Game
         {
             byte step = versus[Steps + PhasePrepare - 1];
             if (screenOpen && versus[Phase] == PhasePrepare && (step == 5 || step == 6)) *(float*)(versus + Patience) = 3600f;
+        }
+
+        // ================================================================ preset decks
+
+        /// <summary>In the save status: the keyblade, then the command deck with the other commands and moves in use.</summary>
+        private const int StatusKeyblade = 0x35, StatusDeck = 0x44, StatusDeckEnd = 0xF0;
+        private static byte[] _ownDeck;
+
+        /// <summary>
+        /// Before a match with the game's preset decks. The game puts each of them where the player's own deck is
+        /// (sub_14035E400: keyblade, commands, moves; sub_14035E1C0: health and strength) and on the way back to the lobby takes the
+        /// player's from the save data in memory (sub_14035EB10). That is as old as the last time it was written, which the
+        /// main menu does when it opens, so whatever the player got since then (in arena matches before this one) would be
+        /// lost. Written now, nothing is.
+        /// </summary>
+        public static void PutOwnDeckAway()
+        {
+            if (StoreStatus == null || PlayerSync.Status == null) return;
+            StoreStatus();
+            _ownDeck = DeckNow();
+            Log.Info("VersusMatch: preset decks; this player's own deck is put away until the match is over");
+        }
+
+        /// <summary>The match is over: the player has their own deck again. The game has seen to it; if not, it is done here.</summary>
+        public static void TakeOwnDeckBack()
+        {
+            if (_ownDeck == null) return;
+            bool same = SameBytes(_ownDeck, DeckNow());
+            if (!same) LoadStatus();
+            Log.Info("VersusMatch: this player's own deck is back" + (same ? "" : SameBytes(_ownDeck, DeckNow()) ? " (now: the game had not put it back)" : " as the save data has it"));
+            _ownDeck = null;
+        }
+
+        private static byte[] DeckNow()
+        {
+            var b = new byte[1 + StatusDeckEnd - StatusDeck];
+            b[0] = PlayerSync.Status[StatusKeyblade];
+            for (int i = 1; i < b.Length; i++) b[i] = PlayerSync.Status[StatusDeck + i - 1];
+            return b;
+        }
+
+        private static bool SameBytes(byte[] a, byte[] b)
+        {
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
         }
 
         // ================================================================ buffers
@@ -330,7 +382,7 @@ namespace MirageNet.Game
             int phase = versus[Phase];
             byte* a0 = NetLib.SlotA(0);
             var others = new System.Text.StringBuilder();
-            for (int i = 1; i < MatchWire.MaxMembers; i++)
+            for (int i = 1; i < NetLib.MaxSlots; i++)
             {
                 if (numbers[i] < 0) continue;
                 byte* a = NetLib.SlotA(i);
@@ -347,8 +399,9 @@ namespace MirageNet.Game
 
         private static string PointsOf(byte* versus)
         {
-            var points = new string[MatchWire.MaxMembers];
-            for (int i = 0; i < points.Length; i++) points[i] = (*(int*)(versus + Points + i * PointsBytes)).ToString();
+            var points = new List<string>();
+            for (int i = 0; i < NetLib.MaxSlots; i++)
+                if (i == 0 || versus[SlotStates + i] != 0) points.Add((*(int*)(versus + Points + i * PointsBytes)).ToString());
             return string.Join("/", points);
         }
 

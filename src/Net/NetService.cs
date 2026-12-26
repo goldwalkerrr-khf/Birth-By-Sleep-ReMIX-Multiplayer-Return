@@ -172,7 +172,7 @@ namespace MirageNet.Net
 
         public static LocalPlayerInfo Local = new LocalPlayerInfo();
         public static int LanPort = UdpTransport.DefaultPort;
-        public static int MaxPlayers = 3;
+        public static int MaxPlayers = Session.MaxSlots;
         public static bool SteamEnabled = true;
         public static bool SteamCallbacksEnabled = true;
 

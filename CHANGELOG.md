@@ -33,6 +33,14 @@ must update.
   or in teams, 1 to 15 minutes. The game's own preparation screen (team, stage, ready), points, results and next match, which
   the PC version has but offers no way to. Opponents can be locked on to and hit again; the port had taken that out of the
   player sync. Played between two copies of the game: a whole five-minute match, with the same points in both.
+- **Versus for up to six players, with the game's preset decks** *(built, not yet played)*: *Decks: Preset Deck* on Mirage Link's versus page.
+  Everyone picks a deck on the preparation screen (Attacks, Magic, Support, Balanced or Random) and starts with three commands;
+  whoever is knocked down loses one, whoever is knocked out all of them, and anybody can pick them up. The crates on the stages hold more,
+  among them five commands that exist only here, such as Deck Scramble and Vanish. Your own deck comes back when the match is over.
+- **Versus: everyone sees the same commands on the ground**, and each goes to one player, also those your own deck loses in a knock-out.
+- **Crates, balls and shocking floors are the same for everyone** in arena and versus matches, as on PSP. A broken crate comes back; it used to be gone
+  for good. *(Not yet seen in the game.)*
+- *Room for ... players* under *Host a session* in the game's Mirage Link: how many can be in the next session, 2 to 6.
 - **The players' own names** instead of the characters': over an opponent's health bar, on the versus screens and results, over
   the racers and in a race's results, and on the board. The PC version calls everyone Ventus, Terra or Aqua there.
 - Versus: the preparation screen says who is ready. The PSP's mark for it is not in the PC's files.
@@ -100,6 +108,8 @@ must update.
 
 ### Changed
 
+- A session has room for six players now instead of three (`[Network] MaxPlayers`; a file that never changed the setting moves to the
+  new default). Races and versus with preset decks take six; arena matches, Command Board and versus with own decks three, as on PSP.
 - The Mirage Link window no longer opens with the game: everything it offers is in the game now. **Ctrl+F12** still opens
   it (`[UI] ShowWindow`; a file that never changed the setting moves to the new default).
 - Installing takes two presses of Enter: Enter in the menu installs, and Enter at the question means yes. Uninstalling

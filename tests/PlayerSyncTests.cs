@@ -142,6 +142,16 @@ internal static unsafe class PlayerSyncTests
             Check(slot[0x11C + 0] == 12, "my own entry carries my token: " + slot[0x11C + 0]);
             Check(slot[0x11F] == 12, "my token");
             Check(slot[0x11C + 2] == 0, "players outside the match are not sent");
+            Check(slot[0x132] == 0 && manager[0x1CC] == 0, "no deck, no commands");
+            byte* deck = Alloc(0x300);
+            *(ushort*)(deck + 0x220) = 5;
+            *(byte**)(local + 0x390) = deck;
+            Check(PlayerSync.Pack(local, slot) && slot[0x132] == 5 && manager[0x1CC] == 5 && manager[0x1C8 + 1] == 7, "how many commands are in this player's deck, for the others and for this game");
+            *(byte**)(local + 0x390) = null;
+            Marshal.FreeHGlobal((IntPtr)deck);
+            manager[0x1CC + 4] = 8;
+            PlayerSync.ForgetDeck(manager, 4); PlayerSync.ForgetDeck(manager, -1); PlayerSync.ForgetDeck(null, 0);
+            Check(manager[0x1CC + 4] == 0 && manager[0x1CC] == 5, "someone who left has none");
 
             PlayerSync.NetInfo = null;                // no match info: nothing but the player's own fields
             for (int i = 0; i < 0x404; i++) slot[i] = 0;

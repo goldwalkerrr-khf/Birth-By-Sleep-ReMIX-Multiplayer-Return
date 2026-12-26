@@ -15,7 +15,8 @@ discovery, player sync, rejoin and packed lobby buffers, the checks on arena mat
 hanging or returning in every round), the effects of the others' moves (`tests/EffectTests.cs`: Rhythm Mixer's finisher
 from one stand-in game to another, also with lost packets, and the hook's machine code), Command Board, Rumble Racing and
 Versus (`tests/BoardTests.cs`, `RaceTests.cs`, `VersusTests.cs`: each mode's own network code, ported, between simulated
-games that load slowly, lose packets, hang and quit), the settings file
+games that load slowly, lose packets, hang and quit), the command prizes of a versus match (`tests/PrizeTests.cs`: up to six simulated
+games drop and pick them up, and no command may get lost or be there twice), the settings file
 (saving, kept comments, the delayed save written once on a test clock, a failed write kept and tried again with each
 change getting its own retries, updates from older versions, safe mode), the native hook and code-patch machinery
 executed for real, and the third-party
@@ -500,8 +501,8 @@ the other stages, three players, and teams.
 
 1. Connect and go to the online lobby, as above.
 2. **One player recruits:** arena terminal → *Mirage Link* (or F9) → *Play together* → *Versus*: the rules (everyone for themselves, or
-   teams), the time, *Create the match*. Up to three players; the others join as always, and the recruiter starts at the
-   centre circle once somebody is there.
+   teams), whose decks (next section), the time, *Create the match*. Up to three players with their own decks; the others join as
+   always, and the recruiter starts at the centre circle once somebody is there.
 3. **The preparation screen** should open in both games: the stage with its picture (either player can change it and both should see
    it), in teams also the team, and *ready*, which the list says next to the name (*- ready*). It goes on when everyone is
    ready, or by itself after a minute. The players' own names are in the list, not their characters'.
@@ -513,6 +514,23 @@ the other stages, three players, and teams.
    match, on another stage if you like, until somebody chooses to go back to the lobby.
 6. Quit once in the middle of a fight (Mirage Link → *Leave the match*): the other player should read who left and be back
    in the lobby shortly after.
+7. **What lies around:** a player who is knocked out loses the commands of their deck. The same ones should lie in both games, and one
+   that somebody picks up should go in both. A crate that breaks should be gone in both games and come back after a while.
+
+**With the game's preset decks (up to six players):** the same page, *Decks: Preset Deck*. New, and not yet played:
+
+1. On the preparation screen there is now also *Deck Type*: Attacks, Magic, Support, Balanced or Random.
+2. In the fight you have three commands of that kind, not your own. Get hit: you should lose one, and it lies there **in both games**.
+   Get knocked out: all of them. Pick some up on both sides: it is in the deck of the one who got it, and gone from the other
+   game's stage. Break crates: now and then a command lies there.
+3. Look at the results: *+* and *-* come from the commands Gold and Black in your deck at the end.
+4. Back in the lobby open the main menu: **your own command deck, keyblade and level are as before.** The log says `VersusMatch: preset decks;
+   this player's own deck is put away until the match is over` and later `this player's own deck is back`.
+5. With three copies (below) also try teams. More than three on one PC will hardly run; `tests/VersusTests.cs` and `tests/PrizeTests.cs`
+   play it with up to six simulated games.
+
+After each fight the log has a line like `SharedPrizes: 9 dropped in this game, 12 from the others; this player picked up 7`, and at the end
+`GimmickSync: 5 gimmicks had network handles, 0 more have no place in a layout`.
 
 The log lines start with `VersusMatch:`: `phase 4 (fight) step 6, ..., players 2 of 2, ... points 120/85/0, 143 s left`. `MatchNet: remote match player
 in net slot 1 set up (... opponent)` says that the other player counts as an opponent. After each fight `VersusMatch: this player was

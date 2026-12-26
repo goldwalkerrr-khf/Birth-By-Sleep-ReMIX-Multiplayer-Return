@@ -17,8 +17,8 @@ namespace MirageNet.Game
     /// (0x140271440, and the call at 0x14027115C). Remote players therefore never move.
     ///
     /// <see cref="Pack"/> and <see cref="Unpack"/> are line-by-line ports of the two routines with PC field offsets
-    /// (PSP offsets in the comments), complete except for two fields nothing on PC reads (the packed model colour
-    /// +0xD8, the deck's command count +0x132) and the target gauge's shake. Since the combat fields are in (docs/RE-NOTES.md
+    /// (PSP offsets in the comments), complete except for a field nothing on PC reads (the packed model colour +0xD8) and
+    /// the target gauge's shake. Since the combat fields are in (docs/RE-NOTES.md
     /// §19) the others see a player's health, the attack data of every swing, spells and thrown keyblades, targets,
     /// group commands and calls for help. Whose side a player is on in a versus match: <see cref="VersusMatch.KeepSide"/>.
     /// </summary>
@@ -111,7 +111,9 @@ namespace MirageNet.Game
         // ---- manager (player +0x360; PSP +0x27C)
         private const int ManagerMode = 0x154;       // PSP +0xD4: 6 lobby, 7/8 matches
         private const int ManagerBytesA = 0x1C8;     // PSP +0x140 (+number)
-        private const int ManagerBytesB = 0x1CC;     // PSP +0x144 (+number)
+        private const int ManagerBytesB = 0x1CC;     // PSP +0x144 (+number): commands in each player's deck
+        private const int Deck = 0x390;              // PSP +0x294: the command deck of a player of this game
+        private const int DeckCount = 0x220;         // in the deck (PSP +0x1C0): u16
         private const int ManagerLimit = 0x1B8;      // PSP +0x134: the running group command (0xA0 bytes), or null
 
         // ---- the group command object (docs/RE-NOTES.md §19; the same on both platforms)
@@ -267,6 +269,12 @@ namespace MirageNet.Game
             return h != 0 ? h : *(int*)(pl + HandleAlt);
         }
 
+        /// <summary>The player with this number is gone, and their commands with them (<see cref="ManagerBytesB"/>).</summary>
+        public static void ForgetDeck(byte* manager, int number)
+        {
+            if (manager != null && number >= 0 && number < NetLib.MaxSlots) manager[ManagerBytesB + number] = 0;
+        }
+
         /// <summary>A player's health, in this game.</summary>
         public static int HealthOf(byte* pl) { return S16(pl, Health); }
 
@@ -385,12 +393,16 @@ namespace MirageNet.Game
             if (number != 0xFF)
             {
                 *(byte**)(pl + StateBlock) = slot + BlockOffset;
-                // (+0x132, the deck's command count, only ever reached the manager's own table: nothing reads it on PC.)
                 // Block +0x88..: the player manager's style tokens of every player in the match (PSP +0x140 + n),
                 // which this game's copies of the others wrote when they showed their style changes. Each player's
                 // arena (sub_140353B40) reads its own entry back from everyone: a style change goes on only once all
                 // of them have shown it (StyleSync). Without this copy nobody ever confirmed one.
                 byte* manager = *(byte**)(pl + Manager);
+                // How many commands are in this player's deck: with preset decks a crate only holds another command while
+                // there are fewer than 24 in play (sub_14035DDF0 adds up the manager's table).
+                byte* deck = *(byte**)(pl + Deck);
+                slot[0x132] = deck == null ? (byte)0 : (byte)*(ushort*)(deck + DeckCount);
+                if (manager != null && number < 6) manager[ManagerBytesB + number] = slot[0x132];
                 int players = NetInfo == null ? 0 : NetInfo[4];
                 if (manager != null)
                     for (int k = 0; k < players && k < 6; k++) slot[BlockOffset + 0x88 + k] = manager[ManagerBytesA + k];

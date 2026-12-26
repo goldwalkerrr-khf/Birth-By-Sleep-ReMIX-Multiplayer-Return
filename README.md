@@ -39,7 +39,7 @@ game's own logic. How that works, with addresses, is in [docs/RE-NOTES.md](docs/
 | Online Mirage Arena lobby (the PSP's lobby presence mode) | Two players see each other move (two copies on one PC); two-PC and Steam tests pending |
 | Co-op Arena matches | Whole matches run together, from joining in the game at the lobby's centre circle to matching results (two copies on one PC), with shared health, group commands, reviving, Command Styles and rejoining; two PCs and three players are still to be tested |
 | Command Board matches | On the game's own online code; a whole game between two copies on one PC, the same in both; three players still to be tested |
-| Rumble Racing and Versus matches | On the game's own online code; a whole race and a whole match between two copies on one PC, with the same results in both; more players and teams still to be tested. Versus: two or three players with their own decks so far |
+| Rumble Racing and Versus matches | On the game's own online code; a whole race and a whole match between two copies on one PC, with the same results in both; more players and teams still to be tested. Versus takes three players with their own decks, or six with the game's preset ones (built, not yet played) |
 | PSP Mirage Arena content (PSP match tuning, Taunt, Group Esuna, MVP ranking) | Not started; needs data from a dump of your own PSP copy |
 
 ## Requirements

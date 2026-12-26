@@ -293,8 +293,8 @@ controller: enter `0x14026D620` (PSP `0x08988D00`), update `0x1402710F0` (PSP `0
   init inlines a copy). Before creating it the PSP reader loaded the sender's keyblade into a per-player resource set,
   which PC still stubs (`0x140279A30`); MirageNet loads it too (§20).
 * MirageNet's `PlayerSync` ports the writer and reader with this map and runs them from the frame tick, in lobby
-  state 7 and in matches. Left out: `+0xD8` (packed model colour) and `+0x132` (deck command count), which nothing on
-  PC reads, and the versus teams.
+  state 7 and in matches. Left out: `+0xD8` (packed model colour), which nothing on PC reads. (`+0x132`, how many commands
+  are in the deck, is for preset decks: §27. Versus teams: §26.)
 
 ## 11. Open questions for research mode (runtime)
 
@@ -440,7 +440,7 @@ How the PSP took players from the online lobby into one arena match, what the PC
   munny, command prizes) but queue a `CMD_PRIZE_CREATE_ENTRY` for the prize manager's network sync, the only code
   that empties that queue. With the sync skipped (the crash trap above) no prize would appear online and the queue
   would grow, so MirageNet makes both create the prize locally (`0x1401CF27F`, `0x1401D02BD`): each player gets
-  their own, as in single player.
+  their own, as in single player. In versus they are shared (§27).
 * **Arena phases:** `+0x80` is 1 (handshake), 2 (set-up and sync), 3 (arena room: spawn), 4 (rounds), 5 (results), 7
   (stopped with a message, `sub_1403540F0`, e.g. `0x1C008001` communication error); the dispatcher has an empty case
   6 that nothing sets. The host writes its phase into the host block (`+0x44`).
@@ -1044,6 +1044,58 @@ as it is, plus one part the port cut out: whose side somebody is on.
   textures are used in the order in which they lie there. The stages' pictures (`comm_01_1.tm2` to `6`, `sub_1404425E0`) lie there
   as 6, 4, 5, 2, 3, 1 and the screen starts with 1, which got number 0: the HD picture of stage 6. MirageNet empties the table and
   uses all six once in their order *(not yet seen in the game)*.
-* **Left out so far**: ready-made decks and with them more than three players. They replace the player's deck in the save status
-  (`sub_14035E400` writes to `0x150F9EEB0`) and need the prize sync that is skipped (§12: its buffer went to address 0). The
-  intro `vs00_ms000s.exa` is not in the PC's files; the game goes on without it.
+* The intro `vs00_ms000s.exa` is not in the PC's files; the game goes on without it. Preset decks and what lies on the stages: §27.
+
+## 27. Preset decks, command prizes, and what stands on the stages
+
+Mapped and built 2026-12-25 *(not yet seen in the game)*. The PSP's versus for up to six players: settings `+2` = 0. The PC still has
+all of it, down to the help texts, except the way players agreed on what lies on the stage.
+
+* **The deck.** The launcher starts everyone with deck 4 (match info `+0xB`), so the preparation screen has a row *Deck Type*: 1 Attacks, 2
+  Magic, 3 Support, 4 Balanced, 5 Random (messages 0x1C380200...). `sub_14035E400(obj, deck)` puts it where the player's own is, into
+  the save status `0x150F9EEB0`: three commands (`+0x48`; `sub_14035CBC0` draws them from the table `0x140666860`: 16 attack commands, 16
+  magic ones, and 20 for Support from the 25th on), five empty slots, the character's first keyblade (`+0x35`), its moves (`+0x98`..., table
+  `0x1406668BA`), no Shotlock. `sub_14035E1C0` adds health for the match's length and for players fewer than the other team has.
+  `sub_14035E600` lists what everyone brings under class code 0x10 and the stage's preload (`sub_14034F270`) then loads each command for
+  every character in the match, because anyone can end up with any of them, and `p11vsgmdc`...`p13vsgmdc`, the commands that only exist
+  here. All 48 together are about 256 files and 3 MB. (Terra's Deck Scramble, `xdc259tx`, is not in the PC's files. The loader drops
+  what it does not find.)
+* **And back.** On the way to the lobby `sub_14035EB10` calls `sub_14041F010(1)`: the save data in memory (`0x1403600F0`) goes into the
+  save status, all but the munny. The other way round is `sub_140422760`, which the main menu, saving and some map changes (4th argument of
+  `sub_1401ECA40` = 2; versus passes 0) call. So what the player got since the last of those would be lost with the preset
+  deck. MirageNet calls it before the match and looks at the deck again afterwards (`VersusMatch.PutOwnDeckAway`, `TakeOwnDeckBack`).
+* **The flag.** On the stage the player manager's constructor sets bit 0x10000000 of `0x150F9EE48` for preset decks (`0x14026A260`). With it
+  a player who is knocked down loses a command, a knock-out costs all of them (`sub_14023E4E0` -> `sub_140232820(deck, command,
+  remove, which, spread)`: -1 all, -3 all but the first three, 1 a random one), and whoever picks one up has it at once (`sub_140273420` ->
+  `sub_140230E90`: into the first free of eight slots, else the oldest goes). With one's own deck a knock-out scatters it, too, and it has
+  to be picked up again (bits 0x100000 and 0x200000 of deck `+0x64`).
+* **A command prize** (`Prize::CCommandPrize`, 0x230 bytes, functions at `0x140643DA8`, task list 0xF at `0x148F6D550`) is made by
+  `sub_1401D0290(command, position, velocity)`. `+0x1A0` a clock, `+0x220` 0 lying, 1 flying, 2 over (it stays ten seconds more), `+0x224` the
+  command, `+0x228` the handle of who gets it, and in the upper half of `+0x224`: bit 0x10000 it has lain for three seconds and can be
+  taken, 0x80000 this game gives it away, 0x100000 not listed for the others yet, 0x200000 single player: no agreeing.
+  Its update (`sub_1401CF940`) looks for the nearest living player in reach if 0x80000 is set, and lets it fly once `+0x228` is not 0. Only the
+  taker's own game hands out the command (`sub_1401CFC30`: player `+0x73F` = 0).
+* **How the PSP shared them.** 0x17C bytes at `+0x20C` of every match buffer, where the arena has the enemies (`0x088E44E4`; the stage's
+  set-up clears them in this mode): how many prizes this game has, 48 entries (id, who takes it, bits), a batch of up to ten new ones
+  with its number, and for each player whether everybody has their batch and has made it. A prize appeared, and was
+  taken, once all games said the same. On the PC the same functions work on address 0 (§12): `0x1401CEF10`, `0x1401CF720`, `0x1401CFFC0`, and for a
+  single prize `0x1401CF940`, `0x1401D09D0`, `0x1401D0B50`. For prizes with bits 0x100000 and 0x200000, which every locally made one
+  has, the latter leave the buffer alone.
+* **How MirageNet shares them** (`PrizeShare`, `SharedPrizes`, `PrizeWire`; in versus, with either kind of deck). Every prize is made locally, by the
+  game's own function, and the game it was dropped in gives it away exactly as in single player. It tells the others with reliable
+  events: a prize was dropped (id, command, place, speed), and who got it. They make the same prize, take bit 0x80000 away and set
+  `+0x228` when they hear who it is. If its owner leaves, the lowest player number still there takes over. Every message carries
+  the number of the fight, because nobody ends one in the same moment.
+* **At most 24 commands.** A crate holds another one only while there are fewer in play: on the stage (prize manager `*0x150F8C3E8` `+0x38`) and in all
+  decks (player manager `+0x1CC` + player number; `+0x132` of the buffers, §10). Half of the time it is one of five that are only found
+  here: Deck Scramble, Vanish, Gold, Black (10% more and less in the results) and Finish.
+* **Gimmicks** (`Gimmick::CGimmick`; their scripts are `lua/g??vs00.lub`). Every stage has two or three crates (`g15vs00`); Disney Town, Deep
+  Space and Castle of Dreams also have bumpers, shocking floors and a ball to ride (`g17`, `g19`, `g18`). For those with a network handle
+  each game writes a record into its buffer (vfunc 0x160, `sub_140306630`: count at `+0x168`, at most 20 of 8 bytes: handle, change count, state, bits: 1
+  master, 2 read) and reads the master's (vfunc 0x168, `sub_140306250` -> script `GotoStateIndex`); balls have 0x1C bytes from `+0x38C`, at most two,
+  and the rider's game becomes the master. Two things were missing. The gimmick factory's handle function (vfunc 0x18,
+  `0x140306DD0`; PSP `0x08A1EC38`) returns 0 like the enemies' (§16), and the PSP's set-up made the host's copy the master (`0x08A1E79C`:
+  bit 0x400000 of `+0x200` if it has a handle and this is the host). Only a master's script goes on by itself: without one
+  a crate that broke stayed away for good and held nothing. MirageNet gives out handles by the place in the stage's layout file, as for
+  enemies, and the bit with it (`GimmickSync`), in the arena as well.
+* **Not in the PC's texture any more:** the small icons next to the deck types.

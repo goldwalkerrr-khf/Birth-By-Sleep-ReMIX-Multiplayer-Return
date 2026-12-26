@@ -327,7 +327,7 @@ namespace MirageNet.Game
                     byte recruiter = (byte)_offered;
                     string name = NameOf(NetService.View, recruiter);
                     if (GameUi.Ask(_offerBack ? name + "'s arena match is still running.\nRejoin it? (No opens the terminal.)" :
-                        name + " is recruiting for " + Article(WhatFrom(recruiter)) + ".\nJoin it? (No opens the terminal.)", yes =>
+                        name + " is recruiting for " + Article(WhatFrom(recruiter)) + "." + DecksFrom(recruiter) + "\nJoin it? (No opens the terminal.)", yes =>
                     {
                         if (yes)
                         {
@@ -630,7 +630,7 @@ namespace MirageNet.Game
         {
             if (GameUi.Asking) return;
             string name = NameOf(NetService.View, recruiter);
-            GameUi.Ask(_offerBack ? "Rejoin " + name + "'s arena match?" : "Join " + name + "'s " + WhatFrom(recruiter) + "?", yes =>
+            GameUi.Ask(_offerBack ? "Rejoin " + name + "'s arena match?" : "Join " + name + "'s " + WhatFrom(recruiter) + "?" + DecksFrom(recruiter), yes =>
             {
                 if (!yes) return;
                 _joinFromCircle = true;
@@ -688,6 +688,13 @@ namespace MirageNet.Game
         {
             byte[] settings;
             return MatchWire.What(Recruiting.TryGetValue(recruiter, out settings) ? settings : null);
+        }
+
+        /// <summary>Said before anyone joins: their own deck stays out of such a match.</summary>
+        private static string DecksFrom(byte recruiter)
+        {
+            byte[] settings;
+            return Recruiting.TryGetValue(recruiter, out settings) && MatchWire.HasPresetDecks(settings) ? "\nEveryone plays with a preset deck." : "";
         }
 
         private static string Article(string what) { return (what[0] == 'a' ? "an " : "a ") + what; }
@@ -1114,6 +1121,7 @@ namespace MirageNet.Game
                 if (i >= 0 && slots[i] != view.LocalSlot) others.Add(slots[i]);
             }
             LobbyNet.PlaceMatchMembers(others);
+            if (MatchWire.HasPresetDecks(_settings)) VersusMatch.PutOwnDeckAway();
             byte* lob = (byte*)lobby;
             *(uint*)(lob + LobbyFlags) |= 1u;               // the lobby's online bit: start state 5, the launcher's online branch
             *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 1; // read by the arena (sub_14034DD50) and the name lookups
@@ -1280,6 +1288,8 @@ namespace MirageNet.Game
         {
             // Every game counts the match's enemies from here, before the arena spawns any (EnemySync).
             EnemySync.Reset("match start");
+            GimmickSync.Reset("match start");
+            SharedPrizes.Reset();
             // PSP match-mode entry (0x088C48AC -> NetPdpA_Create): every channel-A buffer starts empty and every
             // slot's packet stamps at 0, so nothing from the lobby is mistaken for match data. The arena object does
             // not exist yet (the launcher waits for 0x1B), and the next packets refill the members' slots.
@@ -1312,8 +1322,10 @@ namespace MirageNet.Game
             NetLib.GameMaster = _myNumber == 0 ? 1 : 0;
             SetScriptMaster(_myNumber == 0);
             _rosterApplied = true;
-            Log.Info(string.Format("MatchNet: players numbered (me {0}, words {1} {2} {3}, count {4}, {5}) -> {6}", _myNumber,
-                words[0], words[1], words[2], _rosterSlots.Length, _myNumber == 0 ? "host: runs the enemies" : "follows the host's enemies",
+            var byNet = new string[NetLib.MaxSlots];
+            for (int i = 0; i < byNet.Length; i++) byNet[i] = words[i].ToString();
+            Log.Info(string.Format("MatchNet: players numbered (me {0}, by net slot {1}, count {2}, {3}) -> {4}", _myNumber,
+                string.Join(" ", byNet), _rosterSlots.Length, _myNumber == 0 ? "host: runs the enemies" : "follows the host's enemies",
                 NetLib.Describe()));
         }
 
@@ -1434,7 +1446,10 @@ namespace MirageNet.Game
         {
             Log.Info("MatchNet: match over (" + why + ") -> " + NetLib.Describe());
             *(int*)Native.Rva(NetPlayers.RvaNetGameFlag) = 0; // MirageNet's lobby flow runs with the flag clear
+            VersusMatch.TakeOwnDeckBack();
             EnemySync.Reset("match over");
+            GimmickSync.Reset("match over");
+            SharedPrizes.Reset();
             Log.Info("MatchNet: " + FrameWatch.EndMatch());
             _canLeave = false;
             if (_arenaStopped && !_left && HostSessionSlot >= 0)
@@ -1512,6 +1527,7 @@ namespace MirageNet.Game
             {
                 VersusMatch.CountHits(versus, NetPlayers.Available ? (byte*)NetPlayers.ManagerLocalPlayer : null);
                 VersusMenu.Tick(versus);
+                SharedPrizes.Tick(versus, (int*)Native.Rva(NetLib.RvaPlayerWords), NumberOfSlot);
             }
             if (_leaveRequested)
             {
@@ -1522,6 +1538,15 @@ namespace MirageNet.Game
             Log.Info("MatchNet: stopping the match for this player");
             VersusMatch.Stop(versus, StopMessage, GameUi.KeepText(_stopText));
             _stopText = null;
+        }
+
+        /// <summary>The player number of a match member by session slot, or -1.</summary>
+        private static readonly Func<byte, int> NumberOfSlot = NumberOf;
+
+        private static int NumberOf(byte sessionSlot)
+        {
+            int i = _rosterSlots == null ? -1 : Array.IndexOf(_rosterSlots, sessionSlot);
+            return i < 0 ? -1 : _rosterNumbers[i];
         }
 
         /// <summary>The game's network library is in a match: what it switches off when a versus match or a race goes back to the lobby.</summary>
@@ -2000,7 +2025,8 @@ namespace MirageNet.Game
             if (settings[0] == MatchWire.VersusType)
             {
                 if (joined == 0) return "Nobody has joined your versus match yet.\nCall it off?";
-                return (joined == 1 ? "1 player has joined." : joined + " players have joined.") + (settings[1] != 0 ? "\nStart the match, in teams?" : "\nStart the match, everyone for themselves?");
+                return (joined == 1 ? "1 player has joined." : joined + " players have joined.") + (MatchWire.HasPresetDecks(settings) ? "\nEveryone plays with a preset deck." : "") +
+                       (settings[1] != 0 ? "\nStart the match, in teams?" : "\nStart the match, everyone for themselves?");
             }
             bool race = settings[0] == MatchWire.RaceType;
             string where = race ? MatchWire.CourseNames[settings[5]] : "the " + MatchWire.BoardNames[settings[5]];
