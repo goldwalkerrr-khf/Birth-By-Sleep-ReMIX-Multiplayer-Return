@@ -267,6 +267,9 @@ namespace MirageNet.Game
             return h != 0 ? h : *(int*)(pl + HandleAlt);
         }
 
+        /// <summary>A player's health, in this game.</summary>
+        public static int HealthOf(byte* pl) { return S16(pl, Health); }
+
         /// <summary>The motion player's current frame (PC 0x1401D49D0 / 0x1400EE440; PSP 0x08929D28).</summary>
         public static float MotionFrame(byte* pl)
         {
@@ -505,12 +508,13 @@ namespace MirageNet.Game
             }
 
             // Health: the ally rings (sub_1403560C0) and the fallen/revive logic read these two.
-            short maxHealth = S16(slot, 0xBC);
+            short maxHealth = S16(slot, 0xBC), healthBefore = S16(pl, Health);
             if (maxHealth > 0) // 0: nothing sent yet, keep what the game created the player with
             {
                 *(short*)(pl + MaxHealth) = maxHealth;
                 *(short*)(pl + Health) = Math.Max((short)0, Math.Min(maxHealth, S16(slot, 0xBA)));
             }
+            HealthMoved = S16(pl, Health) != healthBefore || *(int*)(pl + ActionState) == 0x23; // (0x23 shows another gauge there)
             *(ushort*)(pl + MotionRequest) = *(ushort*)(slot + 0xDC);   // PSP 0x088E1FFC(p+0x268, id, b, 0, 0, 0)
             pl[MotionRequest + 2] = slot[0xDE];
             pl[MotionRequest + 3] = 0;
@@ -568,6 +572,9 @@ namespace MirageNet.Game
 
         /// <summary>Set by <see cref="Unpack"/>: this frame the player started offering to be helped up.</summary>
         internal static bool CalledForHelp;
+
+        /// <summary>Set by <see cref="Unpack"/>: the player's health is not what it was a frame ago.</summary>
+        internal static bool HealthMoved;
 
         /// <summary>
         /// Over how many frames a remote player closes in on its received position, from the gaps between its last
@@ -657,6 +664,7 @@ namespace MirageNet.Game
 
             if (!Unpack(pl, slot, NetLib.Smoothing(net), localState)) return;
             if (CalledForHelp && kind == 4) TellCallForHelp(net, localState);
+            if (HealthMoved && kind == 4) VersusMatch.ShowHealth(pl);
             LogCombat(pl, slot, net);
 
             // Keyblades: the network handlers switch the weapon model whenever player+0x33E differs from it, so only a

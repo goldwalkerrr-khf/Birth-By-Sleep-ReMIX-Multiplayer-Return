@@ -186,6 +186,11 @@ from vfunc 1 (`0x14034DE30`). It is the PSP's (`+0x4C`, `0x08A3EFA0`) almost lin
   constant-base memory accesses found only that block and five `[0xC4]/[0xC8]` accesses in match code
   (`sub_1401CF720`, `sub_1401CFFC0`, called from `0x1401D0810`). MirageNet patches the lobby block (RVA `0x270FAE`
   and `0x271046`) to write into presence buffer B[0], as the PSP did.
+* **The nickname** comes from `0x148F8B218` (16 bytes), and `sub_1401AD420(slot, 1, 0)` is what every mode asks for a name: that
+  place for slot 0 offline, else the profile of the slot (`0x148F88080 + 0x26 * slot`), or the text `0x1C008400` when the sender's
+  buffer has 0 at `+0x05`. On PSP it was the console's nickname; the PC writes the character's name there. MirageNet puts the
+  player's own name into it (15 characters) while the lobby or a match is online, and the session's name of each sender into
+  their profile and into what arrives from them: `+0x10`, on the board `+0x9C` (`PlayerNames`).
 * The PSP copied a remote player's nickname from its buffer into the player (`+0x5C8`, PC `+0x710`) at spawn; the
   PC branch lost that, so MirageNet writes it (otherwise the lobby check fails and the player respawns every frame).
 * *(runtime crash, 2026-12-19)* With the library answering, lobby state 4 drew the online-wait overlay
@@ -964,7 +969,7 @@ game's own code fills and reads channel A, and MirageNet only recruits, numbers 
 
 ## 26. Versus
 
-Mapped 2026-12-25; built, not yet played. **The PC kept versus as a whole, too**: `NetGame::CNetGameVSMode` with its handshake, the
+Mapped 2026-12-25 and played the same day between two copies: a whole match with the same points in both. **The PC kept versus as a whole, too**: `NetGame::CNetGameVSMode` with its handshake, the
 preparation screen, the change to the stage, the clock, the points, the results and the next match. The only thing gone is the
 terminal's entry (§24). The players themselves need what the arena needs (§10, §12, §19), so the arena's player sync runs here
 as it is, plus one part the port cut out: whose side somebody is on.
@@ -998,7 +1003,16 @@ as it is, plus one part the port cut out: whose side somebody is on.
   the readiness flags and `+0x98`/`+0x99` still hold everyone together.
 * **Hits.** Each game decides the hits on its own player only: `sub_140241310` and its neighbours skip characters of other
   players (`+0x318` bit 0x40000000). A blow of the others hurts because their characters repeat it here with their attack data
-  (§19). Points: `sub_14035A230(points)`, for the damage one's own blows do on one's own screen (`sub_140231900`), and extras.
+  (§19). Points: `sub_14035A230(points)`, for the damage one's own blows do on one's own screen (`sub_140231900`), a quarter of the
+  opponent's maximum health for whoever knocked them out (`sub_14026F670`; the buffers name them at `+0x143`, and whoever hit last at
+  `+0x142`), and extras. A projectile gives points only if its object has bit 0x40 at `+0x200`, which its kind decides
+  (`sub_1402FB6D0`, PSP `0x08A17950`): a Shotlock's shots hurt without. The results add 10% for each command 0xE0 in one's deck
+  and take 10% for each 0xE1 (`+0xC2` and `+0xC4` of the object, "+0" and "-0" on the screen; `sub_140235360`).
+* **An opponent's health bar** (`Gauge::CEnemyGauge`, `*0x150F9EC70`: `+0x38` flags, `+0x3C` the target's handle, `+0x48` health, `+0x4A` the
+  trailing part) looks at its target's health only when it gets a new target or bit 8 of the flags is set. For an enemy
+  the damage sets it. An opponent's damage happens in their own game, so the PSP's reader (`0x0898A580`) set it whenever
+  their health had changed (`0x0891B184`), and every frame in state 0x23, where the bar shows `+0x14A` of the buffer. The
+  PC lost both, and the bar stayed full.
 * **Sides.** The PSP told opponents apart when it set a player up (`0x08989878`) and every frame (`0x0898A580`). Flags: `+0x318` bit
   0x20000000 and `+0x190` = `| 0x10002 & ~0x20000` for an opponent, the reverse for a friend. The PC still acts on them everywhere
   (an opponent's attacks go to group 2 from their first swing on: `sub_14021D830`, `sub_14021D980`), but nothing set them. Nor the rest of it:
@@ -1018,6 +1032,18 @@ as it is, plus one part the port cut out: whose side somebody is on.
     host went back to the old one. What goes out is made consistent.
   - The preparation screen's minute and the match's patience (`+0x68`) are started together, and nothing renews the latter: if
     nobody got ready, the match ended with "connection lost" as the screen closed. It is held while the screen is open.
+* **The screens** (`comm_01.l2d`; layouts have numbers, in the table at file `+0x3C` of its LY2 part) were not reworked for the PC,
+  as nothing opened them. The pictures for "ready", for the places and for the headings of the results are not in its
+  texture any more. The rows of the results (layouts 0x2C to 0x31) and of the list before the next match (0x3D to 0x42)
+  have a text part nothing fills in, whose content is an "X": the counter word behind the number of the place in Japanese.
+  The list takes each name from the object's records (`+0x114 + 0x44 * slot`: name, `+0x26` deck, `+0x27` number, `+0x28` team, `+0x29`
+  ready, `+0x2A` place) and is made anew in every frame, so MirageNet writes "- ready" behind the name there (`VersusMenu`).
+* **HD textures by order of use.** `sub_140532DA0` finds the HD version of a small texture by a number, the position of its offset in
+  a table of the file it is in (`sub_140527D40` finds that; the table is at `+0x10`: `+0x208` how many, `+0x20C` the offsets). A file
+  without a fixed table gets each offset added when it is first used (`sub_140534800`), so the numbers are right only if the
+  textures are used in the order in which they lie there. The stages' pictures (`comm_01_1.tm2` to `6`, `sub_1404425E0`) lie there
+  as 6, 4, 5, 2, 3, 1 and the screen starts with 1, which got number 0: the HD picture of stage 6. MirageNet empties the table and
+  uses all six once in their order *(not yet seen in the game)*.
 * **Left out so far**: ready-made decks and with them more than three players. They replace the player's deck in the save status
   (`sub_14035E400` writes to `0x150F9EEB0`) and need the prize sync that is skipped (§12: its buffer went to address 0). The
   intro `vs00_ms000s.exa` is not in the PC's files; the game goes on without it.

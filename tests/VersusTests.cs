@@ -676,4 +676,152 @@ internal static unsafe class VersusTests
         wish.Keep(hostsOwn, true);
         Check(hostsOwn[0x9F] == 3 && goes(0, 0) == 0, "the host just sets it");
     }
+
+    private static void Text(byte* at, string text) { for (int i = 0; i < text.Length; i++) at[i] = (byte)text[i]; at[text.Length] = 0; }
+
+    /// <summary>
+    /// The bar at the top right is told whenever the health of the opponent it shows has changed: the 2026-12-25 test had it full
+    /// while the opponent was down. And the log's count of what hurt this player.
+    /// </summary>
+    public static void HealthBar()
+    {
+        IntPtr memory = Marshal.AllocHGlobal(0x1000);
+        try
+        {
+            byte* pl = (byte*)memory, slot = pl + 0x800, gauge = slot + 0x404;
+            NetLib.Clear(pl, 0x1000);
+            *(uint*)(pl + 0x318) = 0xC0000000u;
+            pl[PlayerSync.Kind] = 4; pl[PlayerSync.Number] = 1;
+            slot[1] = 2; slot[0x9A] = 1; slot[0x9B] = 4; slot[0x13E] = 0xFF; slot[0x12A] = 0xFF;
+            Func<short, bool> moved = health =>
+            {
+                *(short*)(slot + 0xBA) = health;
+                Check(PlayerSync.Unpack(pl, slot, 1f, 0), "a versus player's state is read");
+                return PlayerSync.HealthMoved;
+            };
+            *(short*)(slot + 0xBC) = 111;
+            Check(moved(111) && !moved(111) && moved(80) && !moved(80) && moved(0), "told when it changes");
+            Check(PlayerSync.HealthOf(pl) == 0 && moved(111), "and when they are up again");
+            *(int*)(pl + 0x304) = 0x23;
+            Check(moved(111) && moved(111), "in this state the bar shows something else that changes all the time");
+
+            *(int*)(gauge + 0x3C) = 77; *(uint*)(gauge + 0x38) = 0x90;
+            VersusMatch.LookAgain(gauge, 78);
+            Check(*(uint*)(gauge + 0x38) == 0x90, "it shows somebody else");
+            VersusMatch.LookAgain(gauge, 77);
+            Check(*(uint*)(gauge + 0x38) == 0x98, "it reads the health again");
+            VersusMatch.LookAgain(gauge, 0);
+            VersusMatch.LookAgain(null, 77);
+
+            VersusMatch.Begin();
+            slot[0xC4] = 0x18; *(ushort*)(slot + 0xDC) = 0x120;
+            VersusMatch.CountHit(12, slot);
+            VersusMatch.CountHit(30, slot);
+            slot[0xC4] = 0x10; *(ushort*)(slot + 0xDC) = 0x5A;
+            VersusMatch.CountHit(7, slot);
+            VersusMatch.CountHit(1, null);
+            Check(VersusMatch.HurtBy() == "nobody known: 1 hits, 1 health; state 0x10 command 0x5A: 1 hits, 7 health; state 0x18 command 0x120: 2 hits, 42 health", VersusMatch.HurtBy());
+            VersusMatch.Begin();
+            Check(VersusMatch.HurtBy() == "", "each match for itself");
+        }
+        finally { Marshal.FreeHGlobal(memory); }
+    }
+
+    /// <summary>The preparation screen and the results, on fake game memory (VersusMenu).</summary>
+    public static void Screens()
+    {
+        IntPtr memory = Marshal.AllocHGlobal(0x1000);
+        try
+        {
+            // ---- who is ready, next to the names in the versus object's list
+            byte* v = (byte*)memory;
+            NetLib.Clear(v, 0x1000);
+            Func<int, string> name = i => NetLib.ReadCString(v + 0x114 + 0x44 * i, 0x26);
+            Text(v + 0x114, "Me"); Text(v + 0x158, "Somebody Else 15"); v[0x158 + 0x26] = 9; v[0x158 + 0x27] = 1;
+            VersusMenu.MarkReady(v, true);
+            Check(name(0) == "Me" && name(1) == "Somebody Else 15" && name(2) == "", "nobody is");
+            v[0x158 + 0x29] = 1;
+            VersusMenu.MarkReady(v, true);
+            VersusMenu.MarkReady(v, true);
+            Check(name(0) == "Me" && name(1) == "Somebody Else 15 - ready", "one is: " + name(1));
+            *(uint*)(v + 0x60) = 0x80; v[0x158 + 0x29] = 0;
+            VersusMenu.MarkReady(v, true);
+            Check(name(0) == "Me - ready" && name(1) == "Somebody Else 15" && v[0x158 + 0x26] == 9 && v[0x158 + 0x27] == 1, "the other one now");
+            VersusMenu.MarkReady(v, false);
+            Check(name(0) == "Me", "only while the screen is open");
+            Text(v + 0x114, "A name that fills the whole field....");
+            VersusMenu.MarkReady(v, true);
+            Check(name(0) == "A name that fills the whole field....", "no room: " + name(0));
+
+            // ---- the stand-ins: texts below part 0x50 in the rows of the lists
+            byte* layouts = (byte*)memory, nodes = layouts + 0x100;
+            NetLib.Clear(layouts, 0x1000);
+            short* numbers = (short*)(layouts + 0xF00);
+            Action<int, short, int, int> layout = (i, number, first, count) => { numbers[i] = number; *(int*)(layouts + 0x10 * i + 4) = first; *(ushort*)(layouts + 0x10 * i + 8) = (ushort)count; };
+            Action<int, ushort, short, ushort> node = (i, type, x, part) => { *(ushort*)(nodes + 0x20 * i + 0x0C) = type; *(short*)(nodes + 0x20 * i + 0x16) = x; *(ushort*)(nodes + 0x20 * i + 0x1A) = part; };
+            Func<int, int> at = i => *(short*)(nodes + 0x20 * i + 0x16);
+            layout(0, 0x0B, 0, 1); layout(1, 0x2C, 1, 4); layout(2, 0x3E, 5, 2);
+            node(0, 1, 15, 4);                                                      // a text in another layout
+            node(1, 0, 12, 2); node(2, 1, 47, 4); node(3, 1, 64, 0x5A); node(4, 0, 30, 3); // crown, stand-in, name, picture
+            node(5, 1, 33, 0x16); node(6, 1, 195, 0x64);                            // stand-in, points
+            Check(VersusMenu.HideStandIns(3, layouts, nodes, numbers) == 2 && at(2) >= 0x800 && at(5) >= 0x800, "both are out of the picture");
+            Check(at(0) == 15 && at(1) == 12 && at(3) == 64 && at(4) == 30 && at(6) == 195, "everything else is where it was");
+            Check(VersusMenu.HideStandIns(3, layouts, nodes, numbers) == 0 && at(2) == 47 + 0x800, "once");
+            Check(VersusMenu.HideStandIns(3, layouts, nodes, null) == 0 && VersusMenu.HideStandIns(0, layouts, nodes, numbers) == 0, "not loaded");
+
+            // ---- the order in which a file's pictures were used
+            byte* table = (byte*)memory;
+            NetLib.Clear(table, 0x1000);
+            var order = new[] { 0x110, 0x4950, 0x9190 };
+            Action<int, int> used = (i, offset) => { *(int*)(table + 0x20C + 4 * i) = offset | 0x20000000; *(int*)(table + 0x208) = i + 1; };
+            Check(!VersusMenu.InOrder(table, order), "none yet");
+            used(0, 0x9190);
+            Check(!VersusMenu.InOrder(table, order), "the last one first");
+            Check(VersusMenu.Forget(table) && *(int*)(table + 0x208) == 0 && *(int*)(table + 0x20C) == 0, "forgotten");
+            for (int i = 0; i < 3; i++) used(i, order[i]);
+            Check(VersusMenu.InOrder(table, order), "as they lie in the file");
+            *(int*)(table + 0x208) = -1;
+            Check(!VersusMenu.Forget(table) && *(int*)(table + 0x20C) != 0, "a fixed order is left alone");
+            *(int*)(table + 0x208) = 257;
+            Check(!VersusMenu.Forget(table), "no such table");
+        }
+        finally { Marshal.FreeHGlobal(memory); }
+    }
+
+    /// <summary>The names in the buffers are the session's (PlayerNames), each where its mode has them, and nothing else changes.</summary>
+    public static void Names()
+    {
+        Check(PlayerNames.Field(null) == null && PlayerNames.Field("  ") == null, "no name: the character's stays");
+        Func<string, string> shown = n => NetLib.ReadCString(PlayerNames.Field(n), 0, 0x26);
+        Check(PlayerNames.Field("Kairi").Length == 0x26 && shown("Kairi") == "Kairi", shown("Kairi"));
+        Check(shown("A name of twenty-two c") == "A name of twent", "15 characters fit the game's nickname: " + shown("A name of twenty-two c"));
+        Check(shown("100% \u30BD\u30E9") == "100? ??", "only what the game can draw: " + shown("100% \u30BD\u30E9"));
+
+        byte[] name = PlayerNames.Field("Kairi");
+        for (int kind = 0; kind <= 7; kind++)
+        {
+            var b = new byte[0x400];
+            for (int i = 0; i < b.Length; i++) b[i] = 0xEE;
+            b[1] = (byte)kind;
+            PlayerNames.PutInMatch(b, name);
+            int place = kind == 0 ? -1 : kind == 6 ? 0x9C : 0x10; // 6: Command Board
+            for (int i = 0; i < b.Length; i++)
+            {
+                byte want = i == 1 ? (byte)kind : place >= 0 && i >= place && i < place + 0x26 ? name[i - place] : (byte)0xEE;
+                Check(b[i] == want, "payload " + kind + ", byte 0x" + i.ToString("X"));
+            }
+        }
+        var lobby = new byte[0x400];
+        PlayerNames.PutInLobby(lobby, name);
+        Check(NetLib.ReadCString(lobby, 0x10, 0x26) == "Kairi", "in the lobby");
+        PlayerNames.PutInLobby(lobby, null);
+        PlayerNames.PutInMatch(null, name);
+        PlayerNames.PutInMatch(new byte[4], name);
+        Check(NetLib.ReadCString(lobby, 0x10, 0x26) == "Kairi", "without a name nothing changes");
+
+        var view = new NetView { Members = new[] { new Member { Slot = 1, Name = "Riku" } } };
+        Check(NetLib.ReadCString(PlayerNames.Of(view, 1), 0, 0x26) == "Riku" && PlayerNames.Of(view, 2) == null, "as the session has them");
+        view.Members[0].Name = "Riku 2";
+        Check(NetLib.ReadCString(PlayerNames.Of(view, 1), 0, 0x26) == "Riku 2", "also after a change");
+    }
 }

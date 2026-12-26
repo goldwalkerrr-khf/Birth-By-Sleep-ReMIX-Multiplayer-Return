@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using MirageNet.Core;
 using MirageNet.Net;
@@ -18,6 +19,9 @@ namespace MirageNet.Game
     public static unsafe class VersusMatch
     {
         private const long RvaVersus = 0x10FA0860;
+        private const long RvaTargetGauge = 0x10F9EC70; // Gauge::CEnemyGauge*: name and health of what is locked on to, or null
+        private const int GaugeFlags = 0x38, GaugeTarget = 0x3C;
+        private const uint GaugeLooksAgain = 8;
 
         // ---- the versus object
         public const int Flags = 0x60;       // 2 host, 4 teams, 8 own decks, 0x100 all ready, 0x100000 the presence rules apply, 0x20000 back to the lobby
@@ -37,7 +41,7 @@ namespace MirageNet.Game
         /// <summary>The payload kinds (+0x01): until the stage, with the sender's command deck, and on the stage, with their player's state.</summary>
         public const byte LobbyKind = 1, StageKind = 2;
         public const int HostPhase = 0x44, HostSettings = 0x48, HostStage = 0x4D;
-        public const int Number = 0x9A, Class = 0x9B, BufTeam = 0x9D, WantedStage = 0x9F, BufPoints = 0xA0;
+        public const int Number = 0x9A, Class = 0x9B, BufTeam = 0x9D, WantedStage = 0x9F, BufPoints = 0xA0, LastHitBy = 0x142;
         private const int EnemyRecords = 0x20C;
         public const int MostPoints = 9999;
 
@@ -184,6 +188,22 @@ namespace MirageNet.Game
             }
         }
 
+        /// <summary>
+        /// An opponent's health has changed. The bar at the top right does not look by itself: for an enemy the damage tells it,
+        /// but an opponent's damage is worked out in their own game. The PSP's reader (0x0898A580) told it here (0x0891B184).
+        /// Without that the bar stayed as it was when the opponent was locked on to: full, even while they were down.
+        /// </summary>
+        public static void ShowHealth(byte* player)
+        {
+            if ((*(uint*)(player + PlayerFlags) & Opponent) != 0) LookAgain(*(byte**)Native.Rva(RvaTargetGauge), PlayerSync.GetHandle(player));
+        }
+
+        /// <summary>The gauge reads name and health of its target anew in its next update, if that target is <paramref name="handle"/>.</summary>
+        public static void LookAgain(byte* gauge, int handle)
+        {
+            if (gauge != null && handle != 0 && *(int*)(gauge + GaugeTarget) == handle) *(uint*)(gauge + GaugeFlags) |= GaugeLooksAgain;
+        }
+
         /// <summary>A new character of an opponent: their blows count as an enemy's (the game itself sees to it from their first blow on).</summary>
         public static void ArmOpponent(byte* player)
         {
@@ -254,6 +274,54 @@ namespace MirageNet.Game
         {
             _logged = "";
             _over = false;
+            Hurt.Clear();
+            _health = 0;
+        }
+
+        // What this player's health went to: per action state and command of whoever hit them. Every kind of attack has to
+        // arrive here (blows, spells, Shotlocks, finishers), and this shows which ones do.
+        private static readonly SortedDictionary<int, int[]> Hurt = new SortedDictionary<int, int[]>();
+        private static int _health;
+
+        /// <summary>Every frame of a fight; anywhere else what was counted goes to the log.</summary>
+        public static void CountHits(byte* versus, byte* player)
+        {
+            if (versus[Phase] != PhaseFight || player == null)
+            {
+                if (Hurt.Count > 0) Log.Info("VersusMatch: this player was hurt by " + HurtBy());
+                Hurt.Clear();
+                _health = 0;
+                return;
+            }
+            int health = PlayerSync.HealthOf(player), lost = _health - health;
+            _health = health;
+            if (lost > 0) CountHit(lost, AttackerOf(NetLib.SlotA(0)));
+        }
+
+        /// <summary>The buffer of the player who hit this one last, as the game noted it (+0x142, their number), or null.</summary>
+        private static byte* AttackerOf(byte* mine)
+        {
+            for (int i = 1; i < NetLib.MaxSlots; i++)
+                if (NetLib.SlotA(i)[1] == StageKind && NetLib.SlotA(i)[Number] == mine[LastHitBy]) return NetLib.SlotA(i);
+            return null;
+        }
+
+        public static void CountHit(int lost, byte* attacker)
+        {
+            int key = attacker == null ? -1 : attacker[0xC4] << 16 | *(ushort*)(attacker + 0xDC);
+            int[] sum;
+            if (!Hurt.TryGetValue(key, out sum)) Hurt[key] = sum = new int[2];
+            sum[0]++;
+            sum[1] += lost;
+        }
+
+        public static string HurtBy()
+        {
+            var parts = new List<string>();
+            foreach (KeyValuePair<int, int[]> h in Hurt)
+                parts.Add(string.Format("{0}: {1} hits, {2} health", h.Key < 0 ? "nobody known" : "state 0x" + (h.Key >> 16).ToString("X") + " command 0x" + (h.Key & 0xFFFF).ToString("X"),
+                    h.Value[0], h.Value[1]));
+            return string.Join("; ", parts);
         }
 
         /// <summary>What the match does now, for the log: a line for each change of its phase, its step or who is there.</summary>

@@ -31,12 +31,14 @@ the messages MirageNet shows.
 * **Command Board** has been played by two, a whole game on the board for two, started from Mirage Link. Not yet tried: three
   players, and starting it at the terminal's own *Command Board* page. When one player drops out, the board ends for
   everyone, as on PSP.
-* **Rumble Racing has never been played online.** The game's own code for it is complete and MirageNet's part is tested
-  outside the game ([TESTING.md](TESTING.md#experimental-rumble-racing-together)).
-* **Versus has never been played on PC.** The game's own mode is complete, but nothing in the PC version ever opened its
-  preparation and results screens, so how they look is unknown. Three players at most, each with their own command deck: the
-  PSP's ready-made decks, and with them six players, are not in yet. Nobody can come back into a versus match, and it ends
-  for everyone when its creator leaves. The effects of others' finishers are shown but don't hurt; their blows do
+* **Rumble Racing** has been played by two, one whole race. Not yet tried: more players, and quitting in the middle. As on PSP, a
+  race ends 20 seconds after the first racer is in (40 on the Castle Circuit): whoever is still driving then has no time in
+  the results ([TESTING.md](TESTING.md#experimental-rumble-racing-together)).
+* **Versus** has been played by two, one whole match. Not yet tried: three players, teams, and match after match. Three players at
+  most, each with their own command deck: the PSP's ready-made decks, and with them six players, are not in yet. Nobody can
+  come back into a versus match, and it ends for everyone when its creator leaves. As on PSP, the clock shows only in the last
+  minute, and the shots of some moves (a Shotlock's, for one) hurt without giving points. Some of its pictures are not in the PC's files: the headings of the
+  results, the places after the first, and a title of its own (the preparation screen says *Arena Mode*)
   ([TESTING.md](TESTING.md#experimental-versus)).
 * **The online Mirage Arena lobby is experimental.** Two copies of the game on one PC see each other move around the
   lobby (2026-12-21), and the lobby comes back online after a transporter. It hasn't been tested between two PCs or

@@ -10,7 +10,8 @@ Before reporting a problem, check [KNOWN_ISSUES.md](KNOWN_ISSUES.md): many thing
 * `<game>\MirageNet\logs\MirageNet.log`, where `<game>` is the folder with the Birth by Sleep exe (in Steam:
   right-click the game > Manage > Browse local files). Under Proton it is the same folder inside your Steam library.
 * `MirageNet.prev.log` is the run before; each game start begins a new `MirageNet.log`.
-* The test copy started with `launch-instance2.cmd` writes `MirageNet.instance2.log`.
+* The test copy started with `launch-instance2.cmd` writes `MirageNet.instance2.log`, a third one (`launch-instance3.cmd`)
+  `MirageNet.instance3.log`.
 * The first line shows the MirageNet build id, for example `MirageNet 0.1.0+0123456789ab loading into ...`. A
   `Game build check passed: ...` line or an `Unsupported build: ...` warning follows.
 * The *Chat and events* box in the Mirage Link window shows the same messages as they happen. Messages that name a

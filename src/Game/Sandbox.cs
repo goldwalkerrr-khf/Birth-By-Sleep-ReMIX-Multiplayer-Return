@@ -13,7 +13,8 @@ namespace MirageNet.Game
     ///
     /// The game finds its save folder with SHGetFolderPathA(CSIDL_PERSONAL) + "\My Games\..." (sub_1404CA790).
     /// In a test instance that import is redirected to MirageNet\instanceN\Documents, which is seeded once with a copy
-    /// of the player's current save so the copy can load straight into the Mirage Arena.
+    /// of the player's current save so the copy can load straight into the Mirage Arena. Settings that the normal game saves
+    /// later are taken over at the next start.
     /// </summary>
     public static unsafe class Sandbox
     {
@@ -78,7 +79,11 @@ namespace MirageNet.Game
             string target = Path.Combine(Path.Combine(DocumentsRoot, "My Games"), SaveFolderName);
             if (Directory.Exists(target))
             {
-                Log.Info("Test instance: using the existing sandbox saves");
+                int settings = 0;
+                try { settings = TakeSettings(source, target); }
+                catch (IOException ex) { Log.Warn("Test instance: the normal game's settings were not taken over (" + ex.GetType().Name + ")"); }
+                catch (UnauthorizedAccessException) { Log.Warn("Test instance: the normal game's settings could not be read"); }
+                Log.Info("Test instance: using the existing sandbox saves" + (settings > 0 ? ", with the normal game's newer settings" : ""));
                 return;
             }
             if (!Directory.Exists(source))
@@ -105,6 +110,34 @@ namespace MirageNet.Game
             int copied = CopyTree(source, partial);
             Directory.Move(partial, target);
             return copied;
+        }
+
+        /// <summary>
+        /// Takes over the settings files (config*.dat: display, sound, controls) that the normal game has saved since this copy
+        /// saved its own, and returns how many: with other display settings than the first copy the second one ran slower for no
+        /// reason a test would want. Saves are never touched. A setting changed here later stays.
+        /// </summary>
+        public static int TakeSettings(string source, string target)
+        {
+            if (!Directory.Exists(source) || !Directory.Exists(target)) return 0;
+            int taken = 0;
+            foreach (string file in Directory.GetFiles(source, "config*.dat"))
+            {
+                string mine = Path.Combine(target, Path.GetFileName(file));
+                if (!File.Exists(mine) || File.GetLastWriteTimeUtc(file) <= File.GetLastWriteTimeUtc(mine)) continue;
+                byte[] theirs = File.ReadAllBytes(file), old = File.ReadAllBytes(mine);
+                if (theirs.Length != old.Length || Same(theirs, old)) continue; // another version's file, or nothing new
+                File.WriteAllBytes(mine, theirs);
+                taken++;
+            }
+            foreach (string dir in Directory.GetDirectories(source)) taken += TakeSettings(dir, Path.Combine(target, Path.GetFileName(dir)));
+            return taken;
+        }
+
+        private static bool Same(byte[] a, byte[] b)
+        {
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
         }
 
         private static int CopyTree(string source, string target)

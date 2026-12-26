@@ -26,17 +26,21 @@ must update.
   sends. Played between two copies of the game: a whole game with the same board and results in both. The log says at
   the end whether every game had the same board all along. (The terminal's own page is new here and not yet tried
   together.)
-- **Rumble Racing together** (experimental, not yet played online): *Rumble Racing* at the arena terminal, or in Mirage Link
-  under *Play together*: four courses, one to nine laps, two to six racers. Up to six players; the computer drives the
-  rest. Whoever quits is taken out of the race and the others race on.
-- **Versus** (experimental, not yet played online): in Mirage Link under *Play together*, for two or three players with their own
-  command decks, everyone for themselves or in teams, 1 to 15 minutes. The game's own preparation screen (team, stage,
-  ready), points, results and next match, which the PC version has but offers no way to. Opponents can be locked on to
-  and hit again; the port had taken that out of the player sync.
+- **Rumble Racing together**: *Rumble Racing* at the arena terminal, or in Mirage Link under *Play together*: four courses, one
+  to nine laps, two to six racers. Up to six players; the computer drives the rest. Whoever quits is taken out of the race
+  and the others race on. Played between two copies of the game: a whole race, with the same results in both.
+- **Versus**: in Mirage Link under *Play together*, for two or three players with their own command decks, everyone for themselves
+  or in teams, 1 to 15 minutes. The game's own preparation screen (team, stage, ready), points, results and next match, which
+  the PC version has but offers no way to. Opponents can be locked on to and hit again; the port had taken that out of the
+  player sync. Played between two copies of the game: a whole five-minute match, with the same points in both.
+- **The players' own names** instead of the characters': over an opponent's health bar, on the versus screens and results, over
+  the racers and in a race's results, and on the board. The PC version calls everyone Ventus, Terra or Aqua there.
+- Versus: the preparation screen says who is ready. The PSP's mark for it is not in the PC's files.
 - **Everyone sees the whole finisher.** The discs, the ring and the last disc of Rhythm Mixer's finisher, the glow and the
   release of Shotlocks, and most of what D-Link finishers show existed only in the game of the player doing the move, on
   the PSP as well. The others' games show them too now, and a player who vanishes for a move vanishes for everyone.
   `[Arena] ShowMoveEffects` turns it off.
+- `launch-instance3.cmd` starts a third copy of the game for tests with three players on one PC.
 - `share.cmd` makes a ZIP of your MirageNet for another PC or another player: extract it there, double-click `install.cmd`
   and press Enter twice.
 
@@ -122,6 +126,13 @@ must update.
 
 ### Fixed
 
+- Versus: the opponent's health bar follows their health. It stayed as it was when you locked on to them, full even while they
+  were down.
+- Versus: no more untranslated "X" in front of the names on the results and in the list of the next match, and the Olympus
+  Coliseum has its own picture on the preparation screen instead of Castle of Dreams'. Whoever closes the results first reads
+  that the others are not through yet.
+- The second copy of the game (`launch-instance2.cmd`) takes over the settings of the normal game when those are newer. It kept
+  the ones of its first start, and with VSync off it ran at 52 frames a second where the first copy had 60.
 - After a player left a match, whoever stayed stood at the end of the round for up to 13 seconds before the next one came.
 - The player list showed the character last chosen in Mirage Link, not the one you play. The game's own answer counts
   now, and there is nothing left to choose once it is known.

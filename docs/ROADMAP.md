@@ -109,11 +109,13 @@ and the **group commands** (Group Cure, Healing Light, joining Trinity Limit, Un
 medals and MVP, and Taunt/Group Esuna (removed from the HD medal shop; their data comes back with Phase 6).
 
 ## Phase 4: Versus mode (up to 6)
-* 🧪 **Versus for two or three with their own decks** (built 2026-12-25, not yet played). The PC kept the whole mode
+* 🧪 **Versus for two or three with their own decks** (built and first played 2026-12-25). The PC kept the whole mode
   (`CNetGameVSMode`): preparation screen, six stages, clock, points, results, rematch (RE-NOTES §26). MirageNet adds a way
   in (Mirage Link → *Play together*), the player sync of the arena, and what makes others opponents. Every game decides the hits on
   its own player. `tests/VersusTests.cs` plays the mode's own network code, ported, between two and three simulated games.
-  Next: a match with two copies on one PC.
+  Twelfth test: a five-minute match between two copies, the same points in both, blows, a Shotlock and a finisher that hurt,
+  and the next preparation screen. Fixed after it: the opponent's health bar, and what the port left undone on the mode's
+  screens. Next: a second match in a row, three players, teams.
 * ⏳ **Ready-made decks, and with them up to six players**: they replace the deck in the player's save status and need the
   prize sync that MirageNet skips so far.
 
@@ -123,9 +125,10 @@ medals and MVP, and Taunt/Group Esuna (removed from the HD medal shop; their dat
   board match at the circle or terminal, and carrying the buffers (payload kind 6); it is created at the terminal or in
   Mirage Link. `tests/BoardTests.cs` plays the board's own network code, ported, between two and three simulated games with late
   and lost packets. Eleventh test: a whole game between two copies, the same board throughout. Next: three players.
-* 🧪 **Rumble Racing** (built 2026-12-25, not yet played online). Just as complete: `CNetGameRace` starts the race, and
+* ✅ **Rumble Racing** (built and played 2026-12-25). Just as complete: `CNetGameRace` starts the race, and
   `CMgRrNetCar` shows the others' cars (RE-NOTES §25). Two to six racers, the computer drives the free ones.
-  `tests/RaceTests.cs` runs its start, race and drop-outs between up to six simulated games. Next: a race with two copies.
+  `tests/RaceTests.cs` runs its start, race and drop-outs between up to six simulated games. Twelfth test: a whole race between
+  two copies, started at the terminal, with the same results in both. Next: quitting in the middle, more than two players.
 
 ## Phase 6: PSP Mirage Arena content (data from your own PSP dump)
 The HD version re-tuned the arena for solo play. It replaced MVP/ranking with per-match bonus challenges and removed

@@ -168,6 +168,14 @@ namespace MirageNet.Game
             }
             try
             {
+                if (VersusMatch.Installed) VersusMenu.Install();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("VersusMenu: not available (" + ex.Message + "); its screens stay as the port left them");
+            }
+            try
+            {
                 if (GameUi.Available) InGameLink.Install();
             }
             catch (Exception ex)
@@ -261,6 +269,7 @@ namespace MirageNet.Game
             _libraryStarted = false;
             for (int i = 1; i < NetLib.MaxSlots; i++) if (SlotInUse[i]) ClearSlot(i);
             NetSlotOfSession.Clear();
+            PlayerNames.Restore();
             PlayerSync.ResetReports();
             Log.Info("LobbyNet: network library stopped (" + why + ") -> " + NetLib.Describe());
         }
@@ -440,6 +449,7 @@ namespace MirageNet.Game
 
             // 3. the local player packs its state into B[0] (restored PSP writer), then the buffers are exchanged
             bool sync = PlayerSync.Enabled;
+            PlayerNames.KeepOwn(g.HasLocalPlayer ? g.LocalPlayer.Address : IntPtr.Zero);
             if (sync && g.HasLocalPlayer && *((byte*)g.LocalPlayer.Address + PlayerSync.Kind) == 1)
                 PlayerSync.WriteLocal(g.LocalPlayer.Address);
             LogOnlineDiagnostics(g);
@@ -618,6 +628,7 @@ namespace MirageNet.Game
         private static void ApplyRemoteSlots(bool match)
         {
             Dictionary<int, RemoteSlots> remotes = NetService.SnapshotRemoteSlots(!match);
+            NetView view = NetService.View;
             // release slots of players that left; match members keep theirs through a pause in their packets
             foreach (int session in MatchRoster.Released(NetSlotOfSession.Keys, remotes.Keys, match ? MatchMembers : null))
             {
@@ -648,6 +659,9 @@ namespace MirageNet.Game
                 // A player of another character spawns only once that character's model is loaded here.
                 if (b != null && CharacterModels.Available) b = CharacterModels.HoldUntilLoaded(b);
                 byte[] a = match ? AcceptMatch(net, r.A, kv.Key == MatchNet.HostSessionSlot) : Accept(net, r.A, "A");
+                byte[] name = PlayerNames.Of(view, kv.Key);
+                PlayerNames.PutInLobby(b, name);
+                PlayerNames.PutInMatch(a, name);
                 if (match && r.A != null)
                 {
                     LeftArena[net] = !IsMatchPayload(r.A); // sends, but not from the arena (or the board)
@@ -692,7 +706,7 @@ namespace MirageNet.Game
                 if (source != null)
                 {
                     byte* profile = NetLib.Profile(net);
-                    for (int i = 0; i < NetLib.ProfileBytes; i++) profile[i] = source[0x10 + i];
+                    for (int i = 0; i < NetLib.ProfileBytes; i++) profile[i] = name != null ? name[i] : source[0x10 + i];
                     PlayerSync.TerminateNickname(profile);
                     if (match)
                     {
@@ -754,6 +768,7 @@ namespace MirageNet.Game
                 Log.Info("LobbyNet: processed library request -> " + NetLib.Describe());
             }
             NetLib.AdvanceClocks(MatchNet.IsBoard ? NetLib.RealDelta : NetLib.FrameDelta);
+            PlayerNames.KeepOwn(IntPtr.Zero); // (a match player takes profile 0 when it is set up)
 
             // Receive first: what the others say decides whether this frame's own state may go out at all (MatchReturn).
             for (int i = 0; i < NetLib.MaxSlots; i++) Passed[i] = 0;

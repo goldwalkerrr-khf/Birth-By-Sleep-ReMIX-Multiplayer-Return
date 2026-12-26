@@ -57,6 +57,9 @@ internal static class NetTests
         Add("Versus: match after match on other stages, and home", VersusTests.Rematch);
         Add("Versus: quitting at any time", VersusTests.Leaving);
         Add("Versus: settings, sides, and which buffers reach the game", VersusTests.Accepted);
+        Add("Versus: an opponent's health bar, and what the log says about hits", VersusTests.HealthBar);
+        Add("Versus: its screens say who is ready, without stand-ins and with the right pictures", VersusTests.Screens);
+        Add("Names: the players' own ones go where the game shows a name", VersusTests.Names);
         Add("Move effects: the message, and what is refused", EffectTests.Message);
         Add("Move effects: turns arrive as they were", EffectTests.TurnsRoundTrip);
         Add("Move effects: the hook catches the listed calls and no other", EffectTests.Hook);
@@ -219,6 +222,7 @@ internal static class NetTests
         Add("Settings: changed defaults move only values the player never changed", SettingsTests.DefaultMigrationTouchesOnlyUntouchedValues);
         Add("Settings: version compare", SettingsTests.VersionCompare);
         Add("Test instance: an interrupted save copy is copied again, a complete one is kept", SandboxTests.InterruptedSeedIsCopiedAgain);
+        Add("Test instance: newer settings of the normal game are taken over, saves are not", SandboxTests.NewerSettingsAreTakenOver);
         Add("Safe mode: Enabled=false or Shift held at start turns MirageNet off", SettingsTests.SafeModeDecision);
         Add("Research mode is off by default, and untouched old settings move to off", SettingsTests.ResearchDefaultIsOff);
         Add("Dependencies: BouncyCastle is the pinned file, next to MirageNet.dll", DependencyTests.BouncyCastleIsPinnedAndNextToMirageNet);

@@ -45,4 +45,40 @@ internal static class SandboxTests
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
+
+    public static void NewerSettingsAreTakenOver()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "miragenet-sandboxtest-" + Guid.NewGuid().ToString("N"));
+        string normal = Path.Combine(root, "normal", "Steam", "1"), copy = Path.Combine(root, "copy", "Steam", "1");
+        DateTime then = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        Action<string, string, int> write = (path, text, hours) => { File.WriteAllText(path, text); File.SetLastWriteTimeUtc(path, then.AddHours(hours)); };
+        Func<string, string> has = name => File.ReadAllText(Path.Combine(copy, name));
+        Func<int> take = () => Sandbox.TakeSettings(Path.Combine(root, "normal"), Path.Combine(root, "copy"));
+        try
+        {
+            Directory.CreateDirectory(normal);
+            Directory.CreateDirectory(copy);
+            foreach (string name in new[] { "config1525.dat", "config_kh2.dat", "save.png" }) { write(Path.Combine(normal, name), "old", 0); write(Path.Combine(copy, name), "old", 0); }
+            Check(take() == 0, "nothing has changed");
+
+            write(Path.Combine(normal, "config1525.dat"), "new", 2);
+            write(Path.Combine(normal, "save.png"), "new", 2);
+            Check(take() == 1 && has("config1525.dat") == "new", "the normal game's newer settings");
+            Check(has("save.png") == "old" && has("config_kh2.dat") == "old", "and nothing else");
+            Check(take() == 0, "once");
+
+            write(Path.Combine(copy, "config1525.dat"), "own", 3);
+            Check(take() == 0 && has("config1525.dat") == "own", "a setting changed in the copy since then stays");
+            write(Path.Combine(normal, "config1525.dat"), "longer", 4);
+            Check(take() == 0 && has("config1525.dat") == "own", "a file of another size is another version's");
+            File.Delete(Path.Combine(copy, "config_kh2.dat"));
+            write(Path.Combine(normal, "config_kh2.dat"), "new", 4);
+            Check(take() == 0 && !File.Exists(Path.Combine(copy, "config_kh2.dat")), "no file the copy does not have");
+            Check(Sandbox.TakeSettings(Path.Combine(root, "nowhere"), copy) == 0 && Sandbox.TakeSettings(normal, Path.Combine(root, "nowhere")) == 0, "no such folder");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
 }

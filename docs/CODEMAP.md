@@ -44,6 +44,8 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `src/Game/BoardMatch.cs` | A running Command Board game (RE-NOTES §24): which received buffers may reach the game, the log, and comparing the board between the games at every 64th step |
 | `src/Game/RaceMatch.cs` | A running Rumble Racing race (RE-NOTES §25): which received buffers may reach the game, whether a race is there, and the log |
 | `src/Game/VersusMatch.cs` | A versus match (RE-NOTES §26): the versus object's fields, which received buffers may reach the game, whose side a player is on (flags and collision groups), a guest's choice of stage, when someone's leaving ends the match, and the log |
+| `src/Game/VersusMenu.cs` | What the port left undone on the versus screens (RE-NOTES §26): who is ready, untranslated stand-ins, the stages' pictures, waiting for the others after the results |
+| `src/Game/PlayerNames.cs` | The players' own names where the PC version has the characters' (RE-NOTES §9): the game's nickname, and the name in every received buffer |
 | `src/Game/LongFrames.cs` | Three code patches so that one long frame can't throw another player's body far away and freeze the game (RE-NOTES §21) |
 | `src/Game/FrameWatch.cs` | Logs long frames and where the game is during one, and the frame rate of each match; `BackgroundSpeed` keeps Windows from slowing a covered window while in a session |
 | `src/Game/NetLib.cs` | The PSP network library's globals and functions as they survive in the PC exe; lobby repairs |
@@ -86,9 +88,9 @@ and testing are in [INSTALL.md](INSTALL.md) and [TESTING.md](TESTING.md), and ev
 | `scripts/install.ps1`, `uninstall.ps1` | Install into and remove from the game folder; with no options in an interactive console, the guided mode (see diagram e) |
 | `scripts/common.sh` | Bash versions of the `common.ps1` helpers: the same constants, backup-name rule, `install.json` reader and writer helpers, discovery and guided mode |
 | `scripts/install.sh`, `uninstall.sh` | Experimental Linux and Steam Deck installer and uninstaller (bash and coreutils; never builds), same checks and record as the PowerShell scripts |
-| `scripts/launch-instance2.ps1` | Starts a second, sandboxed copy of the game for two-player tests |
+| `scripts/launch-instance2.ps1` | Starts a second (`-Instance 3`: a third), sandboxed copy of the game for tests with more players on one PC |
 | `scripts/share.ps1` | Builds and packs this copy into `dist\` with `tools/release/make-package.ps1`, for another PC or another player |
-| `build.cmd`, `install.cmd`, `uninstall.cmd`, `share.cmd`, `launch-instance2.cmd` | Run the matching script with the execution policy bypassed for that run |
+| `build.cmd`, `install.cmd`, `uninstall.cmd`, `share.cmd`, `launch-instance2.cmd`, `launch-instance3.cmd` | Run the matching script with the execution policy bypassed for that run |
 | `.github/workflows/build.yml` | On push and pull request: check-repo, version check, build and test, install round trip, release tools test (Windows); the Linux install round trip and shellcheck (`linux-install-test`, ubuntu) |
 | `.github/workflows/release.yml` | On a `v*` tag: version check against the tag, the repository check and the test-suite, the ZIP packed from that tested build, then the other checks and an attested draft release with the ZIP (see diagram e) |
 | `.github/release.yml` | Categories for GitHub's generated release notes, protocol changes first |

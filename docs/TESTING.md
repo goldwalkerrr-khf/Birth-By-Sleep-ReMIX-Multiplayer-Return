@@ -360,10 +360,16 @@ git). Both PCs then have the same build id, which a test between two PCs needs.
 `launch-instance2.cmd` starts a second, sandboxed copy of the game:
 
 * Its saves and settings live in `<game>\MirageNet\instance2\Documents`, seeded once from your save. Your real save
-  folder is never written, and if the redirect fails, the copy closes itself.
+  folder is never written, and if the redirect fails, the copy closes itself. When you change the settings (display, sound,
+  controls) of the normal game later, the copy takes them over at its next start.
 * Its Mirage Link window (if you want it) toggles with **Ctrl+F11**, and its Steam features are off.
 * Its log is `<game>\MirageNet\logs\MirageNet.instance2.log`.
 * Connect the two copies over LAN: *Host on LAN* in one, *Direct IP* `127.0.0.1:47821` in the other.
+
+**Three players on one PC:** `launch-instance3.cmd` starts a third copy the same way (saves in `instance3`, log
+`MirageNet.instance3.log`); it joins like the second. That is enough for teams in versus and for the Command Board boards for
+three. Three copies need about three times the memory and graphics power of one, so close other programs, and lower the
+resolution if they run slowly.
 
 ## Experimental: online Mirage Arena lobby
 
@@ -470,13 +476,17 @@ Please send both logs and say on which turn something looked different.
 
 ### Experimental: Rumble Racing together
 
+A whole race between two copies on one PC had the same results in both (twelfth test). Still to try: quitting in the middle,
+the other courses, and more players.
+
 1. Connect and go to the online lobby, as above.
 2. **One player recruits:** arena terminal → *Terminal* → *Rumble Racing* (course, laps, racers), or *Mirage Link* → *Play together* →
    *Rumble Racing*. The others join at their centre circle or terminal, and the recruiter starts at the centre circle.
    With more racers than players the computer drives the rest.
 3. Both games load the course and wait for each other; the countdown should start at the same moment. Each player drives their
-   own car. On the other screen it should drive where you drive, with your character and colour, and hits, items and places
-   should agree. Finish the race: the results should be the same, and both go back to the lobby.
+   own car. On the other screen it should drive where you drive, with your character, colour and name, and hits, items and places
+   should agree. Finish the race: the results should be the same, and both go back to the lobby. (The race ends 20 seconds
+   after the first racer is in, 40 on the Castle Circuit; who is still driving then has no time.)
 4. Race once more and quit on one side in the middle of it: the other player's race should go on after about two seconds
    without that car. If the recruiter quits, the race ends for everyone.
 
@@ -485,17 +495,19 @@ The log follows it: `RaceMatch: start step ...`, `on the course, state 6 (racing
 
 ### Experimental: Versus
 
-Nothing in the PC version ever opened these screens, so please look closely and send a clip of the first try.
+A whole match between two copies on one PC had the same points in both (twelfth test). Still to try: a second match in a row,
+the other stages, three players, and teams.
 
 1. Connect and go to the online lobby, as above.
 2. **One player recruits:** arena terminal → *Mirage Link* (or F9) → *Play together* → *Versus*: the rules (everyone for themselves, or
    teams), the time, *Create the match*. Up to three players; the others join as always, and the recruiter starts at the
    centre circle once somebody is there.
-3. **The preparation screen** should open in both games: the stage (either player can change it and both should see it), in
-   teams also the team, and *ready*. It goes on when everyone is ready, or by itself after a minute.
+3. **The preparation screen** should open in both games: the stage with its picture (either player can change it and both should see
+   it), in teams also the team, and *ready*, which the list says next to the name (*- ready*). It goes on when everyone is
+   ready, or by itself after a minute. The players' own names are in the list, not their characters'.
 4. **The fight:** both on the same stage. Check in turn, from both sides: you can lock on to the other player, your blows,
-   magic and thrown keyblade hit them, they lose health and stagger **in their own game**, your points go up on both
-   screens, and a player without health comes back after a moment. Each game decides the hits on its own player, so with a
+   magic and thrown keyblade hit them, they lose health and stagger **in their own game**, the bar at the top right goes down with
+   every hit, your points go up on both screens, and a player without health comes back after a moment. Each game decides the hits on its own player, so with a
    slow connection a blow can miss there that seemed to hit here.
 5. **The end:** when the time is up, the same results in both games. Then the preparation screen comes back for the next
    match, on another stage if you like, until somebody chooses to go back to the lobby.
@@ -503,7 +515,9 @@ Nothing in the PC version ever opened these screens, so please look closely and 
    in the lobby shortly after.
 
 The log lines start with `VersusMatch:`: `phase 4 (fight) step 6, ..., players 2 of 2, ... points 120/85/0, 143 s left`. `MatchNet: remote match player
-in net slot 1 set up (... opponent)` says that the other player counts as an opponent.
+in net slot 1 set up (... opponent)` says that the other player counts as an opponent. After each fight `VersusMatch: this player was
+hurt by state 0x10 command 0x5A: 7 hits, 43 health; ...` lists what cost this player health, by the action state and command of
+whoever hit them. `VersusMenu: the stages' pictures had ...; now ...` names the textures of the preparation screen's pictures.
 
 ### The in-game Mirage Link
 

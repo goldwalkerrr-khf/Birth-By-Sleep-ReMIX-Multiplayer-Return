@@ -105,8 +105,8 @@ Everything is in the `MirageNet` folder next to the game exe (`<game>\MirageNet\
   release ZIP, the installed files and their SHA-256, your game exe's timestamp and size, the install time and the
   name of a config backup.
 * **`research\`**, only if you turned research mode on (below).
-* **`instance2\`**, only if you used `launch-instance2.cmd`: the test copy's own saves and settings, copied once from
-  yours.
+* **`instance2\`** and **`instance3\`**, only if you used `launch-instance2.cmd` or `launch-instance3.cmd`: the test copies' own
+  saves and settings, copied once from yours; settings you change later are copied again.
 
 ## Research mode
 

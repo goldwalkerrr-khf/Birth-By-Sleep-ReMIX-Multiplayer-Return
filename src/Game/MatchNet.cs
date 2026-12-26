@@ -1508,6 +1508,11 @@ namespace MirageNet.Game
         {
             byte* versus = VersusMatch.Object;
             _canLeave = _phase == Phase.Launched && VersusMatch.CanLeave(versus);
+            if (versus != null)
+            {
+                VersusMatch.CountHits(versus, NetPlayers.Available ? (byte*)NetPlayers.ManagerLocalPlayer : null);
+                VersusMenu.Tick(versus);
+            }
             if (_leaveRequested)
             {
                 _leaveRequested = false;
